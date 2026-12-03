@@ -7,6 +7,7 @@ use crate::proto::{
     PlaybackRing, FRAME_SAMPLES, SAMPLE_RATE,
 };
 use crate::rtc::NativeCounters;
+use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use cubeb::{
     ChannelLayout, DeviceCollection, DeviceId, DeviceState, DeviceType, MonoFrame, SampleFormat,
     State, StereoFrame, StreamBuilder, StreamParamsBuilder, StreamPrefs,
@@ -729,6 +730,121 @@ const AEC_REASON_STALE: u64 = 5;
 // Hardware timestamps stop at the DAC/ADC boundaries. Include a small bounded allowance for the
 // acoustic path between the speaker and microphone when a render stream is actually active.
 const AEC_ACOUSTIC_PATH_US: u64 = 3_000;
+const AEC_RENDER_SAMPLES: usize = SAMPLE_RATE as usize / 100;
+const AEC_RENDER_BLOCKS: usize = 16;
+const AEC_RENDER_STALE_NS: u64 = 100_000_000;
+const AEC_RENDER_ENABLED: u64 = 1;
+
+struct AecRenderBlock {
+    epoch: u64,
+    callback_ns: u64,
+    playout_ns: Option<u64>,
+    samples: [f32; AEC_RENDER_SAMPLES],
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct AecRenderObservation {
+    epoch: u64,
+    analyzed_ns: u64,
+    queue_us: u64,
+    playout_lead_us: Option<i64>,
+}
+
+impl AecRenderBlock {
+    fn observation(&self, analyzed_ns: u64, epoch: u64) -> Option<AecRenderObservation> {
+        let queue_ns = analyzed_ns.checked_sub(self.callback_ns)?;
+        if self.epoch != epoch || queue_ns > AEC_RENDER_STALE_NS {
+            return None;
+        }
+        Some(AecRenderObservation {
+            epoch,
+            analyzed_ns,
+            queue_us: queue_ns / 1_000,
+            playout_lead_us: self
+                .playout_ns
+                .map(|playout_ns| (playout_ns as i64 - analyzed_ns as i64) / 1_000),
+        })
+    }
+}
+
+struct AecRenderTap {
+    policy: u64,
+    sample_rate: u32,
+    phase: u64,
+    previous: Option<f32>,
+    callback_ns: u64,
+    latency_us: Option<u64>,
+    first_callback_ns: u64,
+    first_playout_ns: Option<u64>,
+    samples: [f32; AEC_RENDER_SAMPLES],
+    filled: usize,
+}
+
+impl AecRenderTap {
+    fn new(sample_rate: u32) -> Self {
+        Self {
+            policy: 0,
+            sample_rate,
+            phase: 0,
+            previous: None,
+            callback_ns: 0,
+            latency_us: None,
+            first_callback_ns: 0,
+            first_playout_ns: None,
+            samples: [0.0; AEC_RENDER_SAMPLES],
+            filled: 0,
+        }
+    }
+
+    fn begin_callback(&mut self, policy: u64, callback_ns: u64, latency_us: Option<u64>) -> bool {
+        if policy != self.policy {
+            self.policy = policy;
+            self.filled = 0;
+            self.phase = 0;
+            self.previous = None;
+        }
+        self.callback_ns = callback_ns;
+        self.latency_us = latency_us;
+        policy & AEC_RENDER_ENABLED != 0
+    }
+
+    fn push(&mut self, sample: f32, frame: usize, timing: &AecTiming) {
+        let rate = u64::from(SAMPLE_RATE);
+        if self.sample_rate == SAMPLE_RATE {
+            self.push_resampled(sample, frame as i64 * i64::from(SAMPLE_RATE), timing);
+        } else if let Some(previous) = self.previous.replace(sample) {
+            while self.phase < rate {
+                let fraction = self.phase as f32 / SAMPLE_RATE as f32;
+                let offset = (frame as i64 - 1) * i64::from(SAMPLE_RATE) + self.phase as i64;
+                self.push_resampled(previous + (sample - previous) * fraction, offset, timing);
+                self.phase += u64::from(self.sample_rate);
+            }
+            self.phase -= rate;
+        }
+    }
+
+    fn push_resampled(&mut self, sample: f32, offset: i64, timing: &AecTiming) {
+        if self.filled == 0 {
+            self.first_callback_ns = self.callback_ns;
+            self.first_playout_ns = self.latency_us.map(|latency_us| {
+                let offset_ns =
+                    offset * 1_000_000_000 / (i64::from(SAMPLE_RATE) * i64::from(self.sample_rate));
+                (self.callback_ns + latency_us * 1_000).saturating_add_signed(offset_ns)
+            });
+        }
+        self.samples[self.filled] = sample;
+        self.filled += 1;
+        if self.filled == AEC_RENDER_SAMPLES {
+            timing.push_render(AecRenderBlock {
+                epoch: self.policy >> 1,
+                callback_ns: self.first_callback_ns,
+                playout_ns: self.first_playout_ns,
+                samples: self.samples,
+            });
+            self.filled = 0;
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AecDelaySnapshot {
@@ -985,10 +1101,14 @@ impl CaptureClockMapper {
 pub struct AecTiming {
     input_latency_us: AtomicU64,
     output_latency_us: AtomicU64,
-    render_queue_pairs: AtomicU64,
+    render_tx: Sender<AecRenderBlock>,
+    render_rx: Receiver<AecRenderBlock>,
+    render_policy: AtomicU64,
+    last_render_ns: AtomicU64,
+    last_render_epoch: AtomicU64,
+    render_queue_us: AtomicU64,
     capture_callback_ns: AtomicU64,
     render_observations: AtomicU64,
-    playback_timing_epoch: AtomicU64,
     invalid_timestamp_samples: AtomicU64,
     invalid_frame_timestamp_samples: AtomicU64,
     latest_recommended_delay_ms: AtomicU64,
@@ -1008,13 +1128,18 @@ pub struct AecTiming {
 
 impl Default for AecTiming {
     fn default() -> Self {
+        let (render_tx, render_rx) = bounded(AEC_RENDER_BLOCKS);
         Self {
             input_latency_us: AtomicU64::new(UNKNOWN_AEC_TIMING_US),
             output_latency_us: AtomicU64::new(UNKNOWN_AEC_TIMING_US),
-            render_queue_pairs: AtomicU64::new(0),
+            render_tx,
+            render_rx,
+            render_policy: AtomicU64::new(0),
+            last_render_ns: AtomicU64::new(0),
+            last_render_epoch: AtomicU64::new(0),
+            render_queue_us: AtomicU64::new(0),
             capture_callback_ns: AtomicU64::new(0),
             render_observations: AtomicU64::new(0),
-            playback_timing_epoch: AtomicU64::new(0),
             invalid_timestamp_samples: AtomicU64::new(0),
             invalid_frame_timestamp_samples: AtomicU64::new(0),
             latest_recommended_delay_ms: AtomicU64::new(DEFAULT_AEC_DELAY_MS as u64),
@@ -1070,25 +1195,67 @@ impl AecTiming {
         observation
     }
 
-    pub fn observe_output_latency_frames(&self, frames: Option<u32>, sample_rate: u32) {
+    fn observe_output_latency_frames(&self, frames: Option<u32>, sample_rate: u32) -> Option<u64> {
+        let latency = frames.map(|latency| {
+            Duration::from_nanos(u64::from(latency) * 1_000_000_000 / u64::from(sample_rate))
+        });
         Self::observe_latency(
             &self.output_latency_us,
-            frames.map(|latency| {
-                Duration::from_nanos(
-                    u64::from(latency).saturating_mul(1_000_000_000)
-                        / u64::from(sample_rate.max(1)),
-                )
-            }),
+            latency,
             &self.invalid_timestamp_samples,
         );
+        latency.map(Self::duration_us)
     }
 
-    pub fn observe_render_queue_pairs(&self, queued_pairs_before_frame: usize) {
-        self.render_queue_pairs.store(
-            queued_pairs_before_frame.min(u64::MAX as usize) as u64,
-            Ordering::Release,
-        );
+    fn playback_epoch(&self) -> u64 {
+        self.render_policy.load(Ordering::Acquire) >> 1
+    }
+
+    pub(crate) fn set_render_enabled(&self, enabled: bool) {
+        let enabled = u64::from(enabled);
+        let _ = self
+            .render_policy
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |policy| {
+                (policy & AEC_RENDER_ENABLED != enabled)
+                    .then_some((policy.wrapping_add(2) & !AEC_RENDER_ENABLED) | enabled)
+            });
+    }
+
+    fn push_render(&self, block: AecRenderBlock) {
+        if let Err(TrySendError::Full(block)) = self.render_tx.try_send(block) {
+            let _ = self.render_rx.try_recv();
+            let _ = self.render_tx.try_send(block);
+        }
+    }
+
+    fn record_render(&self, observation: AecRenderObservation) {
+        self.render_queue_us
+            .store(observation.queue_us, Ordering::Relaxed);
+        self.last_render_epoch
+            .store(observation.epoch, Ordering::Relaxed);
+        self.last_render_ns
+            .store(observation.analyzed_ns, Ordering::Release);
         self.render_observations.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn analyze_render(
+        &self,
+        dsp: &mut crate::dsp::Dsp,
+        last_render: &mut Option<AecRenderObservation>,
+    ) {
+        for block in self.render_rx.try_iter().take(AEC_RENDER_BLOCKS) {
+            let Some(observation) = block.observation(monotonic_ns(), self.playback_epoch()) else {
+                continue;
+            };
+            dsp.prepare_playback_reference(observation.epoch);
+            if !dsp.analyze_render(&block.samples) {
+                self.set_render_enabled(false);
+                *last_render = None;
+                return;
+            }
+            self.record_render(observation);
+            *last_render = Some(observation);
+        }
     }
 
     pub fn note_applied_delay(&self, delay_ms: i32) {
@@ -1139,7 +1306,7 @@ impl AecTiming {
     pub(crate) fn clear_playback_measurements(&self) {
         self.output_latency_us
             .store(UNKNOWN_AEC_TIMING_US, Ordering::Release);
-        self.render_queue_pairs.store(0, Ordering::Release);
+        self.last_render_ns.store(0, Ordering::Release);
         self.render_observations.store(0, Ordering::Release);
         self.latest_timing_complete.store(false, Ordering::Release);
         self.latest_fallback_reason
@@ -1148,10 +1315,7 @@ impl AecTiming {
 
     pub fn reset_playback_path(&self) {
         self.clear_playback_measurements();
-        // Publish the new path only after its old measurements have been invalidated. An encoder
-        // that observes this epoch is therefore guaranteed to treat any still-missing timing as
-        // startup data for the new output stream.
-        self.playback_timing_epoch.fetch_add(1, Ordering::AcqRel);
+        self.render_policy.fetch_add(2, Ordering::AcqRel);
     }
 
     fn component_us(target: &AtomicU64) -> Option<u64> {
@@ -1159,17 +1323,11 @@ impl AecTiming {
         (value != UNKNOWN_AEC_TIMING_US).then_some(value)
     }
 
-    fn render_queue_us(&self, render_observations: u64) -> u64 {
-        if render_observations == 0 {
-            0
-        } else {
-            (self
-                .render_queue_pairs
-                .load(Ordering::Acquire)
-                .saturating_mul(1_000_000)
-                / SAMPLE_RATE as u64)
-                .min(MAX_AEC_COMPONENT_US)
-        }
+    fn render_is_current(now_ns: u64, analyzed_ns: u64) -> bool {
+        analyzed_ns != 0
+            && now_ns
+                .checked_sub(analyzed_ns)
+                .is_some_and(|age| age <= AEC_RENDER_STALE_NS)
     }
 
     fn finish_snapshot(
@@ -1178,26 +1336,24 @@ impl AecTiming {
         capture_processing_us: Option<u64>,
         capture_path_us: Option<u64>,
         frame_timestamp_valid: bool,
+        playback_timing_epoch: u64,
+        render: Option<AecRenderObservation>,
     ) -> AecDelaySnapshot {
-        let playback_timing_epoch = self.playback_timing_epoch.load(Ordering::Acquire);
+        let playout_lead_us = render.and_then(|render| render.playout_lead_us);
         let output_us = Self::component_us(&self.output_latency_us);
         let render_observations = self.render_observations.load(Ordering::Acquire);
-        let render_queue_us = self.render_queue_us(render_observations);
         let timing_complete = capture_path_us.is_some()
-            && output_us.is_some()
-            && render_observations > 0
+            && playout_lead_us.is_some()
             && capture_processing_us.is_some();
-        // The frame-specific capture path already includes ADC-to-callback latency. Adding
-        // input_us again here would double count the hardware capture component.
-        let measured_us = output_us
-            .unwrap_or(0)
-            .saturating_add(render_queue_us)
-            .saturating_add(capture_path_us.unwrap_or(0))
-            .saturating_add(if render_observations > 0 {
-                AEC_ACOUSTIC_PATH_US
-            } else {
-                0
-            });
+        let acoustic_path_us = if render.is_some() {
+            AEC_ACOUSTIC_PATH_US
+        } else {
+            0
+        };
+        let measured_us = (playout_lead_us.unwrap_or(0)
+            + capture_path_us.unwrap_or(0) as i64
+            + acoustic_path_us as i64)
+            .max(0) as u64;
         let measured_delay_ms = ((measured_us + 500) / 1_000).min(MAX_AEC_DELAY_MS);
         let recommended_delay_ms = if timing_complete {
             measured_delay_ms as i32
@@ -1212,9 +1368,9 @@ impl AecTiming {
             }
         } else if capture_path_us.is_none() || capture_processing_us.is_none() {
             AEC_REASON_MISSING_CAPTURE
-        } else if output_us.is_none() {
+        } else if playout_lead_us.is_none() && (render.is_some() || output_us.is_none()) {
             AEC_REASON_MISSING_OUTPUT
-        } else if render_observations == 0 {
+        } else if render.is_none() {
             AEC_REASON_NO_RENDER
         } else {
             AEC_REASON_COMPLETE
@@ -1225,13 +1381,13 @@ impl AecTiming {
             measured_delay_ms,
             input_latency_ms: ((input_us.unwrap_or(0) + 500) / 1_000),
             output_latency_ms: ((output_us.unwrap_or(0) + 500) / 1_000),
-            render_queue_ms: ((render_queue_us + 500) / 1_000),
+            render_queue_ms: (render.map_or(0, |render| render.queue_us) + 500) / 1_000,
             capture_processing_ms: ((capture_processing_us.unwrap_or(0) + 500) / 1_000),
             capture_path_ms: ((capture_path_us.unwrap_or(0) + 500) / 1_000),
             timing_complete,
             input_timing_present: input_us.is_some(),
             output_timing_present: output_us.is_some(),
-            render_timing_present: render_observations > 0,
+            render_timing_present: render.is_some(),
             capture_path_present: capture_path_us.is_some(),
             fallback_reason: Self::fallback_reason(fallback_reason_code),
             frame_timestamp_valid,
@@ -1246,7 +1402,12 @@ impl AecTiming {
         }
     }
 
-    pub fn snapshot_for_capture(&self, now_ns: u64, frame: &AudioFrame) -> AecDelaySnapshot {
+    pub(crate) fn snapshot_for_capture(
+        &self,
+        now_ns: u64,
+        frame: &AudioFrame,
+        render: Option<AecRenderObservation>,
+    ) -> AecDelaySnapshot {
         let frame_valid = frame.capture_timestamp_valid
             && frame.capture_ts_ns != 0
             && frame.capture_callback_ts_ns >= frame.capture_ts_ns
@@ -1297,7 +1458,18 @@ impl AecTiming {
             (input, processing, path, false)
         };
 
-        let snapshot = self.finish_snapshot(input_us, processing_us, path_us, used_frame_timestamp);
+        let epoch = self.playback_epoch();
+        let render = render.filter(|render| {
+            render.epoch == epoch && Self::render_is_current(now_ns, render.analyzed_ns)
+        });
+        let snapshot = self.finish_snapshot(
+            input_us,
+            processing_us,
+            path_us,
+            used_frame_timestamp,
+            epoch,
+            render,
+        );
         self.latest_recommended_delay_ms.store(
             snapshot.recommended_delay_ms.max(0) as u64,
             Ordering::Release,
@@ -1328,10 +1500,12 @@ impl AecTiming {
     }
 
     pub fn snapshot(&self, now_ns: u64) -> AecDelaySnapshot {
-        let playback_timing_epoch = self.playback_timing_epoch.load(Ordering::Acquire);
+        let playback_timing_epoch = self.playback_epoch();
         let output_us = Self::component_us(&self.output_latency_us);
         let render_observations = self.render_observations.load(Ordering::Acquire);
-        let render_queue_us = self.render_queue_us(render_observations);
+        let render_ns = self.last_render_ns.load(Ordering::Acquire);
+        let render_current = Self::render_is_current(now_ns, render_ns)
+            && self.last_render_epoch.load(Ordering::Relaxed) == playback_timing_epoch;
         let processed_ns = self.latest_frame_processed_ns.load(Ordering::Acquire);
         let processed_age_ns = now_ns.saturating_sub(processed_ns);
         let fresh = processed_ns != 0
@@ -1345,13 +1519,19 @@ impl AecTiming {
             measured_delay_ms: self.latest_measured_delay_ms.load(Ordering::Acquire),
             input_latency_ms: self.latest_frame_input_latency_ms.load(Ordering::Acquire),
             output_latency_ms: (output_us.unwrap_or(0) + 500) / 1_000,
-            render_queue_ms: (render_queue_us + 500) / 1_000,
+            render_queue_ms: if render_current {
+                (self.render_queue_us.load(Ordering::Relaxed) + 500) / 1_000
+            } else {
+                0
+            },
             capture_processing_ms: self.latest_capture_processing_ms.load(Ordering::Acquire),
             capture_path_ms: self.latest_capture_path_ms.load(Ordering::Acquire),
-            timing_complete: fresh && self.latest_timing_complete.load(Ordering::Acquire),
+            timing_complete: fresh
+                && render_current
+                && self.latest_timing_complete.load(Ordering::Acquire),
             input_timing_present: self.latest_input_timing_present.load(Ordering::Acquire),
             output_timing_present: output_us.is_some(),
-            render_timing_present: render_observations > 0,
+            render_timing_present: render_current,
             capture_path_present: self.latest_capture_path_present.load(Ordering::Acquire),
             fallback_reason: if fresh {
                 Self::fallback_reason(self.latest_fallback_reason.load(Ordering::Acquire))
@@ -3795,6 +3975,7 @@ struct PlaybackRealtime {
     remote_phase_slew: RemotePhaseSlew,
     remote_underrun_fader: UnderrunFader,
     monitor_playout: MonitorPlayout,
+    aec_render: AecRenderTap,
     flat_output: Vec<f32>,
     first_callback_published: bool,
 }
@@ -3812,6 +3993,7 @@ impl PlaybackRealtime {
             remote_phase_slew: RemotePhaseSlew::default(),
             remote_underrun_fader: UnderrunFader::for_sample_rate(sample_rate),
             monitor_playout: MonitorPlayout::for_sample_rate(sample_rate),
+            aec_render: AecRenderTap::new(sample_rate),
             flat_output: vec![0.0; CUBEB_MAX_LATENCY_FRAMES as usize * 2],
             first_callback_published: false,
         }
@@ -3836,9 +4018,14 @@ impl PlaybackRealtime {
                 .first_callback_ns
                 .store(callback_ns, Ordering::Release);
         }
-        resources.aec_timing.observe_output_latency_frames(
+        let output_latency_us = resources.aec_timing.observe_output_latency_frames(
             load_cubeb_latency(&resources.backend_latency_frames),
             self.sample_rate,
+        );
+        let reference_enabled = self.aec_render.begin_callback(
+            resources.aec_timing.render_policy.load(Ordering::Acquire),
+            callback_ns,
+            output_latency_us,
         );
         resources.progress.mark_callback();
         resources
@@ -3896,6 +4083,13 @@ impl PlaybackRealtime {
             );
             self.remote_phase_slew
                 .advance(&mut self.remote_pos, self.sample_rate, effective_ratio);
+            if reference_enabled {
+                self.aec_render.push(
+                    (remote_pair.0 + remote_pair.1) * 0.5,
+                    frame,
+                    &resources.aec_timing,
+                );
+            }
 
             let monitor_pair = self.monitor_playout.render(
                 &resources.monitor_ring,
@@ -5926,14 +6120,14 @@ mod tests {
     }
 
     #[test]
-    fn aec_timing_combines_hardware_queue_and_processing_delay() {
+    fn aec_timing_aligns_analyzed_render_with_capture() {
         let timing = AecTiming::default();
         timing.observe_input_latency_for_test(Duration::from_millis(12), 1_000_000_000);
         timing.observe_output_latency_for_test(Duration::from_millis(18));
-        timing.observe_render_queue_pairs(FRAME_SAMPLES);
+        let render = test_render_observation(&timing, 1_003_000_000, 20_000, 12_000);
 
         let frame = timed_frame(988_000_000, 1_000_000_000, true);
-        let snapshot = timing.snapshot_for_capture(1_004_000_000, &frame);
+        let snapshot = timing.snapshot_for_capture(1_004_000_000, &frame, Some(render));
         assert!(snapshot.timing_complete);
         assert!(snapshot.frame_timestamp_valid);
         assert_eq!(snapshot.input_latency_ms, 12);
@@ -5941,8 +6135,8 @@ mod tests {
         assert_eq!(snapshot.render_queue_ms, 20);
         assert_eq!(snapshot.capture_processing_ms, 4);
         assert_eq!(snapshot.capture_path_ms, 16);
-        assert_eq!(snapshot.measured_delay_ms, 57);
-        assert_eq!(snapshot.recommended_delay_ms, 57);
+        assert_eq!(snapshot.measured_delay_ms, 31);
+        assert_eq!(snapshot.recommended_delay_ms, 31);
     }
 
     #[test]
@@ -5954,23 +6148,23 @@ mod tests {
         assert_eq!(startup.recommended_delay_ms, DEFAULT_AEC_DELAY_MS);
 
         timing.observe_output_latency_for_test(Duration::from_millis(18));
-        timing.observe_render_queue_pairs(FRAME_SAMPLES);
+        let render = test_render_observation(&timing, 1_003_000_000, 0, 18_000);
         let frame = timed_frame(988_000_000, 1_000_000_000, true);
-        timing.snapshot_for_capture(1_004_000_000, &frame);
+        timing.snapshot_for_capture(1_004_000_000, &frame, Some(render));
         let stale = timing.snapshot(1_004_000_000 + AEC_CAPTURE_CALLBACK_STALE_NS + 1);
         assert!(!stale.timing_complete);
         assert!(stale.last_frame_processed_present);
-        assert_eq!(stale.recommended_delay_ms, 57);
+        assert_eq!(stale.recommended_delay_ms, 37);
     }
 
     #[test]
     fn aec_timing_clamps_extreme_measurements() {
         let timing = AecTiming::default();
         timing.observe_output_latency_for_test(Duration::from_millis(900));
-        timing.observe_render_queue_pairs(usize::MAX);
+        let render = test_render_observation(&timing, 1_499_000_000, 0, 500_000);
 
         let frame = timed_frame(1_000_000_000, 1_100_000_000, true);
-        let snapshot = timing.snapshot_for_capture(1_500_000_000, &frame);
+        let snapshot = timing.snapshot_for_capture(1_500_000_000, &frame, Some(render));
         assert!(snapshot.timing_complete);
         assert_eq!(snapshot.measured_delay_ms, MAX_AEC_DELAY_MS);
         assert_eq!(snapshot.recommended_delay_ms, MAX_AEC_DELAY_MS as i32);
@@ -5982,15 +6176,15 @@ mod tests {
         // Simulate a newer callback arriving while an older frame remains queued.
         timing.observe_input_latency_for_test(Duration::from_millis(12), 1_090_000_000);
         timing.observe_output_latency_for_test(Duration::from_millis(18));
-        timing.observe_render_queue_pairs(FRAME_SAMPLES);
+        let render = test_render_observation(&timing, 1_099_000_000, 0, -4_000);
         let queued = timed_frame(1_000_000_000, 1_012_000_000, true);
 
-        let snapshot = timing.snapshot_for_capture(1_100_000_000, &queued);
+        let snapshot = timing.snapshot_for_capture(1_100_000_000, &queued, Some(render));
 
         assert_eq!(snapshot.input_latency_ms, 12);
         assert_eq!(snapshot.capture_processing_ms, 88);
         assert_eq!(snapshot.capture_path_ms, 100);
-        assert_eq!(snapshot.measured_delay_ms, 141);
+        assert_eq!(snapshot.measured_delay_ms, 99);
         assert_eq!(snapshot.fallback_reason, "complete");
         assert!(snapshot.input_timing_present);
         assert!(snapshot.output_timing_present);
@@ -6003,10 +6197,10 @@ mod tests {
         let timing = AecTiming::default();
         timing.observe_input_latency_for_test(Duration::from_millis(12), 1_090_000_000);
         timing.observe_output_latency_for_test(Duration::from_millis(18));
-        timing.observe_render_queue_pairs(FRAME_SAMPLES);
+        let render = test_render_observation(&timing, 1_099_000_000, 0, 18_000);
         let queued = timed_frame(0, 1_012_000_000, false);
 
-        let snapshot = timing.snapshot_for_capture(1_100_000_000, &queued);
+        let snapshot = timing.snapshot_for_capture(1_100_000_000, &queued, Some(render));
 
         assert_eq!(snapshot.capture_processing_ms, 88);
         assert_eq!(snapshot.capture_path_ms, 100);
@@ -6017,10 +6211,10 @@ mod tests {
     fn aec_timing_does_not_double_count_input_latency() {
         let timing = AecTiming::default();
         timing.observe_output_latency_for_test(Duration::from_millis(10));
-        timing.observe_render_queue_pairs(0);
+        let render = test_render_observation(&timing, 1_024_000_000, 0, 10_000);
         let frame = timed_frame(1_000_000_000, 1_020_000_000, true);
 
-        let snapshot = timing.snapshot_for_capture(1_025_000_000, &frame);
+        let snapshot = timing.snapshot_for_capture(1_025_000_000, &frame, Some(render));
 
         assert_eq!(snapshot.input_latency_ms, 20);
         assert_eq!(snapshot.capture_processing_ms, 5);
@@ -6032,10 +6226,10 @@ mod tests {
     fn aec_timing_rejects_future_frame_timestamp() {
         let timing = AecTiming::default();
         timing.observe_output_latency_for_test(Duration::from_millis(10));
-        timing.observe_render_queue_pairs(FRAME_SAMPLES);
+        let render = test_render_observation(&timing, 999_000_000, 0, 10_000);
         let future = timed_frame(2_000_000_000, 2_010_000_000, true);
 
-        let snapshot = timing.snapshot_for_capture(1_000_000_000, &future);
+        let snapshot = timing.snapshot_for_capture(1_000_000_000, &future, Some(render));
 
         assert!(!snapshot.frame_timestamp_valid);
         assert!(!snapshot.timing_complete);
@@ -6058,7 +6252,7 @@ mod tests {
         let timing = AecTiming::default();
         timing.observe_input_latency_for_test(Duration::from_millis(12), 1_010_000_000);
         timing.observe_output_latency_for_test(Duration::from_millis(18));
-        timing.observe_render_queue_pairs(FRAME_SAMPLES);
+        test_render_observation(&timing, 1_015_000_000, 20_000, 18_000);
         timing.note_applied_delay(73);
 
         timing.reset_capture_path();
@@ -6076,7 +6270,7 @@ mod tests {
     fn aec_playback_reset_invalidates_output_and_render_measurements() {
         let timing = AecTiming::default();
         timing.observe_output_latency_for_test(Duration::from_millis(18));
-        timing.observe_render_queue_pairs(FRAME_SAMPLES);
+        let old_render = test_render_observation(&timing, 1_005_000_000, 20_000, 18_000);
         let previous_epoch = timing.snapshot(1_010_000_000).playback_timing_epoch;
 
         timing.reset_playback_path();
@@ -6088,6 +6282,11 @@ mod tests {
         assert_eq!(snapshot.output_latency_ms, 0);
         assert_eq!(snapshot.render_queue_ms, 0);
         assert!(!snapshot.timing_complete);
+
+        let frame = timed_frame(1_000_000_000, 1_010_000_000, true);
+        let capture = timing.snapshot_for_capture(1_020_000_000, &frame, Some(old_render));
+        assert!(!capture.timing_complete);
+        assert!(!capture.render_timing_present);
     }
 
     #[test]
@@ -6095,7 +6294,7 @@ mod tests {
         let timing = AecTiming::default();
         timing.reset_playback_path();
         timing.observe_output_latency_for_test(Duration::from_millis(18));
-        timing.observe_render_queue_pairs(FRAME_SAMPLES);
+        test_render_observation(&timing, 1_005_000_000, 20_000, 18_000);
         let previous_epoch = timing.snapshot(1_010_000_000).playback_timing_epoch;
 
         timing.clear_playback_measurements();
@@ -6107,6 +6306,123 @@ mod tests {
         assert_eq!(snapshot.output_latency_ms, 0);
         assert_eq!(snapshot.render_queue_ms, 0);
         assert!(!snapshot.timing_complete);
+    }
+
+    fn test_render_observation(
+        timing: &AecTiming,
+        analyzed_ns: u64,
+        queue_us: u64,
+        playout_lead_us: i64,
+    ) -> AecRenderObservation {
+        let observation = AecRenderObservation {
+            epoch: timing.playback_epoch(),
+            analyzed_ns,
+            queue_us,
+            playout_lead_us: Some(playout_lead_us),
+        };
+        timing.record_render(observation);
+        observation
+    }
+
+    #[test]
+    fn aec_render_tap_resamples_across_callbacks_and_flushes_on_route_change() {
+        let timing = AecTiming::default();
+        timing.set_render_enabled(true);
+        let mut tap = AecRenderTap::new(44_100);
+        let policy = timing.render_policy.load(Ordering::Acquire);
+        assert!(tap.begin_callback(policy, 1_000_000_000, Some(18_000)));
+        for frame in 0..220 {
+            tap.push(frame as f32 / 441.0, frame, &timing);
+        }
+        assert!(timing.render_rx.is_empty());
+        assert!(tap.begin_callback(policy, 1_004_988_662, Some(18_000)));
+        for frame in 0..230 {
+            tap.push((220 + frame) as f32 / 441.0, frame, &timing);
+        }
+        let old = timing.render_rx.try_recv().unwrap();
+        for (index, sample) in old.samples.iter().enumerate() {
+            assert!((sample - index as f32 / AEC_RENDER_SAMPLES as f32).abs() < 1e-6);
+        }
+        assert_eq!(old.playout_ns, Some(1_018_000_000));
+
+        timing.reset_playback_path();
+        let policy = timing.render_policy.load(Ordering::Acquire);
+        assert!(tap.begin_callback(policy, 1_020_000_000, Some(24_000)));
+        for frame in 0..442 {
+            tap.push(0.0, frame, &timing);
+        }
+        let new = timing.render_rx.try_recv().unwrap();
+        assert_eq!(new.samples, [0.0; AEC_RENDER_SAMPLES]);
+        assert_eq!(new.playout_ns, Some(1_044_000_000));
+        assert!(old
+            .observation(1_024_000_000, timing.playback_epoch())
+            .is_none());
+        assert!(new
+            .observation(1_024_000_000, timing.playback_epoch())
+            .is_some());
+    }
+
+    #[test]
+    fn aec_render_queue_keeps_recent_playout_and_rejects_stale_blocks() {
+        let timing = AecTiming::default();
+        for index in 0..=AEC_RENDER_BLOCKS {
+            timing.push_render(AecRenderBlock {
+                epoch: 0,
+                callback_ns: 1_000_000_000 + index as u64 * 10_000_000,
+                playout_ns: None,
+                samples: [index as f32; AEC_RENDER_SAMPLES],
+            });
+        }
+        let oldest = timing.render_rx.try_recv().unwrap();
+        assert_eq!(oldest.samples[0], 1.0);
+        assert!(oldest.observation(1_200_000_000, 0).is_none());
+        let newest = timing.render_rx.try_iter().last().unwrap();
+        assert_eq!(newest.samples[0], AEC_RENDER_BLOCKS as f32);
+        assert!(newest.observation(1_200_000_000, 0).is_some());
+    }
+
+    #[test]
+    fn aec_reference_uses_rendered_voice_and_does_not_replay_discarded_audio() {
+        let mut ring = PlaybackRing::new(AEC_RENDER_SAMPLES);
+        assert!(ring.push(&[0.5; AEC_RENDER_SAMPLES * 2]));
+        let mut monitor = PlaybackRing::new(AEC_RENDER_SAMPLES);
+        let monitor_state = Arc::new(MicrophoneMonitorState::default());
+        let timing = Arc::new(AecTiming::default());
+        timing.set_render_enabled(true);
+        let resources = PlaybackCallbackResources {
+            ring: ring.consumer(),
+            monitor_ring: monitor.consumer(),
+            monitor_state: monitor_state.clone(),
+            counters: Arc::new(NativeCounters::default()),
+            progress: Arc::new(PlaybackProgress::default()),
+            aec_timing: timing.clone(),
+            diagnostics: Arc::new(PlaybackDiagnostics::default()),
+            device_change: Arc::new(CubebDeviceChangeSignal::default()),
+            start_succeeded: Arc::new(AtomicBool::new(true)),
+            backend_latency_frames: Arc::new(AtomicU32::new(480)),
+            first_callback_ns: Arc::new(AtomicU64::new(0)),
+            first_callback_frames: Arc::new(AtomicU64::new(0)),
+        };
+        let mut playback = PlaybackRealtime::new(resources, SAMPLE_RATE);
+        let mut speaker = [0.0; AEC_RENDER_SAMPLES];
+        assert!(playback.render(AEC_RENDER_SAMPLES, |i, l, r| speaker[i] = (l + r) * 0.5));
+        assert!(speaker.iter().any(|&sample| sample > 0.1));
+        assert_eq!(timing.render_rx.try_recv().unwrap().samples, speaker);
+
+        ring.discard_all();
+        assert!(ring.push(&[0.75; AEC_RENDER_SAMPLES * 2 - 2]));
+        assert!(!ring.push(&[0.75; 6]));
+        assert!(playback.render(AEC_RENDER_SAMPLES, |i, l, r| speaker[i] = (l + r) * 0.5));
+        assert!(speaker.iter().all(|&sample| sample <= 0.5));
+        assert_eq!(timing.render_rx.try_recv().unwrap().samples, speaker);
+        monitor_state.configure(true, AEC_RENDER_SAMPLES, 1.0, || monitor.discard_all());
+        assert!(monitor.push(&[0.25; AEC_RENDER_SAMPLES * 2]));
+        assert!(playback.render(AEC_RENDER_SAMPLES, |i, l, r| speaker[i] = (l + r) * 0.5));
+        assert!(speaker.iter().any(|&sample| sample > 0.1));
+        assert_eq!(
+            timing.render_rx.try_recv().unwrap().samples,
+            [0.0; AEC_RENDER_SAMPLES]
+        );
     }
 
     #[test]

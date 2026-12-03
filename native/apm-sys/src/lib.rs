@@ -430,6 +430,71 @@ mod tests {
 
     #[test]
     #[ignore]
+    fn echo_cancellation_attenuates_a_delayed_render_reference() {
+        let path = std::env::var("APM_LIB").expect("set APM_LIB to the WebRTC shared library");
+        let mut aec = Apm::load(&path, true, false, false, false, false).expect("load AEC");
+        let mut random = 0x1234_5678u32;
+        let mut filtered = 0.0f32;
+        let mut history = [[0.0f32; FRAME]; 2];
+        let mut capture_energy = 0.0f64;
+        let mut residual_energy = 0.0f64;
+        let mut near_end_amplitude = 0.0f64;
+        let local: [(f32, f32); FRAME] =
+            std::array::from_fn(|index| (index as f32 * std::f32::consts::TAU / 80.0).sin_cos());
+
+        for frame_index in 0..250 {
+            let mut render = [0.0f32; FRAME];
+            for sample in &mut render {
+                random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let white = (random >> 8) as f32 / 8_388_608.0 - 1.0;
+                filtered = 0.85 * filtered + 0.15 * white;
+                *sample = 0.5 * filtered;
+            }
+
+            let mut capture = history[frame_index % history.len()].map(|sample| 0.4 * sample);
+            history[frame_index % history.len()] = render;
+            aec.analyze_reverse(&render).expect("analyze render");
+            if (150..200).contains(&frame_index) {
+                capture_energy += capture
+                    .iter()
+                    .map(|&sample| f64::from(sample).powi(2))
+                    .sum::<f64>();
+            }
+            if frame_index >= 200 {
+                for (sample, &(sine, _)) in capture.iter_mut().zip(&local) {
+                    *sample += 0.12 * sine;
+                }
+            }
+            aec.process_capture_with_stream_delay(&mut capture, 40)
+                .expect("cancel echo");
+            if (150..200).contains(&frame_index) {
+                residual_energy += capture
+                    .iter()
+                    .map(|&sample| f64::from(sample).powi(2))
+                    .sum::<f64>();
+            } else if frame_index >= 210 {
+                let (sine, cosine) = capture.iter().zip(&local).fold(
+                    (0.0f64, 0.0f64),
+                    |(s, c), (&sample, &(sine, cosine))| {
+                        (s + f64::from(sample * sine), c + f64::from(sample * cosine))
+                    },
+                );
+                near_end_amplitude += sine.hypot(cosine) * 2.0 / FRAME as f64;
+            }
+        }
+
+        assert!(
+            residual_energy < capture_energy * 0.25,
+            "echo energy {residual_energy:.6} was not at least 6 dB below input {capture_energy:.6}"
+        );
+        assert!(
+            near_end_amplitude / 40.0 > 0.06,
+            "AEC suppressed more than half the near-end signal amplitude during double-talk"
+        );
+    }
+
+    #[test]
+    #[ignore]
     fn high_noise_suppression_attenuates_stationary_noise() {
         let path =
             std::env::var("APM_LIB").expect("set APM_LIB to the webrtc-apm shared library path");

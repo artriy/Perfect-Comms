@@ -236,6 +236,34 @@ impl Dsp {
         Ok(())
     }
 
+    pub(crate) fn aec_active(&self) -> bool {
+        self.config.aec && self.apm.is_some()
+    }
+
+    pub(crate) fn prepare_playback_reference(&mut self, epoch: u64) {
+        if self.playback_timing_epoch == Some(epoch) {
+            return;
+        }
+        if self.playback_timing_epoch.is_some() && self.aec_active() {
+            if let Err(error) = self.reset_capture_history() {
+                self.disable_apm_after_runtime_error("playback route reset", error);
+            }
+        }
+        self.aec_stream_delay = AecStreamDelay::default();
+        self.playback_timing_epoch = Some(epoch);
+    }
+
+    pub(crate) fn analyze_render(&mut self, mono: &[f32]) -> bool {
+        let Some(apm) = self.apm.as_mut().filter(|_| self.config.aec) else {
+            return false;
+        };
+        if let Err(error) = apm.analyze_reverse(mono) {
+            self.disable_apm_after_runtime_error("reverse analysis", error);
+            return false;
+        }
+        true
+    }
+
     pub fn far_end(&mut self, stereo: &[f32]) {
         if !self.config.aec {
             return;
@@ -264,13 +292,7 @@ impl Dsp {
         timing_complete: bool,
         playback_timing_epoch: u64,
     ) -> i32 {
-        if self.playback_timing_epoch != Some(playback_timing_epoch) {
-            // A new output stream has a different render hardware/queue path. Keep the adaptive
-            // APM instance, but let this route's first complete measurement replace the old
-            // route's delay immediately instead of walking toward it five milliseconds at a time.
-            self.aec_stream_delay = AecStreamDelay::default();
-            self.playback_timing_epoch = Some(playback_timing_epoch);
-        }
+        self.prepare_playback_reference(playback_timing_epoch);
         let applied_delay_ms = self
             .aec_stream_delay
             .update(measured_delay_ms, timing_complete);

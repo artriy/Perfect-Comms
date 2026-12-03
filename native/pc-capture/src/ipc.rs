@@ -464,11 +464,8 @@ pub fn read_frame_checked<R: BufRead>(r: &mut R) -> Result<Frame, proto::DecodeE
     }
 }
 
-fn enqueue_audio_out(playback: &Arc<Mutex<PlaybackRing>>, samples: &[f32]) -> (usize, bool) {
-    let mut playback = playback.lock().unwrap();
-    let queued_pairs_before_frame = playback.len();
-    let accepted = playback.push(samples);
-    (queued_pairs_before_frame, accepted)
+fn enqueue_audio_out(playback: &Arc<Mutex<PlaybackRing>>, samples: &[f32]) -> bool {
+    playback.lock().unwrap().push(samples)
 }
 
 #[derive(Debug, PartialEq)]
@@ -2602,6 +2599,7 @@ fn run_authenticated_session(
     let out_spawn_ns = Arc::new(AtomicU64::new(0));
     let out_progress = Arc::new(PlaybackProgress::default());
     let aec_timing = Arc::new(AecTiming::default());
+    aec_timing.set_render_enabled(dsp.lock().unwrap().aec_active());
     let media_diagnostics = Arc::new(MediaDiagnostics::default());
     let (media_event_tx, media_event_rx) = std::sync::mpsc::sync_channel(64);
 
@@ -2770,6 +2768,7 @@ fn run_authenticated_session(
         let mut media_timeline = CaptureMediaTimeline::default();
         let mut encoder_history_is_reset = false;
         let mut was_transmit_enabled = false;
+        let mut last_render = None;
         let mut monitor_stereo = vec![0.0f32; proto::AUDIO_OUT_SAMPLES];
         let silence_frame = [0.0f32; proto::FRAME_SAMPLES];
         let mut frame = AudioFrame {
@@ -2795,6 +2794,7 @@ fn run_authenticated_session(
                         eprintln!("pc-capture: DSP privacy reset failed: {error}");
                         return;
                     }
+                    last_render = None;
                 }
                 if let Err(error) = encoder.reset_encoder() {
                     writer_counters.opus_errors.fetch_add(1, Ordering::Relaxed);
@@ -2919,10 +2919,9 @@ fn run_authenticated_session(
                     noise_gate.reset();
                     last_capture_stream = Some(capture_stream);
                 }
-                // Measure at the real DSP boundary so time spent waiting behind reverse-stream
-                // analysis and capture-ring backlog is included in the AEC delay.
+                writer_aec_timing.analyze_render(&mut dsp, &mut last_render);
                 let process_ns = monotonic_ns();
-                let aec = writer_aec_timing.snapshot_for_capture(process_ns, f);
+                let aec = writer_aec_timing.snapshot_for_capture(process_ns, f, last_render);
                 if f.capture_timestamp_valid && process_ns >= f.capture_ts_ns {
                     writer_capture_diagnostics
                         .observe_encoder_pop_age(process_ns - f.capture_ts_ns);
@@ -2933,6 +2932,9 @@ fn run_authenticated_session(
                     aec.timing_complete,
                     aec.playback_timing_epoch,
                 );
+                if !dsp.aec_active() {
+                    writer_aec_timing.set_render_enabled(false);
+                }
                 drop(dsp);
                 writer_aec_timing.note_applied_delay(applied_delay_ms);
                 if writer_capture_diagnostics.signal_windows_enabled() {
@@ -3138,7 +3140,6 @@ fn run_authenticated_session(
     let drain_playback = playback.clone();
     let drain_monitor_playback = monitor_playback.clone();
     let drain_monitor_state = monitor_state.clone();
-    let drain_dsp = dsp.clone();
     let drain_gs = game_state.clone();
     let drain_playback_lifecycle = playback_lifecycle.clone();
     let drain_out_selected = out_selected.clone();
@@ -3148,7 +3149,6 @@ fn run_authenticated_session(
     let drain_playback_supervision = playback_supervision.clone();
     let drain_telemetry = telemetry.clone();
     let drain_counters = counters.clone();
-    let drain_aec_timing = aec_timing.clone();
     #[cfg(windows)]
     let drain_obs = obs_recording.shared.clone();
     let drain_handle =
@@ -3357,16 +3357,12 @@ fn run_authenticated_session(
                         &drain_counters,
                         &drain_playback_supervision,
                     );
-                    if !drain_hfp_transition.lock().unwrap().pending {
-                        let (queued_pairs_before_frame, accepted) =
-                            enqueue_audio_out(&drain_playback, &stereo);
-                        drain_aec_timing.observe_render_queue_pairs(queued_pairs_before_frame);
-                        if accepted {
-                            drain_dsp.lock().unwrap().far_end(&stereo);
-                            drain_counters
-                                .playback_queued_pairs
-                                .fetch_add((stereo.len() / 2) as u64, Ordering::Relaxed);
-                        }
+                    if !drain_hfp_transition.lock().unwrap().pending
+                        && enqueue_audio_out(&drain_playback, &stereo)
+                    {
+                        drain_counters
+                            .playback_queued_pairs
+                            .fetch_add((stereo.len() / 2) as u64, Ordering::Relaxed);
                     }
                     #[cfg(windows)]
                     if recording_active {
@@ -3439,11 +3435,7 @@ fn run_authenticated_session(
                 if hfp_transition.lock().unwrap().pending {
                     continue 'control;
                 }
-                let (queued_pairs_before_frame, accepted) =
-                    enqueue_audio_out(&playback, &frame.samples);
-                aec_timing.observe_render_queue_pairs(queued_pairs_before_frame);
-                if accepted {
-                    dsp.lock().unwrap().far_end(&frame.samples);
+                if enqueue_audio_out(&playback, &frame.samples) {
                     counters
                         .playback_queued_pairs
                         .fetch_add((frame.samples.len() / 2) as u64, Ordering::Relaxed);
@@ -4019,13 +4011,15 @@ fn run_authenticated_session(
                         ns_very_high,
                         hpf,
                     } => {
-                        dsp.lock().unwrap().set(crate::dsp::DspConfig {
+                        let mut dsp = dsp.lock().unwrap();
+                        dsp.set(crate::dsp::DspConfig {
                             aec,
                             agc,
                             ns,
                             ns_very_high: ns && ns_very_high,
                             hpf,
                         });
+                        aec_timing.set_render_enabled(dsp.aec_active());
                     }
                     InboundOp::SetDiagnostics { enabled } => {
                         media_diagnostics.set_enabled(enabled);
@@ -5526,13 +5520,13 @@ mod tests {
     fn audio_out_enqueue_preserves_samples_for_selected_output_playback() {
         let playback = Arc::new(Mutex::new(PlaybackRing::new(8)));
         let first = [0.25, -0.25, 0.5, -0.5];
-        assert_eq!(enqueue_audio_out(&playback, &first), (0, true));
+        assert!(enqueue_audio_out(&playback, &first));
 
         let second = [0.75, -0.75];
-        assert_eq!(enqueue_audio_out(&playback, &second), (2, true));
+        assert!(enqueue_audio_out(&playback, &second));
 
         let rejected = [1.0; 12];
-        assert_eq!(enqueue_audio_out(&playback, &rejected), (3, false));
+        assert!(!enqueue_audio_out(&playback, &rejected));
 
         let mut ring = playback.lock().unwrap();
         assert_eq!(ring.pop_stereo(), Some((0.25, -0.25)));
