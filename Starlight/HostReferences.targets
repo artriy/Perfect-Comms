@@ -1,0 +1,24 @@
+<Project>
+  <PropertyGroup>
+    <_StarlightHostBuild>2320</_StarlightHostBuild>
+    <_StarlightHostDirectory>$(MSBuildThisFileDirectory)../artifacts/starlight-host/$(_StarlightHostBuild)</_StarlightHostDirectory>
+    <_StarlightApkName>starlight-$(_StarlightHostBuild).apk</_StarlightApkName>
+    <_StarlightApk>$(_StarlightHostDirectory)/$(_StarlightApkName)</_StarlightApk>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <_StarlightHostAssembly Include="core/0Harmony.dll;core/BepInEx.Core.dll;core/BepInEx.Unity.Common.dll;core/BepInEx.Unity.IL2CPP.dll;core/Il2CppInterop.Runtime.dll;core/SemanticVersioning.dll" />
+    <_StarlightHostAssembly Include="interop/Assembly-CSharp.dll;interop/Hazel.dll;interop/Il2Cppmscorlib.dll;interop/Unity.TextMeshPro.dll;interop/UnityEngine.AnimationModule.dll;interop/UnityEngine.AudioModule.dll;interop/UnityEngine.CoreModule.dll;interop/UnityEngine.ImageConversionModule.dll;interop/UnityEngine.InputLegacyModule.dll;interop/UnityEngine.Physics2DModule.dll;interop/UnityEngine.TextCoreFontEngineModule.dll;interop/UnityEngine.UI.dll;interop/UnityEngine.UIModule.dll" />
+    <Reference Include="@(_StarlightHostAssembly->'$(_StarlightHostDirectory)/assets/BepInEx/%(Identity)')" Private="$(StarlightHostCopyLocal)" />
+  </ItemGroup>
+
+  <Target Name="ResolveStarlightHostReferences" BeforeTargets="ResolveAssemblyReferences" Condition="'$(DesignTimeBuild)' != 'true'">
+    <DownloadFile Condition="!Exists('$(_StarlightApk)')"
+                  SourceUrl="https://github.com/All-Of-Us-Mods/starlight-releases/releases/download/$(_StarlightHostBuild)/$(_StarlightApkName)"
+                  DestinationFolder="$(_StarlightHostDirectory)"
+                  DestinationFileName="$(_StarlightApkName)" />
+    <VerifyFileHash File="$(_StarlightApk)" Hash="A0DEC1909F9D5DCF38A1EC72633FBB7AFD33748E9AEC84F93F7895B9D98BEE9E" />
+    <Unzip SourceFiles="$(_StarlightApk)" DestinationFolder="$(_StarlightHostDirectory)"
+           Include="@(_StarlightHostAssembly->'assets/BepInEx/%(Identity)')" />
+  </Target>
+</Project>

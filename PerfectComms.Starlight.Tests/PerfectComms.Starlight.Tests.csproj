@@ -9,13 +9,10 @@
     <IsPackable>false</IsPackable>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <NuGetLockFilePath>$(MSBuildThisFileDirectory)packages.lock.json</NuGetLockFilePath>
-    <AmongUsGameLibsVersion>2026.8.18</AmongUsGameLibsVersion>
+    <StarlightHostCopyLocal>true</StarlightHostCopyLocal>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="AmongUs.GameLibs.Android"
-                      Version="$(AmongUsGameLibsVersion)"
-                      PrivateAssets="all" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
     <PackageReference Include="xunit.v3.mtp-off" Version="4.0.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">
@@ -27,20 +24,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Reference Include="Assembly-CSharp">
-      <HintPath>$(NuGetPackageRoot)\amongus.gamelibs.android\$(AmongUsGameLibsVersion)\build\Assembly-CSharp.dll</HintPath>
-      <Private>true</Private>
-    </Reference>
-    <Reference Include="UnityEngine.CoreModule">
-      <HintPath>$(NuGetPackageRoot)\amongus.gamelibs.android\$(AmongUsGameLibsVersion)\build\UnityEngine.CoreModule.dll</HintPath>
-      <Private>true</Private>
-    </Reference>
-  </ItemGroup>
-
-  <ItemGroup>
     <Compile Include="..\PerfectComms.Tests\AndroidMicrophoneMonitorTests.cs"
              Link="AndroidMicrophoneMonitorTests.cs" />
     <Compile Include="..\PerfectComms.Tests\AndroidTouchInputDecisionTests.cs"
              Link="AndroidTouchInputDecisionTests.cs" />
   </ItemGroup>
+
+  <Import Project="../Starlight/HostReferences.targets" />
 </Project>

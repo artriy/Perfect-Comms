@@ -114,13 +114,14 @@ public class VoiceChatPluginMain : BasePlugin
         ResidentObject.hideFlags |= HideFlags.DontUnloadUnusedAsset | HideFlags.HideAndDontSave;
         VCManager.RegisterSceneHook();
         VoiceUiDriver.Register();
-        IL2CPPChainloader.Instance.Finished += () => VoiceReactorCredits.Register(Harmony);
         VoiceChatHudState.Init();
         VoiceChatPatches.RegisterKeybindHandlers();
         ApplyHarmonyPatchesResiliently();
-        // Join and disconnect are one privacy-critical lifecycle contract. A partial resilient
-        // patch pass must not leave voice capture running without its authoritative teardown hook.
-        VoiceJoinGuard.ValidateCriticalPatchHealth();
+        IL2CPPChainloader.Instance.Finished += () =>
+        {
+            VoiceJoinGuard.Initialize(Harmony, IL2CPPChainloader.Instance.Plugins.ContainsKey("gg.reactor.api"));
+            VoiceReactorCredits.Register(Harmony);
+        };
         VanillaLobbyPatchDiagnostics.LogPatchState(Harmony);
         VoiceDiagnostics.DebugInfo("[VC] Perfect Comms loaded.");
     }
@@ -139,7 +140,7 @@ public class VoiceChatPluginMain : BasePlugin
             catch (Exception ex)
             {
                 skipped++;
-                VoiceDiagnostics.DebugWarning($"[VC] Skipped Harmony patch class {type.FullName}: {ex.Message}");
+                Log.LogWarning($"Skipped Harmony patch class {type.FullName}: {ex}");
             }
         }
 

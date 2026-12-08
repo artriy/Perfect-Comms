@@ -60,13 +60,13 @@ dotnet build PerfectComms.csproj -c Release --no-restore
 dotnet test PerfectComms.Tests/PerfectComms.Tests.csproj -c Release --no-restore
 ```
 
-The Android target is `PerfectComms.Starlight.csproj`, a net10.0 Starlight
-plugin compiled with `ANDROID` and `STARLIGHT` against
-`AmongUs.GameLibs.Android` `2026.8.18` and the Starlight `1.6.3` host contract.
-The Starlight build restores the media,
-plugin, and merge-tool dependency graphs with `--locked-mode`; committed lock
-files make a dependency change fail the restore instead of silently changing
-the build.
+The Android target is `PerfectComms.Starlight.csproj`, a net10.0 plugin compiled
+with `ANDROID` and `STARLIGHT` against the managed assemblies shipped in
+[Starlight 2.3.2](https://github.com/All-Of-Us-Mods/starlight-releases/tag/2320)
+for the December Among Us update. The build downloads the pinned APK once,
+verifies its SHA-256, and extracts the required references under
+`artifacts/starlight-host/2320`. Host assemblies are not distributed with the
+plugin. NuGet dependencies are restored with `--locked-mode`.
 
 The Cloudflare Worker uses an exact Wrangler lockfile. Its hibernating Durable
 Object holds live lobby state on host WebSocket connections and pushes

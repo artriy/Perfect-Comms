@@ -20,10 +20,6 @@ namespace VoiceChatPlugin.VoiceChat;
 // servers and dropped the HOST a few seconds later. Rejecting at scene-change is what
 // Reactor does and it never disconnects the host.
 //
-// Reactor coexistence: when Reactor is loaded it registers Perfect Comms into its own
-// handshake (we ship RequireOnAllClients via AssemblyMetadata, see AssemblyInfo.cs)
-// and does this gating natively, so ALL patches here stand down (ReactorHandlesIt).
-//
 // ponytail: plaintext version, no HMAC (a client-only mod can't keep a secret). The
 // only fragile piece is the IL2CPP coroutine patch via Il2CppStateMachineWrapper; it
 // is try/catch-guarded at every site, so a future game change disables the guard
@@ -51,8 +47,7 @@ internal static class VoiceJoinGuard
 
     private static bool _loggedActive;
 
-    private static bool _reactorProbed;
-    private static bool _reactorPresent;
+    private static bool _reactorHandlesVersionGate;
     private static bool _patchHealthEvaluated;
     private static bool _criticalPatchPairHealthy;
     private static string _patchHealthReason = "not-evaluated";
@@ -60,25 +55,6 @@ internal static class VoiceJoinGuard
     private static DateTime _nextGenerationWarningUtc = DateTime.MinValue;
 
     private static void Dbg(string msg) => VoiceChatPluginMain.Logger.LogMessage("[JoinGuard] " + msg);
-
-    internal static bool ReactorHandlesItPublic => ReactorHandlesIt();
-
-    private static bool ReactorHandlesIt()
-    {
-        if (_reactorProbed) return _reactorPresent;
-        _reactorProbed = true;
-        try
-        {
-            _reactorPresent = BepInEx.Unity.IL2CPP.IL2CPPChainloader.Instance.Plugins.ContainsKey("gg.reactor.api");
-        }
-        catch (Exception ex)
-        {
-            _reactorPresent = false;
-            Dbg("reactor probe failed: " + ex.Message);
-        }
-        if (_reactorPresent) Dbg("Reactor present -> standalone guard standing down (Reactor gates version natively)");
-        return _reactorPresent;
-    }
 
     // Kept for VCManager's existing call sites; nothing to reset in the new model.
     public static void Reset()
@@ -112,42 +88,67 @@ internal static class VoiceJoinGuard
         }
         catch { }
         _loggedActive = true;
-        if (ReactorHandlesIt()) return;
+        if (_reactorHandlesVersionGate) return;
         Dbg($"active ver={VoiceChatPluginMain.Version} (scene-change gate)");
     }
 
-    internal static void ValidateCriticalPatchHealth()
+    internal static void Initialize(Harmony harmony, bool reactorPresent)
     {
-        bool reactor = ReactorHandlesIt();
-        bool inject = HasOurPrefix(CoSendSceneChangePatch.TargetMethod());
-        bool validate = HasOurPrefix(HandleGameDataInnerPatch.TargetMethod());
+        _reactorHandlesVersionGate = reactorPresent;
+        bool inject = !reactorPresent && TryInstallStandalonePrefix(
+            harmony, nameof(InnerNetClient.CoSendSceneChange), typeof(CoSendSceneChangePatch));
+        bool validate = !reactorPresent && TryInstallStandalonePrefix(
+            harmony, nameof(InnerNetClient.HandleGameDataInner), typeof(HandleGameDataInnerPatch));
         bool disconnect = HasOurPrefix(AccessTools.Method(
             typeof(InnerNetClient), nameof(InnerNetClient.DisconnectInternal)));
         bool joined = HasOurPostfix(AccessTools.Method(
             typeof(AmongUsClient), nameof(AmongUsClient.OnGameJoined)));
+        bool receive = HasOurPostfix(AccessTools.Method(
+            typeof(PlayerControl), nameof(PlayerControl.HandleRpc)));
 
-        _criticalPatchPairHealthy = IsCriticalPatchPairHealthy(
-            joined, disconnect, inject, validate, reactor);
+        _criticalPatchPairHealthy = AreCriticalHooksRegistered(
+            joined, disconnect, receive, inject, validate, reactorPresent);
         _patchHealthEvaluated = true;
-        _patchHealthReason = _criticalPatchPairHealthy
-            ? "healthy"
-            : $"join={joined} disconnect={disconnect} inject={inject} validate={validate} reactor={reactor}";
+        _patchHealthReason = $"join={joined} disconnect={disconnect} rpc={receive} inject={inject} validate={validate} reactor={reactorPresent}";
 
         VoiceDiagnostics.Log(
             "voice.patch-health",
             $"healthy={_criticalPatchPairHealthy} {_patchHealthReason}");
-        if (!_criticalPatchPairHealthy)
+        if (_criticalPatchPairHealthy)
+            Dbg($"hooks registered; version gate={(reactorPresent ? "Reactor" : "Perfect Comms")}");
+        else
+        {
+            VoiceChatPluginMain.Logger.LogWarning($"Perfect Comms voice disabled: critical game hooks are unavailable. ({_patchHealthReason})");
             WarnCriticalPatchFailure(force: true);
+        }
     }
 
-    internal static bool IsCriticalPatchPairHealthy(
+    private static bool TryInstallStandalonePrefix(Harmony harmony, string coroutine, Type patch)
+    {
+        try
+        {
+            var target = Il2CppStateMachineWrapper<InnerNetClient>.GetStateMachineMoveNext(coroutine);
+            if (target == null) return false;
+            harmony.Patch(target, prefix: new HarmonyMethod(patch, nameof(CoSendSceneChangePatch.Prefix)));
+            return HasOurPrefix(target);
+        }
+        catch (Exception ex)
+        {
+            VoiceChatPluginMain.Logger.LogWarning($"Could not patch {coroutine}.MoveNext: {ex}");
+            return false;
+        }
+    }
+
+    internal static bool AreCriticalHooksRegistered(
         bool joinedPatch,
         bool disconnectPatch,
+        bool receivePatch,
         bool versionInjectPatch,
         bool versionValidatePatch,
         bool reactorHandlesVersionGate)
         => joinedPatch
            && disconnectPatch
+           && receivePatch
            && (reactorHandlesVersionGate || (versionInjectPatch && versionValidatePatch));
 
     internal static bool CanStartVoiceForCurrentSession(int gameId, out string reason)
@@ -248,17 +249,11 @@ internal static class VoiceJoinGuard
     }
 
     // ---- Client side: inject our version onto the SceneChange we send while joining ----
-    [HarmonyPatch]
     private static class CoSendSceneChangePatch
     {
-        public static MethodBase? TargetMethod()
-            => Il2CppStateMachineWrapper<InnerNetClient>.GetStateMachineMoveNext(nameof(InnerNetClient.CoSendSceneChange));
-
-        public static bool Prepare() => Il2CppStateMachineWrapper<InnerNetClient>.GetStateMachineMoveNext(nameof(InnerNetClient.CoSendSceneChange)) != null;
-
         public static bool Prefix(Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase __instance, ref bool __result)
         {
-            if (ReactorHandlesIt()) return true;
+            if (!_criticalPatchPairHealthy) return true;
             try
             {
                 var wrapper = new Il2CppStateMachineWrapper<InnerNetClient>(__instance);
@@ -300,17 +295,11 @@ internal static class VoiceJoinGuard
     }
 
     // ---- Host side: validate the injected version at scene-change, before spawn ----
-    [HarmonyPatch]
     private static class HandleGameDataInnerPatch
     {
-        public static MethodBase? TargetMethod()
-            => Il2CppStateMachineWrapper<InnerNetClient>.GetStateMachineMoveNext(nameof(InnerNetClient.HandleGameDataInner));
-
-        public static bool Prepare() => Il2CppStateMachineWrapper<InnerNetClient>.GetStateMachineMoveNext(nameof(InnerNetClient.HandleGameDataInner)) != null;
-
         public static bool Prefix(Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase __instance, ref bool __result)
         {
-            if (ReactorHandlesIt()) return true;
+            if (!_criticalPatchPairHealthy) return true;
             MessageReader? reader = null;
             try
             {
@@ -393,12 +382,12 @@ internal static class VoiceJoinGuard
     [HarmonyPatch(typeof(InnerNetClient), nameof(InnerNetClient.DisconnectInternal))]
     private static class DisconnectInternalPatch
     {
-        public static void Prefix(InnerNetClient __instance, ref DisconnectReasons reason)
+        public static void Prefix(InnerNetClient __instance, ref DisconnectReasons __0)
         {
             // DisconnectInternal is the earliest deterministic local-lobby exit boundary. Release
             // the voice session here (capture, peers, routing, and the helper process). EndGame ->
             // lobby transitions do not disconnect and therefore retain the same uninterrupted lease.
-            var lifetimeReason = $"innernet-disconnect:{reason}";
+            var lifetimeReason = $"innernet-disconnect:{__0}";
             VoiceRoomLifetimeGate.MarkExplicitDisconnect(lifetimeReason);
             try { VoiceLobbyRegistryPublisher.ClearLocalListing(); }
             catch { /* registry cleanup must never interfere with vanilla disconnect */ }
@@ -411,12 +400,9 @@ internal static class VoiceJoinGuard
                 catch { }
             }
 
-            // Reactor also swaps this screen; when it's present we never set our reason
-            // (all our patches stand down), but bail explicitly so we can never clobber
-            // Reactor's own kick-reason screen.
-            if (ReactorHandlesIt()) return;
-            if (reason != DisconnectReasons.Kicked || _pendingKickReason == null) return;
-            reason = DisconnectReasons.Custom;
+            if (_reactorHandlesVersionGate) return;
+            if (__0 != DisconnectReasons.Kicked || _pendingKickReason == null) return;
+            __0 = DisconnectReasons.Custom;
             __instance.LastCustomDisconnect = _pendingKickReason;
             _pendingKickReason = null;
             Dbg("disconnect swap -> perfect comms reason");

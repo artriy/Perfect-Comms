@@ -437,13 +437,13 @@ internal static class AmongUsRpcSignaling
     [HarmonyPatch(typeof(PlayerControl), nameof(PlayerControl.HandleRpc))]
     private static class PlayerControlHandleRpcPatch
     {
-        public static void Postfix(PlayerControl __instance, byte callId, MessageReader reader)
+        public static void Postfix(PlayerControl __instance, byte __0, MessageReader __1)
         {
-            if (callId != SignalingRpcId) return;
+            if (__0 != SignalingRpcId) return;
 
             try
             {
-                var frame = reader.ReadBytesAndSize();
+                var frame = __1.ReadBytesAndSize();
                 var senderClientId = -1;
                 var clientInstance = AmongUsClient.Instance;
                 var targetClientId = clientInstance?.ClientId ?? -1;

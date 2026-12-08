@@ -2117,17 +2117,21 @@ def verify_starlight_source(root: Path) -> None:
         element.attrib.get("Include"): element
         for element in project_items(plugin, "PackageReference")
     }
-    unity_reference = plugin_package_references.get("BepInEx.Unity.IL2CPP")
-    if unity_reference is None:
-        fail(f"{plugin_path}: missing BepInEx.Unity.IL2CPP dependency metadata")
-    excluded_unity_assets = {
-        value.strip().lower()
-        for value in unity_reference.attrib.get("ExcludeAssets", "").split(";")
-    }
-    if not {"native", "runtime"}.issubset(excluded_unity_assets):
-        fail(
-            f"{plugin_path}: BepInEx.Unity.IL2CPP must exclude runtime and native assets"
-        )
+    host_targets = require_file(root, "Starlight/HostReferences.targets")
+    if not any(
+        normalize_project_path(element.attrib.get("Project", ""))
+        == "Starlight/HostReferences.targets"
+        for element in plugin.findall("Import")
+    ):
+        fail(f"{plugin_path}: missing Starlight host reference import")
+    if project_property(plugin, "StarlightHostCopyLocal", str(plugin_path)) != "false":
+        fail(f"{plugin_path}: Starlight host references must not be copied to output")
+    host_references = project_items(parse_project(host_targets), "Reference")
+    if not host_references or any(
+        element.attrib.get("Private") != "$(StarlightHostCopyLocal)"
+        for element in host_references
+    ):
+        fail(f"{host_targets}: host references must respect compile-only packaging")
 
 
     project_references = {

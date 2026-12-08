@@ -97,12 +97,12 @@ internal static class Program
     private static readonly IReadOnlySet<string> AllowedExternalAssemblyReferences =
         new HashSet<string>(StringComparer.Ordinal)
         {
-            "0Harmony|2.10.2.0|",
+            "0Harmony|2.16.1.0|",
             "Assembly-CSharp|0.0.0.0|",
             "BepInEx.Core|6.0.0.0|",
             "BepInEx.Unity.IL2CPP|6.0.0.0|",
             "Hazel|1.0.0.0|",
-            "Il2CppInterop.Runtime|1.4.6.0|",
+            "Il2CppInterop.Runtime|1.5.2.0|",
             "Il2Cppmscorlib|4.0.0.0|",
             "Microsoft.CSharp|10.0.0.0|b03f5f7f11d50a3a",
             "Microsoft.Extensions.DependencyInjection.Abstractions|8.0.0.0|adb9793829ddae60",
@@ -2184,7 +2184,7 @@ internal static class Program
             if (!AllowedExternalAssemblyReferences.Contains(identity))
             {
                 throw new InvalidOperationException(
-                    $"External assembly reference is outside the Starlight 1.6.3 contract: {reference.FullName}.");
+                    $"External assembly reference is outside the Starlight 2.3.2 contract: {reference.FullName}.");
             }
 
             if (HostProvidedAssemblies.Contains(reference.Name))

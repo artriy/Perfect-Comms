@@ -38,7 +38,7 @@ Voice does not start in Freeplay or in games hosted on this computer (`localhost
 | Build | Game |
 | :--- | :--- |
 | Desktop `PerfectComms.dll` | Among Us v19 or newer, x64 Windows build. Current release targets Steam Among Us `2026.9.29`. Windows x86 not supported. |
-| Android `PerfectCommsStarlight.dll` | Starlight on Android, built against `AmongUs.GameLibs.Android` `2026.8.18` and the Starlight `1.6.3` host contract. |
+| Android `PerfectCommsStarlight.dll` | Starlight 2.3.2 on Android, targeting Among Us `2026.12.1`. |
 
 If a game update breaks hooks Perfect Comms needs, voice stays off and the HUD repeats **Perfect Comms voice disabled: critical game hooks are unavailable. Update the mod or game.** Install the release that supports your game version.
 

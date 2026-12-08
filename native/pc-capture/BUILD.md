@@ -114,8 +114,8 @@ layer. Native Windows launches use Cubeb's WASAPI backend.
 Android remains a separate media surface. Starlight owns microphone capture and
 Unity owns `AudioSource` playback, while the net10.0 managed Starlight media project owns
 Opus, mixing, and peer transport. `PerfectComms.Starlight.csproj` compiles with
-`ANDROID` and `STARLIGHT` against `AmongUs.GameLibs.Android` `2026.8.18` and the
-Starlight `1.6.3` host contract. Run `bash scripts/package-starlight.sh Release` or
+`ANDROID` and `STARLIGHT` against the managed assemblies shipped in Starlight
+`2.3.2`. Run `bash scripts/package-starlight.sh Release` or
 `pwsh scripts/package-starlight.ps1 -Configuration Release` to create
 `artifacts/PerfectCommsStarlight.dll`. The self-contained managed DLL includes
 the merged media dependency closure, the Perfect Comms license, the Starlight
