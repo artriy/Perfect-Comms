@@ -19,7 +19,7 @@
   <a href="#install">Install</a> &nbsp;·&nbsp;
   <a href="#controls">Controls</a> &nbsp;·&nbsp;
   <a href="#settings">Settings</a> &nbsp;·&nbsp;
-  <a href="#supported-mods">Supported mods</a> &nbsp;·&nbsp;
+  <a href="#featured-mod-integrations">Featured mod integrations</a> &nbsp;·&nbsp;
   <a href="#for-mod-developers">Mod developers</a>
 </p>
 
@@ -32,7 +32,7 @@
   <tr><td><b>Built into the game</b></td><td>Talk through your own mic inside the match. No Discord or mute bots.</td></tr>
   <tr><td><b>Proximity audio</b></td><td>Clear up close and quiet at a distance, with optional wall and vision occlusion.</td></tr>
   <tr><td><b>Host-tuned rounds</b></td><td>Hearing range, ghost and meeting rules, Team Radio, and an optional Meetings &amp; Lobby Only mode.</td></tr>
-  <tr><td><b>Role-aware voice</b></td><td>Role mutes, private Team Radio, and muffled hearing with <a href="#supported-mods">supported mods</a>.</td></tr>
+  <tr><td><b>Role-aware voice</b></td><td>Role mutes, private Team Radio, and hearing effects with <a href="#featured-mod-integrations">mods such as TOU-Mira and Endless Host Roles</a>.</td></tr>
   <tr><td><b>Voice lobbies</b></td><td>Find voice-ready public lobbies from the main menu.</td></tr>
   <tr><td><b>Plug and play</b></td><td>A short first-time setup, then every option is one key away (<code>F10</code>).</td></tr>
 </table>
@@ -122,17 +122,20 @@ Click a tab to see that screen exactly as it looks in game.
 | Talk distance, falloff, and occlusion | Mic and speaker device |
 | Vent, ghost, and meeting voice rules | Open Mic, Push To Talk, and an optional noise gate |
 | Team Radio channels | Meeting spatial audio, noise suppression, and echo cancellation |
-| Role-based mutes (with supported mods) | Per-player volume and HUD layout |
+| Role-based mutes (with mod integrations) | Per-player volume and HUD layout |
 
 **Recording on Windows:** the optional OBS plugin saves separate per-player or alive/dead voice files next to your recording. [Setup guide](https://artriy.github.io/Perfect-Comms/obs#obs-recording-integration).
 
-## Supported mods
+## Featured mod integrations
 
-Perfect Comms works on its own. Supported mods unlock extra voice behavior automatically when they're installed.
+Perfect Comms works on its own. Here are two examples of mods that use the [Perfect Comms API](#for-mod-developers) to add voice rules for their roles.
 
 | Mod | Voice behavior |
 | :--- | :--- |
-| **TOU-Mira** | Blackmailer, Jailor, Parasite / Puppeteer, Swooper, and Glitch mutes.<br>Crewpostor impostor voice rules.<br>Medium ghost voice modes.<br>Muffled hearing for Eclipsal, Grenadier, and Hypnotist effects.<br>Team Radio for Impostors, Vampires, and Lovers, with keybind cycling. |
+| **[TOU-Mira](https://github.com/AU-Avengers/TOU-Mira)** | Blackmailer, Jailor, Parasite, Puppeteer, Swooper, and Glitch mutes.<br>Impostor hearing rules for Crewpostor and ghost voice modes for Medium.<br>Muffled hearing from Eclipsal, Grenadier, and Hypnotist effects.<br>Team Radio for Vampires and Lovers alongside the built-in Impostors channel. |
+| **[Endless Host Roles (EHR)](https://github.com/Gurge44/EndlessHostRoles)** | Voice mutes for Silencer, Venerer, Devourer, and Shadow effects.<br>Chat mutes also apply to voice. Invisibility, camouflage, and time freezes can mute players during tasks.<br>Experimental Lovers Team Radio with an **L** badge. |
+
+See the [role-by-role guide and version requirements](https://artriy.github.io/Perfect-Comms/compatibility#mod-compatibility-and-integrations).
 
 ## For mod developers
 

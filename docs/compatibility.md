@@ -1,5 +1,5 @@
 ---
-description: "Version matching, supported game builds, platform differences, other mods and connection messages."
+description: "Version matching, supported game builds, platform differences, TOU-Mira and Endless Host Roles voice integrations, and connection messages."
 ---
 
 # Compatibility and versions
@@ -56,15 +56,54 @@ If a game update breaks hooks Perfect Comms needs, voice stays off and the HUD r
 
 Under Proton or Wine, the helper runs as a native Linux or macOS process, not inside Wine. On native Windows, antivirus can block it; see [Antivirus blocks voice chat](/troubleshooting#antivirus-blocks-voice-chat).
 
-## Other mods
+## Mod compatibility and integrations
 
-Perfect Comms runs without MiraAPI, Reactor, or any role mod. Role mods add voice behavior through the [Perfect Comms API](/api/); their options appear under **Mod behaviour** in [Host voice settings](/host).
+Perfect Comms runs without MiraAPI, Reactor, or any role mod. Keep the BepInEx, MiraAPI, and Reactor files your modpack supplies. Do not install extra copies. When present, Reactor handles the version check and lists Perfect Comms in its credits.
 
-- **TOU-Mira:** v1.7.0 and later require Perfect Comms v4.1.7 or newer. Perfect Comms v4.1.6 and earlier support TOU-Mira only through v1.6.3.
-- **Reactor:** optional. When present, it does the version check and lists Perfect Comms in its credits.
-- Keep the BepInEx, MiraAPI, and Reactor files your modpack supplies. Do not install extra copies.
+These are two examples of mods that add role-specific voice rules through the [Perfect Comms API](/api/), not a complete list of compatible mods. The host's [Team Radio settings](/host#team-radio-tab) still control when private channels are available.
 
-The API package is versioned separately; see [Mod Integration](/api/) for which mod versions each API version supports.
+### TOU-Mira
+
+[TOU-Mira](https://github.com/AU-Avengers/TOU-Mira) v1.7.0 and later require Perfect Comms v4.1.7 or newer. Perfect Comms v4.1.6 and earlier support TOU-Mira only through v1.6.3. Hosts can configure these rules under **Mod behaviour** in the [TOU MIRA tab](/host#tou-mira-tab).
+
+**Role mutes and hearing effects**
+
+- **Blackmailer:** Blackmailed players are muted during meetings and exile. The host can extend the mute into the next task round.
+- **Jailor:** Jailed players are muted during meetings and exile. The Jailor can temporarily let them speak if the host allows it.
+- **Parasite:** The controlled player is muted during tasks. The Parasite can hear from both their own position and the victim's.
+- **Puppeteer:** The controlled player is muted during tasks. The Puppeteer can hear from the victim's position instead of their own.
+- **Swooper:** The Swooper is muted while swooped.
+- **Glitch:** Hacked players are muted until the hack ends.
+- **Crewpostor:** Impostor hearing rules apply to vents and ghosts. This does not grant access to Impostors Team Radio.
+- **Medium:** During tasks, the host can allow the Medium to speak to ghosts, hear them, or both. This is off by default.
+- **Eclipsal and Grenadier:** Blinded or flashed players hear muffled voices during tasks.
+- **Hypnotist:** Hypnotized players hear muffled voices during Mass Hysteria.
+
+**Team Radio**
+
+- **Impostors:** Use the built-in private Impostors channel.
+- **Vampires:** Share a private channel with other Vampires.
+- **Lovers:** Each pair gets its own private channel.
+
+### Endless Host Roles (EHR)
+
+[Endless Host Roles v8.1.2](https://github.com/Gurge44/EndlessHostRoles/releases/tag/v8.1.2) includes experimental Perfect Comms integration for IL2CPP builds, not Mono. EHR applies these rules automatically without a separate host settings tab. Even in a host-only EHR game, [everyone needs the host's version of Perfect Comms](#everyone-needs-the-hosts-exact-version) when the host runs it.
+
+**Role mutes**
+
+- **Silencer:** Silenced players are muted during meetings and exile.
+- **Venerer:** The Venerer is muted while camouflaged during tasks.
+- **Devourer:** Players consumed by the Devourer are muted during tasks.
+- **Shadow:** Players camouflaged by Shadow are muted during tasks.
+
+**Other voice interactions**
+
+- EHR chat mutes also mute voice.
+- During tasks, invisible players are muted. Global camouflage and time freezes mute all living players.
+
+**Team Radio**
+
+- **Lovers:** EHR adds a **Lovers** channel with an **L** badge outside the lobby while both partners are alive. In v8.1.2, [EHR assigns different channel keys to the two partners](https://github.com/Gurge44/EndlessHostRoles/blob/v8.1.2/Modules/ModCompatibility/PerfectCommsVoiceIntegration.cs). The badge can appear even though the partners cannot hear each other on that channel.
 
 ## Connection status messages
 

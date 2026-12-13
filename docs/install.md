@@ -81,7 +81,7 @@ If these are missing on desktop, check `BepInEx/LogOutput.log`. On Starlight, fo
 
 ## Requirements
 
-Desktop needs **BepInEx 6 (Unity IL2CPP)**, which is not included: keep your modpack's copy or install it as above. MiraAPI, Reactor, and TOU-Mira are not required; supported mods such as TOU-Mira are detected at runtime and bring their own dependencies.
+Desktop needs **BepInEx 6 (Unity IL2CPP)**, which is not included: keep your modpack's copy or install it as above. Perfect Comms does not require MiraAPI, Reactor, or a role mod. For optional voice features in TOU-Mira and Endless Host Roles, see [Mod compatibility and integrations](/compatibility#mod-compatibility-and-integrations).
 
 Desktop runs on Windows, Linux/Proton, and macOS/Wine with the x64 Windows game build (latest release targets Steam Among Us `2026.9.29`). Windows x86 is not supported. Exact versions are in [Compatibility](/compatibility).
 

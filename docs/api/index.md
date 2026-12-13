@@ -99,11 +99,17 @@ bool ready = PerfectCommsApi.Supports(
 | Host options and tab | Persistent local-host toggles/enums/numbers with lobby sync and conditional rows | [Host Options & Tabs](/api/host-options) |
 | Overlay privacy and appearance | Hide, dim, or safely alias voice presentation; classify animated custom colors | [Overlay Privacy](/api/overlay-privacy) |
 
-[Examples](/api/examples) includes a TOU-Mira parity matrix covering every built-in role voice option.
+[Examples](/api/examples) maps TOU-Mira's voice settings to API calls. The [player guide to mod integrations](/compatibility#mod-compatibility-and-integrations) describes what players hear.
 
 ### Source-owned TOU-Mira integration
 
 Current Town of Us Mira builds register their full Perfect Comms integration from their own soft-dependency bridge. No claim or cutover call is needed, and Perfect Comms has no TOU-Mira adapter or duplicate settings. Without Perfect Comms, TOU-Mira skips only that registration.
+
+### Endless Host Roles integration
+
+[Endless Host Roles](https://github.com/Gurge44/EndlessHostRoles/blob/v8.1.2/Modules/ModCompatibility/PerfectCommsVoiceIntegration.cs) uses `RegisterVoiceRule` for chat mutes and role effects and `RegisterManagedRadioChannel` for Lovers. It reads EHR's own role state without registering a host settings tab.
+
+For a private pair channel, return the **same key for both partners**. EHR v8.1.2 uses the other player's ID, which gives the two partners different keys. Use a shared pair ID as in the [Lovers example](/api/examples#vampire-and-lovers-managed-team-radio).
 
 ## Runtime contract
 

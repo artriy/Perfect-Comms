@@ -62,7 +62,7 @@ Ghost listening grants no replies to the living and no Team Radio access, and le
 | **Team Radio - Usable in Meetings** | Off | **Team Radio** is on | Channels usable in meetings. |
 | **Team Radio - Usable in Tasks Phase** | On | **Team Radio** and **Team Radio - Usable in Meetings** are on | Channels usable during tasks; saved value applies while hidden. |
 
-Controls: [Keybinds](/settings#keybinds-tab-desktop) on desktop, the Team Radio button on Android. Mod channels (for example TOU-Mira Vampires and Lovers) are switched in that mod's tab.
+Controls: [Keybinds](/settings#keybinds-tab-desktop) on desktop, the Team Radio button on Android. Hosts can enable Vampires and Lovers in the [TOU MIRA tab](#tou-mira-tab). Other mods, such as [Endless Host Roles](/compatibility#endless-host-roles-ehr), add channels automatically without a settings tab.
 
 ## TOU MIRA tab
 
@@ -79,7 +79,7 @@ Registered by TOU-Mira through the [mod integration API](/api/); shown under **M
 | **Swooper: Mute While Swooped** | On | Mutes a Swooper while the swoop is active. |
 | **Eclipsal/Grenadier: Muffle Blinded/Flashed Hearing** | On | Muffles incoming voice for the affected local listener. |
 | **Hypnotist: Muffle Hypnotized During Hysteria** | On | Muffles incoming voice for affected players during Mass Hysteria. |
-| **Crewpostor: Use Impostor Voice** | On | Uses impostor-equivalent private voice and Team Radio classification. |
+| **Crewpostor: Use Impostor Voice** | On | Applies Impostor vent and ghost hearing rules without granting access to Impostors Team Radio. |
 | **Glitch: Mute Hacked Players** | On | Mutes a player while the Glitch's Hack effect is active. |
 | **Jailor: Mute Jailee in Meetings** | On | Mutes the jailee during Meeting and Exile voice unless temporarily allowed. |
 | **Jailor: Jail Persists If Jailor Dies** | Off | Keeps meeting voice jail active after the Jailor dies; shown when jailee muting is enabled. |
