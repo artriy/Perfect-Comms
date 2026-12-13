@@ -589,10 +589,11 @@ public static class VoiceSettingsPanel
                 .Build(pane, paneW, y, RowH, SettingHelp(s.MicMode)),
         });
         Toggle(defs, "Noise Gate", s.NoiseGateEnabled);
-#if WINDOWS
         Toggle(defs, "Noise Suppression", s.NoiseSuppressionEnabled);
         Toggle(defs, "Stronger Noise Suppression", s.StrongerNoiseSuppressionEnabled);
         Toggle(defs, "Echo Cancellation", s.EchoCancellationEnabled);
+#if ANDROID
+        Toggle(defs, "Automatic Mic Gain", s.AutomaticMicGainEnabled);
 #endif
         Slider(defs, "Voice Falloff Softness", s.VoiceFalloffSoftness, Pct);
         Section(defs, "Startup");

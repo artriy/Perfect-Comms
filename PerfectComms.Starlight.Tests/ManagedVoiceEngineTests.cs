@@ -140,7 +140,8 @@ public sealed class ManagedVoiceEngineTests
             paused,
             permitted,
             requested,
-            muted));
+            muted,
+            monitoring: false));
     }
 
     [Fact]
@@ -151,7 +152,20 @@ public sealed class ManagedVoiceEngineTests
             paused: false,
             permitted: true,
             requested: true,
-            muted: false));
+            muted: false,
+            monitoring: false));
+    }
+
+    [Theory]
+    [InlineData(false, false, true, true)]
+    [InlineData(false, true, true, false)]
+    [InlineData(true, false, true, false)]
+    [InlineData(false, false, false, false)]
+    public void ActiveLocalMonitorCanResumeWhileTransmitStaysMuted(
+        bool disposed, bool paused, bool permitted, bool expected)
+    {
+        Assert.Equal(expected, PerfectCommsVoiceBackend.ShouldResumeAndroidMicrophone(
+            disposed, paused, permitted, requested: true, muted: true, monitoring: true));
     }
 
     [Fact]

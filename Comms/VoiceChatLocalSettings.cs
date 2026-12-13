@@ -259,6 +259,9 @@ public class VoiceChatLocalSettings
     public ConfigEntry<bool> NoiseSuppressionEnabled { get; }
     public ConfigEntry<bool> StrongerNoiseSuppressionEnabled { get; }
     public ConfigEntry<bool> EchoCancellationEnabled { get; }
+#if ANDROID
+    public ConfigEntry<bool> AutomaticMicGainEnabled { get; }
+#endif
     public ConfigEntry<bool> StartMuted { get; }
     public ConfigEntry<bool> StartDeafened { get; }
     public ConfigEntry<bool> AllowKeybindsWhileChatOpen { get; }
@@ -672,11 +675,22 @@ public class VoiceChatLocalSettings
             new ConfigDescription("Changes the size of the voice HUD buttons.",
                 new AcceptableValueRange<float>(0.75f, 3.00f)));
 
+#if ANDROID
+        AutomaticMicGainEnabled = config.Bind("Audio", "AutomaticMicGainEnabled", true,
+            new ConfigDescription("Raise quiet speech and turn down loud speech before applying Mic Volume."));
+
+        NoiseSuppressionEnabled = config.Bind("Audio", "NoiseSuppressionEnabled", true,
+            new ConfigDescription("Reduce steady background noise picked up by your microphone."));
+
+        StrongerNoiseSuppressionEnabled = config.Bind("Audio", "StrongerNoiseSuppressionEnabled", false,
+            new ConfigDescription("Remove more background noise when Noise Suppression is on. Quiet speech may sound less natural."));
+#else
         NoiseSuppressionEnabled = config.Bind("Audio", "NoiseSuppressionEnabled", true,
             new ConfigDescription("Use WebRTC noise suppression on outgoing microphone audio while preserving quiet speech."));
 
         StrongerNoiseSuppressionEnabled = config.Bind("Audio", "StrongerNoiseSuppressionEnabled", false,
             new ConfigDescription("Use stronger WebRTC noise suppression. This can remove more background noise but may make quiet speech sound less natural."));
+#endif
 
         EchoCancellationEnabled = config.Bind("Audio", "EchoCancellationEnabled", true,
             new ConfigDescription("Cancel echo/feedback of incoming voice picked up by your microphone."));
@@ -1619,6 +1633,9 @@ public class VoiceChatLocalSettings
                  configEntry == NoiseGateThreshold || configEntry == VadThreshold ||
                  configEntry == NoiseSuppressionEnabled || configEntry == StrongerNoiseSuppressionEnabled ||
                  configEntry == EchoCancellationEnabled ||
+#if ANDROID
+                 configEntry == AutomaticMicGainEnabled ||
+#endif
                  configEntry == SyntheticMicTone ||
                  configEntry == MicCalibrationDiagnostics)
         {

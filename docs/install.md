@@ -66,7 +66,7 @@ Public Starlight builds do not load unapproved local mods, so use one of the pat
 1. Send the DLL to All Of Us staff for approval and testing; or
 2. upload or copy it with a Starlight beta/local-mod testing build available to approved beta testers.
 
-Follow the placement instructions from All Of Us staff or the testing build. Grant microphone permission when Starlight asks. Starlight and desktop players can share a voice lobby.
+Follow the placement instructions from All Of Us staff or the testing build. Starlight asks for microphone access when you run Mic Check or first try to transmit. You can still listen if you decline. If Android stops showing the prompt, allow microphone access in **Settings > Apps > Starlight > Permissions**, then retry Mic Check or unmute. Starlight and desktop players can share a voice lobby.
 
 When updating a tester profile, replace the old package rather than adding a second copy. The `Perfect Comms Starlight startup build=...` line in `LogOutput.log` identifies the loaded build even when two test DLLs have the same version. If the game closes at launch, keep the fresh log and the Android crash report.
 

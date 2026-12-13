@@ -69,4 +69,5 @@ internal readonly record struct VoiceCaptureRuntimeOptions(
     bool NoiseSuppressionEnabled,
     bool StrongerNoiseSuppressionEnabled,
     bool EchoCancellationEnabled,
+    bool AutomaticMicGainEnabled,
     float MicSensitivity);

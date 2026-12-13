@@ -26,6 +26,7 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
     private AudioClip? _clip;
     private readonly MobileVoiceClient _voice;
     private readonly AndroidMicrophoneMonitor? _microphoneMonitor;
+    private volatile AndroidEchoCanceller? _echoCanceller;
     private int _readCallbacks;
     private int _readErrors;
     private int _oversizeCallbacks;
@@ -47,6 +48,13 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
     }
     internal bool IsValid => !_disposed && _source != null && _clip != null;
     public int ReadCallbacks => Volatile.Read(ref _readCallbacks);
+    internal AndroidEchoCanceller? EchoCanceller => _echoCanceller;
+
+    internal void SetEchoCancellation(bool enabled)
+    {
+        if (enabled) _echoCanceller ??= new AndroidEchoCanceller();
+        else _echoCanceller = null;
+    }
 
     public AndroidEnginePcmSpeaker(
         MobileVoiceClient voice,
@@ -134,6 +142,7 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
                 Array.Clear(_scratch, 0, count);
                 Interlocked.Increment(ref _readErrors);
             }
+            _echoCanceller?.WritePlayback(_scratch.AsSpan(0, count));
             _microphoneMonitor?.MixInto(_scratch, count);
         }
         for (var i = 0; i < count; i++) data[i] = _scratch[i];

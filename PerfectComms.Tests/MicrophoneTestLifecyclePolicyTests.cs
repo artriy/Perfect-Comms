@@ -13,23 +13,4 @@ public sealed class MicrophoneTestLifecyclePolicyTests
         Assert.True(MicrophoneTestLifecyclePolicy.ShouldDisableForCategory(VoiceSettingsCategory.Hud));
         Assert.True(MicrophoneTestLifecyclePolicy.ShouldDisableForCategory(VoiceSettingsCategory.Advanced));
     }
-
-    [Theory]
-    [InlineData(true, true, false, true)]
-    [InlineData(true, true, true, false)]
-    [InlineData(true, false, false, false)]
-    [InlineData(false, true, false, false)]
-    public void RoomMonitorRequestsPermissionBeforeUsingLiveCapture(
-        bool monitorPlayback,
-        bool roomPresent,
-        bool permissionGranted,
-        bool expected)
-    {
-        Assert.Equal(
-            expected,
-            MicrophoneTestLifecyclePolicy.RequiresRoomMicrophonePermission(
-                monitorPlayback,
-                roomPresent,
-                permissionGranted));
-    }
 }

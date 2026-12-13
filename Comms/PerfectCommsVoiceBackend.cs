@@ -950,9 +950,9 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         return false;
     }
 
-    public void SetApplicationPaused(bool paused)
-    {
 #if ANDROID
+    internal void SetApplicationPaused(bool paused, bool permitted)
+    {
         if (_disposed) return;
         _applicationPaused = paused;
         if (paused)
@@ -961,26 +961,25 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
             return;
         }
 
-        bool permitted;
-        try { permitted = Application.HasUserAuthorization(UserAuthorization.Microphone); }
-        catch { permitted = false; }
         if (ShouldResumeAndroidMicrophone(
                 _disposed,
                 _applicationPaused,
                 permitted,
                 _microphoneRequested,
-                Mute))
+                Mute,
+                _loopBack))
             StartAndroidMicrophone("application-resumed");
-#endif
     }
+#endif
 
     internal static bool ShouldResumeAndroidMicrophone(
         bool disposed,
         bool paused,
         bool permitted,
         bool requested,
-        bool muted)
-        => !disposed && !paused && permitted && requested && !muted;
+        bool muted,
+        bool monitoring)
+        => !disposed && !paused && permitted && (monitoring || (requested && !muted));
 
     internal void ConfigurePrivateRadio(
         VoiceGameStateSnapshot? snapshot, bool hostPolicyReady, VoiceRadioState radio, VoiceGamePhase phase)
@@ -1140,6 +1139,9 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         }
 #else
         if (_mute == mute && _keepCaptureWarm == keepCaptureWarm) return;
+#if ANDROID
+        if (!mute && _loopBack) DiscardAndroidCapture();
+#endif
         _keepCaptureWarm = keepCaptureWarm;
         _mute = mute;
 #endif
@@ -1274,12 +1276,8 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
     public void SetMicVolume(float volume)
     {
         _micVolume = NormalizeMicGain(volume);
-#if ANDROID || WINDOWS
-        // Gain is applied in the native encoder. Keeping the Unity source at unity gain avoids
-        // applying the user's slider twice on Android.
-        _androidMicrophone?.SetVolume(1f);
-#endif
 #if WINDOWS
+        _androidMicrophone?.SetVolume(1f);
         _voice?.SetInput(_micVolume, _vadThreshold, _noiseGateThreshold);
 #elif ANDROID
         _mobileVoice?.SetInput(_micVolume, _vadThreshold, _noiseGateThreshold);
@@ -1335,10 +1333,16 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
             if (restartCapture)
                 Interlocked.Increment(ref _audioRouteRevision);
         }
+#elif ANDROID
+        lock (_captureFrameSync)
+        {
+            _captureOptions = options;
+            _mobileSpeaker?.SetEchoCancellation(options.EchoCancellationEnabled);
+        }
 #else
         _captureOptions = options;
 #endif
-        const bool automaticMicGain = false;
+        bool automaticMicGain = options.AutomaticMicGainEnabled;
 
 #if WINDOWS
         captureVoice?.SetDsp(
@@ -3550,8 +3554,6 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         mv.SetDiagnostics(VoiceDiagnostics.IsEnabled);
         mv.SetInput(_micVolume, _vadThreshold, _noiseGateThreshold);
         mv.SetSynthetic(false);
-        // Android intentionally ships without the desktop WebRTC APM side library.
-        mv.SetDsp(false, false, false, false, false);
         _privateRadioScopePending = !mv.ConfigurePrivateRadio(_privateRadioActive, _privateRadioReceiverKeys);
         if (!_privateRadioScopePending)
             _privateRadioScopeVoice = mv;
@@ -3559,7 +3561,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         _gameStateSendGate.Reset();
         _mobileVoice = mv;
         EnsureMobileSpeaker(mv, nowMs, force: true);
-        VoiceDiagnostics.Log("voice.mobile", $"state=started backend=managed-starlight generation={callbackGeneration} dsp=platform-passthrough");
+        VoiceDiagnostics.Log("voice.mobile", $"state=started backend=managed-starlight generation={callbackGeneration} dsp=managed");
     }
         }
 
@@ -3622,6 +3624,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         try
         {
             speaker = new AndroidEnginePcmSpeaker(voice, _androidMicrophoneMonitor);
+            speaker.SetEchoCancellation(_captureOptions.EchoCancellationEnabled);
             if (_disposed)
             {
                 speaker.Dispose();
@@ -3760,7 +3763,9 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
                 _androidMicrophone.ReuseBuffer = true;
                 _androidMicrophone.DataAvailable += OnAndroidMicrophoneData;
                 _androidMicrophone.SamplesDropped += OnAndroidMicrophoneSamplesDropped;
+#if WINDOWS
                 _androidMicrophone.SetVolume(1f);
+#endif
                 // A setup preview can briefly own Unity's process-global Microphone surface while
                 // the room is starting. Production capture remains requested and reacquires that
                 // lease with bounded backoff as soon as the preview is disposed.
@@ -3824,6 +3829,17 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
             VoiceDiagnostics.Log("voice.mic", $"ready=false reason={reason} device={VoiceDiagnostics.DescribeDevice(_lastMicDeviceName)} callbacks={Volatile.Read(ref _micCallbacks)} bytes={Volatile.Read(ref _micBytes)} samples={Volatile.Read(ref _micSamples)}");
     }
 
+#if ANDROID
+    private void DiscardAndroidCapture()
+    {
+        lock (_captureFrameSync)
+        {
+            _captureEpoch++;
+            lock (_unityEncodeSync) _unityCaptureFill = 0;
+        }
+    }
+#endif
+
     private void OnAndroidMicrophoneSamplesDropped(int samples)
     {
         if (samples <= 0) return;
@@ -3846,20 +3862,14 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         Interlocked.Increment(ref _micCallbacks);
         int samples = Math.Min(Math.Max(length, 0), buffer.Length);
         Interlocked.Add(ref _micBytes, samples * sizeof(float));
-#if ANDROID
-        if (_loopBack && samples > 0)
-        {
-            _androidMicrophoneMonitor.Write(buffer, samples);
-            float peak = 0f;
-            for (int i = 0; i < samples; i++) peak = Math.Max(peak, Math.Abs(buffer[i]));
-            _localLevel = peak;
-            _localSpeaking = peak >= Math.Max(0.0001f, _vadThreshold);
-        }
-#endif
         if (Mute)
         {
             Interlocked.Increment(ref _micMutedDrops);
+#if ANDROID
+            if (!_loopBack) return;
+#else
             return;
+#endif
         }
         if (samples <= 0) return;
         Interlocked.Add(ref _micSamples, samples);
@@ -3908,9 +3918,9 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
     {
 #if ANDROID
         long nextDeadlineTicks = 0;
-        int lastPushedEpoch = int.MinValue;
-        ulong lastPushedSequence = 0;
-        bool haveLastPushedSequence = false;
+        var voiceFilter = new AndroidVoiceFilter();
+        int? lastEpoch = null;
+        ulong lastSequence = 0;
 #endif
         while (true)
         {
@@ -3939,7 +3949,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
                 lock (_captureFrameSync)
                 {
 #if ANDROID
-                    if (epoch != _captureEpoch || Mute || _applicationPaused) continue;
+                    if (epoch != _captureEpoch || _applicationPaused || (Mute && !_loopBack)) continue;
 #else
                     if (epoch != _captureEpoch || Mute) continue;
 #endif
@@ -3947,23 +3957,29 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
                     {
 #if ANDROID
                         var mobileVoice = _mobileVoice;
-                        if (mobileVoice != null)
+                        if (mobileVoice == null) continue;
+                        ulong skippedBeforeCurrent = lastEpoch == epoch && sequence > lastSequence
+                            ? sequence - lastSequence - 1 : 0;
+                        var echo = Volatile.Read(ref _mobileSpeaker)?.EchoCanceller;
+                        if (lastEpoch != epoch || skippedBeforeCurrent > 0)
                         {
-                            if (lastPushedEpoch != epoch)
-                            {
-                                lastPushedEpoch = epoch;
-                                haveLastPushedSequence = false;
-                            }
-                            ulong skippedBeforeCurrent = 0;
-                            if (haveLastPushedSequence && sequence > lastPushedSequence)
-                                skippedBeforeCurrent = sequence - lastPushedSequence - 1;
-                            mobileVoice.PushMicWithMediaGap(
-                                buffer,
-                                samples,
-                                skippedBeforeCurrent);
-                            lastPushedSequence = sequence;
-                            haveLastPushedSequence = true;
+                            echo?.Reset();
+                            voiceFilter.Reset();
                         }
+                        var frame = buffer.AsSpan(0, samples);
+                        echo?.Cancel(frame);
+                        voiceFilter.Process(frame, _captureOptions.NoiseSuppressionEnabled,
+                            _captureOptions.StrongerNoiseSuppressionEnabled, _captureOptions.AutomaticMicGainEnabled);
+                        if (_loopBack)
+                        {
+                            _androidMicrophoneMonitor.Write(buffer, samples);
+                            _localLevel = AudioHelpers.MeasurePeak(buffer, samples) * _micVolume;
+                            _localSpeaking = _localLevel >= _vadThreshold;
+                        }
+                        if (!Mute && !_applicationPaused)
+                            mobileVoice.PushMicWithMediaGap(buffer, samples, skippedBeforeCurrent);
+                        lastEpoch = epoch;
+                        lastSequence = sequence;
 #else
                         ProcessMicrophoneCaptureSamples(buffer, samples);
 #endif
@@ -4328,6 +4344,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
                 // after the source has actually recovered so stale encoder history and queued PCM
                 // cannot leak across a capture discontinuity.
                 try { _mobileVoice?.SetMicActive(!_applicationPaused && isReady && !Mute); } catch { }
+                if (!isReady) DiscardAndroidCapture();
                 VoiceDiagnostics.Log(
                     "voice.mic",
                     $"ready={isReady.ToString().ToLowerInvariant()} reason=unity-capture-transition leaseUnavailable={androidMicrophone.LeaseUnavailable.ToString().ToLowerInvariant()} device={VoiceDiagnostics.DescribeDevice(_lastMicDeviceName)}");

@@ -121,7 +121,7 @@ Click a tab to see that screen exactly as it looks in game.
 | :--- | :--- |
 | Talk distance, falloff, and occlusion | Mic and speaker device |
 | Vent, ghost, and meeting voice rules | Open Mic, Push To Talk, and an optional noise gate |
-| Team Radio channels | Meeting spatial audio, noise suppression, and echo cancellation (desktop) |
+| Team Radio channels | Meeting spatial audio, noise suppression, and echo cancellation |
 | Role-based mutes (with supported mods) | Per-player volume and HUD layout |
 
 **Recording on Windows:** the optional OBS plugin saves separate per-player or alive/dead voice files next to your recording. [Setup guide](https://artriy.github.io/Perfect-Comms/obs#obs-recording-integration).

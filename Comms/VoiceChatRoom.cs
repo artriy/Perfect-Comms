@@ -98,6 +98,12 @@ public class VoiceChatRoom
     // backend observes this value before opening a microphone, so StartMuted/PTT/deafen state can
     // never race an early OnGameJoined transport bootstrap.
     public bool Mute { get; private set; } = true;
+#if ANDROID
+    private bool _waitingForMicrophonePermission;
+    private bool CaptureMuted => Mute || _waitingForMicrophonePermission;
+#else
+    private bool CaptureMuted => Mute;
+#endif
     private bool _keepCaptureWarm;
     public int SampleRate => AudioHelpers.ClockRate;
     internal VoiceGameStateSnapshot? CurrentSnapshot { get; private set; }
@@ -326,24 +332,31 @@ public class VoiceChatRoom
 
     private static VoiceCaptureRuntimeOptions BuildCaptureRuntimeOptions(VoiceChatLocalSettings? settings)
     {
-        var options = new VoiceCaptureRuntimeOptions(
+        return new VoiceCaptureRuntimeOptions(
             settings?.SyntheticMicTone.Value ?? false,
             settings?.MicCalibrationDiagnostics.Value ?? false,
             settings?.NoiseSuppressionEnabled.Value ?? false,
             settings?.StrongerNoiseSuppressionEnabled.Value ?? false,
             settings?.EchoCancellationEnabled.Value ?? true,
-            settings?.MicSensitivity.Value ?? 1f);
 #if ANDROID
-        return AndroidVoiceCapturePolicy.Normalize(options);
+            settings?.AutomaticMicGainEnabled.Value ?? true,
 #else
-        return options;
+            false,
 #endif
+            settings?.MicSensitivity.Value ?? 1f);
     }
 
     public void RebuildCaptureSupervisor() => _perfectCommsVoice?.RebuildCaptureSupervisor();
 
+#if ANDROID
     internal void SetApplicationPaused(bool paused)
-        => _perfectCommsVoice?.SetApplicationPaused(paused);
+    {
+        bool permitted = !paused && AndroidMicrophone.Permission.IsGranted;
+        _perfectCommsVoice?.SetApplicationPaused(paused, permitted);
+        if (!paused && !permitted && !CaptureMuted)
+            RestoreMutedAfterPermissionDenied();
+    }
+#endif
 
     internal void ResetRadioStateForTransition()
     {
@@ -381,21 +394,19 @@ public class VoiceChatRoom
         Mute = mute;
         _keepCaptureWarm = keepCaptureWarm;
 #if ANDROID
-        if (!mute && !Application.HasUserAuthorization(UserAuthorization.Microphone))
+        if (mute && _waitingForMicrophonePermission)
         {
-            // Preserve listen-only playback while the OS prompt is pending/denied. The backend
-            // remains capture-muted until PermissionHelper confirms permission on this live room.
-            if (wasMuted)
-                SetMicrophone(VoiceSettings.Instance?.MicrophoneDevice ?? string.Empty);
+            AndroidMicrophone.Permission.Cancel(CompleteMicrophonePermission);
+            _waitingForMicrophonePermission = false;
         }
-        else
+        else if (!mute && wasMuted && !_waitingForMicrophonePermission)
         {
-            _voiceBackend?.SetMicrophonePolicy(mute, keepCaptureWarm);
+            _waitingForMicrophonePermission = true;
+            AndroidMicrophone.Permission.Request(CompleteMicrophonePermission, Environment.TickCount64);
         }
-#else
-        _voiceBackend?.SetMicrophonePolicy(mute, keepCaptureWarm);
 #endif
-        if (!mute && wasMuted)
+        _voiceBackend?.SetMicrophonePolicy(CaptureMuted, keepCaptureWarm);
+        if (!Mute && wasMuted)
             StartBootstrapWindow("local unmuted");
     }
 
@@ -415,34 +426,8 @@ public class VoiceChatRoom
 
     public void SetMicrophone(string deviceName)
     {
-#if ANDROID
-        if (Mute)
-        {
-            // Store the selected device without prompting or opening capture. A listen-only user
-            // can stay muted for the entire session; unmuting requests permission at that point.
-            StartMicNow(deviceName ?? string.Empty);
-            return;
-        }
-
-        if (VoiceChatPluginMain.ResidentObject != null)
-        {
-            var behaviour = VoiceChatPluginMain.ResidentObject.GetComponent<PermissionHelper>()
-                ?? VoiceChatPluginMain.ResidentObject.AddComponent<PermissionHelper>();
-            behaviour.RequestMicAndStart(this, deviceName ?? string.Empty);
-        }
-        else
-        {
-            StartMicNow(deviceName ?? string.Empty);
-        }
-#else
-        StartMicNow(deviceName ?? string.Empty);
-#endif
-    }
-
-    internal void StartMicNow(string deviceName)
-    {
         var settings = VoiceSettings.Instance;
-        _voiceBackend?.SetMicrophone(deviceName, settings?.MicVolume.Value ?? 1f);
+        _voiceBackend?.SetMicrophone(deviceName ?? string.Empty, settings?.MicVolume.Value ?? 1f);
     }
 
     internal void ReapplyDefaultMicrophone()
@@ -458,23 +443,25 @@ public class VoiceChatRoom
     }
 
 #if ANDROID
-    internal void StartMicAfterPermission(string deviceName)
+    private void CompleteMicrophonePermission(bool granted)
     {
-        if (Volatile.Read(ref _closed) != 0 || !ReferenceEquals(Current, this) || Mute)
-            return;
-        StartMicNow(deviceName);
-        _voiceBackend?.SetMicrophonePolicy(false, keepCaptureWarm: false);
+        _waitingForMicrophonePermission = false;
+        var action = MicrophonePermissionDecisions.DecideCompletion(
+            granted, Volatile.Read(ref _closed) == 0, ReferenceEquals(Current, this), Mute);
+        if (action == MicrophonePermissionCompletionAction.StartCapture)
+            _voiceBackend?.SetMicrophonePolicy(false, keepCaptureWarm: false);
+        else if (action == MicrophonePermissionCompletionAction.RestoreMuted)
+            RestoreMutedAfterPermissionDenied();
     }
 
-    internal void RestoreMutedAfterPermissionDenied()
+    private void RestoreMutedAfterPermissionDenied()
     {
-        if (Volatile.Read(ref _closed) != 0 ||
-            !ReferenceEquals(Current, this) ||
-            Mute)
-            return;
         Mute = true;
-        _keepCaptureWarm = false;
         _voiceBackend?.SetMicrophonePolicy(true, keepCaptureWarm: false);
+        if (!VoiceChatHudState.IsPushToTalkMode())
+            VoiceChatHudState.SetMuted(true);
+        VoiceChatPatches.ReleaseHeldTransmitInputs();
+        VoiceChatHudState.ShowToastThreadSafe(MicrophonePermission.DeniedMessage);
     }
 #endif
 
@@ -704,7 +691,7 @@ public class VoiceChatRoom
         // Audio policy is room-owned and must follow the effective snapshot phase even when the HUD
         // update returned early (or did not run in a transition frame).
         VoiceChatHudState.ApplyAudioPolicy(snapshot);
-        _voiceBackend?.SetMicrophonePolicy(Mute, _keepCaptureWarm);
+        _voiceBackend?.SetMicrophonePolicy(CaptureMuted, _keepCaptureWarm);
         Vector2? listenerPos = snapshot?.LocalPosition;
         // One-time-per-map occlusion warm-up so the first in-range speaker doesn't pay the physics-broadphase
         // build + door-cache scan (~70-100ms) mid-round. No-op after the first call for a given map.
@@ -1288,17 +1275,13 @@ public class VoiceChatRoom
             VoiceDiagnostics.DebugError($"[VC] HUD prewarm failed during transport bootstrap: {ex.Message}");
         }
         UpdatePrivateRadioScope();
-        backend.SetMicrophonePolicy(Mute, _keepCaptureWarm);
+        backend.SetMicrophonePolicy(CaptureMuted, _keepCaptureWarm);
         backend.SetMasterVolume(VoiceChatHudState.GetEffectiveMasterVolume(settings?.MasterVolume.Value ?? 1f));
         backend.SetNoiseGate(
             EffectiveNoiseGateThreshold(settings),
             ApplyMicSensitivity(settings?.VadThreshold.Value ?? 0.004f, settings?.MicSensitivity.Value ?? 1f));
         backend.SetCaptureRuntimeOptions(BuildCaptureRuntimeOptions(settings));
-#if ANDROID
-        SetMicrophone(settings?.MicrophoneDevice ?? string.Empty);
-#else
         backend.SetMicrophone(settings?.MicrophoneDevice ?? string.Empty, settings?.MicVolume.Value ?? 1f);
-#endif
 #if WINDOWS
         backend.SetSpeaker(settings?.SpeakerDevice ?? string.Empty);
 #else
@@ -2119,6 +2102,10 @@ public class VoiceChatRoom
     {
         if (Interlocked.Exchange(ref _closed, 1) != 0)
             return;
+#if ANDROID
+        if (_waitingForMicrophonePermission)
+            AndroidMicrophone.Permission.Cancel(CompleteMicrophonePermission);
+#endif
         // Teardown first, UI second: Current may already be null and Unity objects may be half
         // destroyed, but the sidecar/mobile lease must always be released exactly once.
         DisposeVoiceBackend();

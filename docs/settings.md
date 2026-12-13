@@ -20,9 +20,10 @@ A new install opens [first-time setup](/guide#first-time-setup); rerun it from *
 | **Meeting Spatial Audio** | Low | Off, Low, or Full stereo spread for Meeting and End Game voices; Team Radio stays centered. |
 | **Mic Mode** | Open&nbsp;Mic | **Open Mic** (voice activation) or **Push To Talk**. |
 | **Noise Gate** | Off | Removes residual room noise between phrases; off preserves the quietest speech and word endings. |
-| **Noise Suppression** | On | Cleans outgoing mic noise. Desktop only. |
-| **Stronger Noise Suppression** | Off | Strongest WebRTC suppression level, only while Noise Suppression is on; may make quiet speech less natural. Desktop only. |
-| **Echo Cancellation** | On | Reduces speaker audio feeding back into your mic. Desktop only. |
+| **Noise Suppression** | On | Reduces steady background noise in outgoing audio. |
+| **Stronger Noise Suppression** | Off | Removes more noise when Noise Suppression is on. Quiet speech may sound less natural. |
+| **Echo Cancellation** | On | Reduces other players' voices feeding back into your mic through your speakers. |
+| **Automatic Mic Gain** | On | Android only. Raises quiet speech and lowers loud speech before applying Mic Volume. Turn it off if your phone already adjusts the level. |
 | **Voice Falloff Softness** | 30% | Keeps voices clearer through more of the host's range before fading near the edge; never extends the range. |
 | **Start Muted** | Off | Starts each voice session muted. |
 | **Start Deafened** | Off | Starts each voice session deafened (playback muted, mic paused). |

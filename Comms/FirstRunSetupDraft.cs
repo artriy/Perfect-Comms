@@ -129,6 +129,9 @@ internal sealed class FirstRunSetupDraft
     internal bool NoiseSuppression;
     internal bool StrongerNoiseSuppression;
     internal bool EchoCancellation;
+#if ANDROID
+    internal bool AutomaticMicGain = true;
+#endif
     internal bool StartMuted;
     internal bool StartDeafened;
     internal bool AllowKeybindsWhileChatOpen;
@@ -230,6 +233,9 @@ internal sealed class FirstRunSetupDraft
             NoiseSuppression = settings.NoiseSuppressionEnabled.Value,
             StrongerNoiseSuppression = settings.StrongerNoiseSuppressionEnabled.Value,
             EchoCancellation = settings.EchoCancellationEnabled.Value,
+#if ANDROID
+            AutomaticMicGain = settings.AutomaticMicGainEnabled.Value,
+#endif
             StartMuted = settings.StartMuted.Value,
             StartDeafened = settings.StartDeafened.Value,
             AllowKeybindsWhileChatOpen = settings.AllowKeybindsWhileChatOpen.Value,
@@ -351,6 +357,9 @@ internal sealed class FirstRunSetupDraft
         settings.NoiseSuppressionEnabled.Value = NoiseSuppression;
         settings.StrongerNoiseSuppressionEnabled.Value = StrongerNoiseSuppression;
         settings.EchoCancellationEnabled.Value = EchoCancellation;
+#if ANDROID
+        settings.AutomaticMicGainEnabled.Value = AutomaticMicGain;
+#endif
         settings.StartMuted.Value = StartMuted;
         settings.StartDeafened.Value = StartDeafened;
         settings.AllowKeybindsWhileChatOpen.Value = AllowKeybindsWhileChatOpen;

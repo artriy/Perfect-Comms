@@ -50,7 +50,8 @@ If a game update breaks hooks Perfect Comms needs, voice stays off and the HUD r
 | Audio engine | `PerfectCommsAudio.exe` helper | Native Linux helper | Native macOS helper app | Built into the DLL |
 | Keybinds tab | Yes | Yes | Yes | No (touch buttons) |
 | Speaker selector | Yes | Yes | Yes | No (follows the system audio route) |
-| Noise Suppression and Echo Cancellation | Yes | Yes | Yes | No |
+| Noise Suppression and Echo Cancellation | Yes | Yes | Yes | Yes |
+| Automatic Mic Gain | No | No | No | Yes |
 | OBS Compatibility Mode and OBS Recording Integration | Yes | No | No | No |
 
 Under Proton or Wine, the helper runs as a native Linux or macOS process, not inside Wine. On native Windows, antivirus can block it; see [Antivirus blocks voice chat](/troubleshooting#antivirus-blocks-voice-chat).

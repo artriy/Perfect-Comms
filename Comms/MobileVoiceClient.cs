@@ -270,12 +270,6 @@ internal sealed class MobileVoiceClient : IDisposable
         finally { ReleaseEngine(); }
     }
 
-    public void SetDsp(bool aec, bool agc, bool ns, bool nsVeryHigh, bool hpf)
-    {
-        if (aec || agc || ns || nsVeryHigh || hpf)
-            throw new NotSupportedException("Managed Starlight does not expose WebRTC audio processing.");
-    }
-
     public void SetDiagnostics(bool enabled)
     {
         var requested = enabled ? 1 : 0;

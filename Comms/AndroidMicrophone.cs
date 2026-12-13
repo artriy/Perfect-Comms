@@ -19,6 +19,9 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
     private const int MaxRetryDelayMs = 30_000;
     private static readonly long DeadAfterTicks = 15L * Stopwatch.Frequency;
     private static readonly ExclusiveCaptureLease CaptureLease = new();
+    internal static readonly MicrophonePermission Permission = new(
+        NativeCapture.HasRecordAudioPermission,
+        RequestMicrophonePermission);
     private static long _nextCaptureOwner;
 
     private readonly long _captureOwner = Interlocked.Increment(ref _nextCaptureOwner);
@@ -27,7 +30,6 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
     private bool _physicalCaptureNeedsStop;
     private bool _captureRequested;
     private bool _retryLeaseWhenUnavailable;
-    private float _volume = 1f;
     private long _lastAdvanceTicks;
     private long _lastPollTicks;
     private long _lastProgressMs;
@@ -38,7 +40,6 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
     private float[] _nativeReadBuffer = Array.Empty<float>();
     private float[] _nativeDrainBuffer = Array.Empty<float>();
     private float[] _resampledBuffer = Array.Empty<float>();
-    private float[] _pollBuf = Array.Empty<float>();
     private StarlightCaptureResampler? _resampler;
 
     public event Action<float[], int>? DataAvailable;
@@ -50,7 +51,7 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
     public bool CaptureRequested => _captureRequested;
     public bool LeaseUnavailable { get; private set; }
 
-    public void SetVolume(float value) => _volume = Math.Clamp(value, 0f, 4f);
+    internal bool IsRecovering => _captureRequested && !_recording;
 
     public bool Start(string deviceName, bool retryLeaseWhenUnavailable = false)
     {
@@ -195,27 +196,7 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
     private void Publish(float[] source, int count)
     {
         if (count <= 0) return;
-        float[] published;
-        if (ReuseBuffer)
-        {
-            if (_pollBuf.Length < count)
-                _pollBuf = new float[count];
-            published = _pollBuf;
-        }
-        else
-        {
-            published = new float[count];
-        }
-
-        if (_volume == 1f)
-        {
-            Array.Copy(source, published, count);
-        }
-        else
-        {
-            for (int i = 0; i < count; i++)
-                published[i] = source[i] * _volume;
-        }
+        float[] published = ReuseBuffer ? source : source.AsSpan(0, count).ToArray();
 
         DataAvailable?.Invoke(published, count);
         OnFrame?.Invoke(published, count);
@@ -513,6 +494,12 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
         {
             return string.Empty;
         }
+    }
+
+    private static bool RequestMicrophonePermission()
+    {
+        VoiceChatPluginMain.Logger.LogInfo("[PC-MIC] Requesting microphone access through Starlight.");
+        return NativeCapture.RequestRecordAudioPermission();
     }
 
     private static class NativeCapture

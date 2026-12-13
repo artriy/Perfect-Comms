@@ -160,15 +160,23 @@ internal class VCManager : MonoBehaviour
 
     void OnApplicationPause(bool paused)
     {
+#if ANDROID
+        AndroidMicrophone.Permission.SetPaused(paused, System.Environment.TickCount64);
+#endif
         if (paused)
         {
             try { VoiceChatPatches.ReleaseHeldTransmitInputs(); } catch { }
         }
-        try { VoiceChatRoom.Current?.SetApplicationPaused(paused); } catch { }
+#if ANDROID
+        VoiceChatRoom.Current?.SetApplicationPaused(paused);
+#endif
     }
 
     void OnApplicationFocus(bool hasFocus)
     {
+#if ANDROID
+        AndroidMicrophone.Permission.SetFocused(hasFocus, System.Environment.TickCount64);
+#endif
         if (hasFocus) return;
         // KeyboardJoystick.Update is not guaranteed to run after Windows/Android focus is lost.
         // Release transmit holds from Unity's authoritative focus callback as well.
@@ -202,6 +210,9 @@ internal class VCManager : MonoBehaviour
                 VoiceFrameProfiler.Flush();
                 break;
         }
+#if ANDROID
+        AndroidMicrophone.Permission.Tick(System.Environment.TickCount64);
+#endif
     }
 
 #if STARLIGHT

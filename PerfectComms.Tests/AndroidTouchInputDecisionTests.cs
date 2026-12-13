@@ -205,26 +205,5 @@ public sealed class AndroidTouchInputDecisionTests
         Assert.DoesNotContain("shortcut", pttTooltip, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("hotkey", AndroidVoiceUiPolicy.SpeakerTooltipAction, StringComparison.OrdinalIgnoreCase);
     }
-
-    [Fact]
-    public void AndroidCapturePolicyDisablesDesktopDspFlags()
-    {
-        var source = new VoiceCaptureRuntimeOptions(
-            SyntheticMicToneEnabled: true,
-            MicCalibrationDiagnostics: true,
-            NoiseSuppressionEnabled: true,
-            StrongerNoiseSuppressionEnabled: true,
-            EchoCancellationEnabled: true,
-            MicSensitivity: 1.5f);
-
-        var normalized = AndroidVoiceCapturePolicy.Normalize(source);
-
-        Assert.True(normalized.SyntheticMicToneEnabled);
-        Assert.True(normalized.MicCalibrationDiagnostics);
-        Assert.False(normalized.NoiseSuppressionEnabled);
-        Assert.False(normalized.StrongerNoiseSuppressionEnabled);
-        Assert.False(normalized.EchoCancellationEnabled);
-        Assert.Equal(1.5f, normalized.MicSensitivity);
-    }
 }
 #endif
