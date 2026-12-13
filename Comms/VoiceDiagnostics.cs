@@ -3,7 +3,9 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
+#if !STARLIGHT
 using BepInEx;
+#endif
 using UnityEngine;
 
 namespace VoiceChatPlugin.VoiceChat;
@@ -252,7 +254,12 @@ internal static class VoiceDiagnostics
         string attemptedPath = "";
         try
         {
-            string root = System.IO.Path.Combine(Paths.BepInExRootPath, "VoiceChatDiagnostics");
+#if STARLIGHT
+            string directory = System.IO.Path.GetDirectoryName(VoiceChatPluginMain.PluginConfig.ConfigFilePath)!;
+#else
+            string directory = Paths.BepInExRootPath;
+#endif
+            string root = System.IO.Path.Combine(directory, "VoiceChatDiagnostics");
             Directory.CreateDirectory(root);
             string part = session.OpenAttempts == 1 ? "" : $"_part{session.OpenAttempts}";
             attemptedPath = System.IO.Path.Combine(

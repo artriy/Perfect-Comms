@@ -68,6 +68,8 @@ Public Starlight builds do not load unapproved local mods, so use one of the pat
 
 Follow the placement instructions from All Of Us staff or the testing build. Grant microphone permission when Starlight asks. Starlight and desktop players can share a voice lobby.
 
+When updating a tester profile, replace the old package rather than adding a second copy. The `Perfect Comms Starlight startup build=...` line in `LogOutput.log` identifies the loaded build even when two test DLLs have the same version. If the game closes at launch, keep the fresh log and the Android crash report.
+
 ## Verify it loaded
 
 - A new install opens the four-step [first-time setup](/guide#first-time-setup), and a **Voice settings** button is in the Among Us Options menu.
@@ -99,6 +101,6 @@ Settings survive the update. They live in one user-wide file in the game's persi
 - **Desktop:** close the game and remove `BepInEx/plugins/PerfectComms.dll`.
 - **Android on Starlight:** remove `PerfectCommsStarlight.dll` through the Starlight beta or approved testing process.
 
-Optionally delete the settings file, `PerfectComms/com.edgetel.perfectcomms.cfg` in the game's persistent data folder (on Windows, `%USERPROFILE%\AppData\LocalLow\Innersloth\Among Us`). If that folder was unavailable, Perfect Comms used `BepInEx/config/com.edgetel.perfectcomms.cfg`; `BepInEx/LogOutput.log` names the file in use.
+Optionally delete `PerfectComms/com.edgetel.perfectcomms.cfg` under Starlight's `STAR_DATA_PATH` on Android or the game's persistent data folder on desktop (on Windows, `%USERPROFILE%\AppData\LocalLow\Innersloth\Among Us`). If that folder was unavailable, Perfect Comms used `BepInEx/config/com.edgetel.perfectcomms.cfg`. `BepInEx/LogOutput.log` names the file in use.
 
 Do not remove shared BepInEx files that other mods still use.

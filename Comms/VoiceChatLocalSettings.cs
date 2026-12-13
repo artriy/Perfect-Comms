@@ -1365,9 +1365,9 @@ public class VoiceChatLocalSettings
             {
                 new(string.Empty, "Default", true),
             };
+#if ANDROID && !STARLIGHT
             try
             {
-#if ANDROID
                 if (Application.HasUserAuthorization(UserAuthorization.Microphone))
                 {
                     foreach (var dev in AndroidMicrophone.GetDeviceNames())
@@ -1377,9 +1377,9 @@ public class VoiceChatLocalSettings
                             mics.Add(VoiceDeviceInfo.FromName(n));
                     }
                 }
-#endif
             }
             catch { }
+#endif
             var micDevices = mics.ToArray();
             micDevices = WithUnavailableSelection(
                 micDevices, _savedMicIdForPublication, _savedMicNameForPublication,

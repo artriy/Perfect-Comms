@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using HarmonyLib;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using InnerNet;
 using TMPro;
@@ -44,10 +43,12 @@ internal static class VoiceLobbyBrowserUi
     private static VoiceUiKit.ActionButton? _cancelButton;
     private static MainMenuManager? _menu;
     private static GameObject? _buttonObj;
+#if !STARLIGHT
     private static GameObject? _buttonVisualObj;
     private static bool _buttonInputCached;
     private static bool _buttonVisualsPrepared;
     private static Sprite? _voiceButtonSprite;
+#endif
     private static readonly List<ListingRow> _rows = new();
     private static readonly Dictionary<string, ListingRow> _rowByIdentity = new(StringComparer.OrdinalIgnoreCase);
     private static bool _panelVisible;
@@ -67,6 +68,51 @@ internal static class VoiceLobbyBrowserUi
 
     internal static bool IsOpen => _shell != null && _shell.Root != null && (_panelVisible || _panelClosing);
 
+#if STARLIGHT
+    internal static void EnsureMainMenuButton(MainMenuManager menu)
+    {
+        var play = menu.PlayOnlineButton;
+        if (play == null || !play.isActiveAndEnabled || VoiceUiKit.AnyPanelOpen) return;
+
+        if (_menu != menu)
+        {
+            if (_buttonObj != null) Object.Destroy(_buttonObj);
+            _buttonObj = null;
+            _menu = menu;
+            VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight menu: creating lobby browser button");
+            var sprite = VoiceChatHudState.LoadSprite("VoiceChatPlugin.Resources.LobbyBrowserButton.png", highQuality: true);
+            if (sprite == null)
+            {
+                VoiceChatPluginMain.Logger.LogWarning("[PC-BOOT] Starlight menu: lobby browser artwork unavailable");
+                return;
+            }
+
+            var root = new GameObject("VC_LobbyBrowserButton");
+            root.SetActive(false);
+            root.layer = play.gameObject.layer;
+            root.transform.SetParent(play.transform.parent, false);
+            root.transform.localScale = new Vector3(5.4f, 5.4f, 1f);
+            var renderer = root.AddComponent<SpriteRenderer>();
+            renderer.sprite = sprite;
+            renderer.sortingLayerName = "UI";
+            renderer.sortingOrder = SortBase + 7;
+
+            var collider = root.AddComponent<BoxCollider2D>();
+            collider.size = sprite.bounds.size;
+            var button = root.AddComponent<PassiveButton>();
+            button.Colliders = new Il2CppReferenceArray<Collider2D>(new Collider2D[] { collider });
+            button.OnClick = new ButtonClickedEvent();
+            button.OnClick.AddListener((Action)TogglePanel);
+            button.OnMouseOver = new UnityEngine.Events.UnityEvent();
+            button.OnMouseOut = new UnityEngine.Events.UnityEvent();
+            _buttonObj = root;
+        }
+
+        if (_buttonObj == null) return;
+        _buttonObj.transform.localPosition = play.transform.localPosition + new Vector3(1.62f, 0.175f, -60.5f);
+        UpdateMainMenuButtonVisibility();
+    }
+#else
     internal static void EnsureMainMenuButton(MainMenuManager menu)
     {
         if (menu.PlayOnlineButton == null) return;
@@ -151,26 +197,36 @@ internal static class VoiceLobbyBrowserUi
         _buttonVisualObj.transform.localScale = new Vector3(5.4f, 5.4f, 1f);
         _buttonVisualObj.transform.localPosition = _buttonObj.transform.localPosition + new Vector3(0f, 0.175f, -0.5f);
     }
+#endif
 
     private static void UpdateMainMenuButtonVisibility()
     {
+        if (_buttonObj == null) return;
         bool visible = _menu != null && _menu.PlayOnlineButton != null &&
+#if STARLIGHT
+            _menu.PlayOnlineButton.isActiveAndEnabled &&
+#else
             _menu.PlayOnlineButton.gameObject.activeInHierarchy &&
+#endif
             !VoiceUiKit.AnyPanelOpen && !VoiceFirstRunSetup.ShouldDeferMainMenuPopups;
-        if (_buttonObj != null) _buttonObj.SetActive(visible);
+        if (_buttonObj.activeSelf != visible) _buttonObj.SetActive(visible);
+#if !STARLIGHT
         if (_buttonVisualObj != null) _buttonVisualObj.SetActive(visible);
+#endif
     }
 
     internal static void Clear()
     {
         ForceClose();
         if (_buttonObj != null) Object.Destroy(_buttonObj);
-        if (_buttonVisualObj != null) Object.Destroy(_buttonVisualObj);
         if (_shell != null && _shell.Root != null) Object.Destroy(_shell.Root);
         _buttonObj = null;
+#if !STARLIGHT
+        if (_buttonVisualObj != null) Object.Destroy(_buttonVisualObj);
         _buttonVisualObj = null;
         _buttonInputCached = false;
         _buttonVisualsPrepared = false;
+#endif
         _menu = null;
         _shell = null;
         _directoryRoot = null;
@@ -914,22 +970,5 @@ internal static class VoiceLobbyBrowserUi
         rect.Anchor(new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
         rect.sizeDelta = new Vector2(width, height);
         rect.anchoredPosition = new Vector2(x, -y);
-    }
-}
-
-[HarmonyPatch(typeof(MainMenuManager), nameof(MainMenuManager.Start))]
-internal static class VoiceLobbyMainMenuStartPatch
-{
-    private static void Postfix(MainMenuManager __instance)
-        => VoiceLobbyBrowserUi.EnsureMainMenuButton(__instance);
-}
-
-[HarmonyPatch(typeof(MainMenuManager), "LateUpdate")]
-internal static class VoiceLobbyMainMenuUpdatePatch
-{
-    private static void Postfix(MainMenuManager __instance)
-    {
-        VoiceLobbyBrowserUi.EnsureMainMenuButton(__instance);
-        VoiceLobbyBrowserUi.Update();
     }
 }

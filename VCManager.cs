@@ -42,6 +42,10 @@ internal class VCManager : MonoBehaviour
 {
     private static bool _sceneHookRegistered;
     private static GameObject? _managerObject;
+#if STARLIGHT
+    private static MainMenuManager? _mainMenu;
+    private static StarlightMainMenuStartup _mainMenuStartup;
+#endif
 
     // Cached active scene name. Reading SceneManager.GetActiveScene().name marshals a fresh managed
     // string across the IL2CPP boundary on every access; doing that per-frame in Update() was a steady
@@ -62,13 +66,21 @@ internal class VCManager : MonoBehaviour
         if (_sceneHookRegistered) return;
         _sceneHookRegistered = true;
 
-        _activeSceneName = SceneManager.GetActiveScene().name;
+        var scene = SceneManager.GetActiveScene();
+        _activeSceneName = scene.name;
+#if STARLIGHT
+        ObserveMainMenuScene(scene);
+#endif
         VoiceSceneState.SetEndGameSceneHint(_activeSceneName == "EndGame");
         VoiceChatRoom.NotifyScenePhaseBoundary();
         SceneManager.sceneLoaded +=
             (UnityEngine.Events.UnityAction<Scene, LoadSceneMode>)OnSceneLoaded;
         SceneManager.activeSceneChanged +=
             (UnityEngine.Events.UnityAction<Scene, Scene>)OnActiveSceneChanged;
+#if STARLIGHT
+        if (_mainMenuStartup.SceneHandle.HasValue)
+            EnsureManagerObject();
+#endif
     }
 
     private static void OnActiveSceneChanged(Scene previous, Scene next)
@@ -80,6 +92,9 @@ internal class VCManager : MonoBehaviour
             _sceneNameBeforeLoad);
         _sceneNameBeforeLoad = "";
         _activeSceneName = next.name;
+#if STARLIGHT
+        ObserveMainMenuScene(next);
+#endif
         VoiceSceneState.SetEndGameSceneHint(_activeSceneName == "EndGame");
         VoiceChatRoom.NotifyScenePhaseBoundary();
         VoiceUiKit.ClosePersistentPanels(
@@ -97,6 +112,9 @@ internal class VCManager : MonoBehaviour
         if (_activeSceneName != scene.name)
             _sceneNameBeforeLoad = _activeSceneName;
         _activeSceneName = scene.name;
+#if STARLIGHT
+        ObserveMainMenuScene(scene);
+#endif
         VoiceSceneState.SetEndGameSceneHint(_activeSceneName == "EndGame");
         VoiceChatRoom.NotifyScenePhaseBoundary();
         // activeSceneChanged owns the privacy-boundary decision. This callback may run before or
@@ -185,6 +203,64 @@ internal class VCManager : MonoBehaviour
                 break;
         }
     }
+
+#if STARLIGHT
+    private static void ObserveMainMenuScene(Scene scene)
+    {
+        if (!_mainMenuStartup.ObserveScene(_activeSceneName == "MainMenu" ? scene.handle : null))
+            return;
+
+        _mainMenu = null;
+        PerfectCommsUpdateNotifier.Clear();
+    }
+
+    void LateUpdate()
+    {
+        if (_mainMenuStartup.SceneHandle is not int sceneHandle)
+            return;
+
+        var menu = _mainMenu;
+        int? menuId = _mainMenuStartup.MenuInstanceId;
+        if (menu == null)
+        {
+            menu = _mainMenu = FindMainMenuInScene(sceneHandle);
+            menuId = menu != null ? menu.GetInstanceID() : null;
+            if (menuId.HasValue)
+                VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight main menu: waiting for game startup");
+        }
+
+        bool active = menu != null && menu.isActiveAndEnabled;
+        bool finished = active && menu!.finishStartup;
+        switch (_mainMenuStartup.Tick(menuId, active, finished, finished ? Time.frameCount : 0))
+        {
+            case StarlightMainMenuStep.Begin:
+                VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight main menu: game startup finished");
+                VoiceFirstRunSetupMainMenuLifecycle.OnMainMenuStarted(menu!);
+                break;
+            case StarlightMainMenuStep.FirstUpdate:
+                VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight main menu: checking first-run setup");
+                VoiceFirstRunSetupMainMenuLifecycle.UpdateMainMenu(menu!);
+                VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight main menu: first-run check finished");
+                break;
+            case StarlightMainMenuStep.Update:
+                VoiceFirstRunSetupMainMenuLifecycle.UpdateMainMenu(menu!);
+                break;
+        }
+    }
+
+    private static MainMenuManager? FindMainMenuInScene(int sceneHandle)
+    {
+        var menu = UnityEngine.Object.FindObjectOfType<MainMenuManager>();
+        if (menu == null || (menu.gameObject.scene.handle == sceneHandle && menu.isActiveAndEnabled))
+            return menu;
+
+        foreach (var candidate in UnityEngine.Object.FindObjectsOfType<MainMenuManager>())
+            if (candidate.gameObject.scene.handle == sceneHandle && candidate.isActiveAndEnabled)
+                return candidate;
+
+        return null;
+    }
+#endif
 
     // IL2CPP scene transitions can invalidate AllPlayerControls mid-walk; swallow the throw so
     // Update isn't aborted, which would strand the player in their last (possibly wrong) mute state.

@@ -91,10 +91,16 @@ public class VoiceChatPluginMain : BasePlugin
     public override void Load()
     {
         Logger = Log;
+#if STARLIGHT
+        Log.LogInfo($"Perfect Comms Starlight startup build={typeof(VoiceChatPluginMain).Module.ModuleVersionId:N}");
+        string dataPath = Environment.GetEnvironmentVariable("STAR_DATA_PATH") ?? string.Empty;
+#else
+        string dataPath = Application.persistentDataPath;
+#endif
         _configStore = PerfectCommsConfigStore.Open(
             Config,
             new BepInPlugin(Id, "Perfect Comms", Version),
-            Application.persistentDataPath,
+            dataPath,
             message => Log.LogInfo(message),
             message => Log.LogWarning(message));
         PluginConfig = _configStore.Config;
@@ -109,18 +115,42 @@ public class VoiceChatPluginMain : BasePlugin
         VoiceDiagnostics.Init();
         if (VoiceDiagnostics.IsEnabled && !string.IsNullOrEmpty(VoiceDiagnostics.Path))
             VoiceDiagnostics.DebugInfo($"[VC] Diagnostics log: {VoiceDiagnostics.Path}");
+#if STARLIGHT
+        Log.LogInfo("[PC-BOOT] Starlight startup: creating resident object");
+#endif
         ResidentObject = new GameObject("PerfectComms_ResidentObject");
         GameObject.DontDestroyOnLoad(ResidentObject);
         ResidentObject.hideFlags |= HideFlags.DontUnloadUnusedAsset | HideFlags.HideAndDontSave;
+#if STARLIGHT
+        Log.LogInfo("[PC-BOOT] Starlight startup: registering scene hook");
+#endif
         VCManager.RegisterSceneHook();
+#if STARLIGHT
+        Log.LogInfo("[PC-BOOT] Starlight startup: registering voice UI component");
+#endif
         VoiceUiDriver.Register();
         VoiceChatHudState.Init();
         VoiceChatPatches.RegisterKeybindHandlers();
+#if STARLIGHT
+        Log.LogInfo("[PC-BOOT] Starlight startup: applying Harmony patches");
+#endif
         ApplyHarmonyPatchesResiliently();
+#if STARLIGHT
+        Log.LogInfo("[PC-BOOT] Starlight startup: Harmony patch pass returned");
+#endif
         IL2CPPChainloader.Instance.Finished += () =>
         {
+#if STARLIGHT
+            Log.LogInfo("[PC-BOOT] Starlight startup: registering join guard");
+#endif
             VoiceJoinGuard.Initialize(Harmony, IL2CPPChainloader.Instance.Plugins.ContainsKey("gg.reactor.api"));
+#if STARLIGHT
+            Log.LogInfo("[PC-BOOT] Starlight startup: registering optional Reactor credits");
+#endif
             VoiceReactorCredits.Register(Harmony);
+#if STARLIGHT
+            Log.LogInfo("[PC-BOOT] Starlight startup: chainloader callbacks complete");
+#endif
         };
         VanillaLobbyPatchDiagnostics.LogPatchState(Harmony);
         VoiceDiagnostics.DebugInfo("[VC] Perfect Comms loaded.");
@@ -135,6 +165,10 @@ public class VoiceChatPluginMain : BasePlugin
         {
             try
             {
+#if STARLIGHT
+                if (type.IsDefined(typeof(HarmonyPatch), inherit: false))
+                    Log.LogInfo($"[PC-BOOT] Starlight startup: applying patch class {type.FullName}");
+#endif
                 Harmony.CreateClassProcessor(type).Patch();
             }
             catch (Exception ex)

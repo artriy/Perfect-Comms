@@ -143,8 +143,10 @@ internal static class VoiceFirstRunSetup
         try
         {
             if (IsOpen) CloseInternal(destroy: true);
+#if STARLIGHT
+            VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight setup: creating canvas");
+#endif
             VoiceUiKit.EnsureCanvas();
-            VoiceUiKit.EnsureDriver();
             VoiceChatLocalSettings.MaybeRefreshDeviceLists(resolveSavedIndices: false);
 
             // Automatic first-run setup starts from the recommended v4 baseline. A manual rerun
@@ -168,6 +170,9 @@ internal static class VoiceFirstRunSetup
             VoiceChatPatches.ReleaseHeldTransmitInputs();
             _inputLockedUntilFrame = Time.frameCount + 2;
 
+#if STARLIGHT
+            VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight setup: building panel");
+#endif
             _shell = new VoiceUiKit.PanelShell(
                 "VC_FirstRunSetup",
                 "Perfect Comms Setup",
@@ -179,7 +184,11 @@ internal static class VoiceFirstRunSetup
                 guided: true);
             var clipMin = _shell.PaneClip.offsetMin;
             _shell.PaneClip.offsetMin = new Vector2(clipMin.x, FooterHeight + 20f);
+#if STARLIGHT
+            VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight setup: building audio page");
+#else
             EnsureHudPreview();
+#endif
             BuildPage();
             VoiceUiKit.RaiseAbove(_shell.RootRect);
             return true;

@@ -27,8 +27,13 @@ internal static class PerfectCommsConfigPath
 
     internal static string Resolve(string persistentDataPath)
     {
+#if STARLIGHT
+        if (!Path.IsPathFullyQualified(persistentDataPath))
+            throw new InvalidOperationException("Starlight did not provide an absolute STAR_DATA_PATH.");
+#else
         if (string.IsNullOrWhiteSpace(persistentDataPath))
             throw new InvalidOperationException("Unity did not provide a persistent data path.");
+#endif
 
         return Path.GetFullPath(Path.Combine(persistentDataPath, DirectoryName, FileName));
     }

@@ -2239,7 +2239,9 @@ public static partial class VoiceChatHudState
         {
             var texture = source.texture;
             texture.filterMode = FilterMode.Trilinear;
+#if !STARLIGHT
             texture.mipMapBias = 0f;
+#endif
             var pixels = texture.GetPixels32();
             int minX = texture.width;
             int minY = texture.height;
@@ -2294,24 +2296,23 @@ public static partial class VoiceChatHudState
     public static Sprite LoadSprite(string path, bool highQuality = false)
     {
         var cacheKey = highQuality ? path + "#hq" : path;
-        if (_spriteCache.TryGetValue(cacheKey, out var cached)) return cached;
+        if (_spriteCache.TryGetValue(cacheKey, out var cached) && cached != null) return cached;
+        Texture2D? tex = null;
         try
         {
-            var tex = new Texture2D(2, 2, TextureFormat.RGBA32, highQuality)
-            {
-                wrapMode = TextureWrapMode.Clamp,
-                filterMode = FilterMode.Bilinear,
-                anisoLevel = highQuality ? 16 : 1,
-                mipMapBias = highQuality ? -1.15f : 0f,
-            };
-            var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(path)!;
-            using var ms = new MemoryStream();
-            stream.CopyTo(ms);
-            tex.LoadImage(ms.ToArray(), false);
+            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(path)
+                ?? throw new FileNotFoundException("Missing sprite resource", path);
+            using var bytes = new MemoryStream(checked((int)stream.Length));
+            stream.CopyTo(bytes);
+            tex = new Texture2D(2, 2, TextureFormat.RGBA32, highQuality);
+            if (!tex.LoadImage(bytes.GetBuffer(), false))
+                throw new InvalidDataException("Unity could not decode the sprite");
             tex.wrapMode = TextureWrapMode.Clamp;
             tex.filterMode = FilterMode.Bilinear;
+#if !STARLIGHT
             tex.anisoLevel = highQuality ? 16 : 1;
             tex.mipMapBias = highQuality ? -1.15f : 0f;
+#endif
             if (highQuality) tex.Apply(true, false);
             var spr = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height),
                 new Vector2(0.5f, 0.5f), 900f);
@@ -2319,9 +2320,10 @@ public static partial class VoiceChatHudState
             _spriteCache[cacheKey] = spr;
             return spr;
         }
-        catch
+        catch (Exception ex)
         {
-            VoiceDiagnostics.DebugError("[VC] Sprite load failed: " + path);
+            if (tex != null) Object.Destroy(tex);
+            VoiceDiagnostics.DebugError($"[VC] Sprite load failed: {path}: {ex.Message}");
             return null!;
         }
     }

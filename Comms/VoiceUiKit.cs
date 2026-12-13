@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+#if !STARLIGHT
 using Il2CppInterop.Runtime;
+#endif
 using Il2CppInterop.Runtime.Injection;
 using TMPro;
 using UnityEngine;
@@ -26,6 +28,13 @@ internal sealed class VoiceUiDriver : MonoBehaviour
     {
         VoiceUiKit.Tick();
     }
+
+#if STARLIGHT
+    void LateUpdate()
+    {
+        VoiceUiKit.FitRoundedImages();
+    }
+#endif
 }
 
 internal static class VoiceUiKit
@@ -316,6 +325,7 @@ internal static class VoiceUiKit
         scaler.matchWidthOrHeight = 0.5f;
 
         _canvasRoot.AddComponent<GraphicRaycaster>();
+#if !STARLIGHT
         if (!_fitHooked)
         {
             // Runs before UGUI rebuilds meshes, so sizes assigned after a Round() call are fitted
@@ -324,6 +334,7 @@ internal static class VoiceUiKit
                 DelegateSupport.ConvertDelegate<Canvas.WillRenderCanvases>(new Action(FitRoundedImages)));
             _fitHooked = true;
         }
+#endif
         EnsureDriver();
     }
 
@@ -345,7 +356,9 @@ internal static class VoiceUiKit
     private static readonly Dictionary<int, (Image image, float radius)> _roundedImages = new();
     private static readonly List<int> _deadRounded = new();
     private const float CanvasReferencePixelsPerUnit = 100f;
+#if !STARLIGHT
     private static bool _fitHooked;
+#endif
 
     public static Image Round(this Image image, float radius = Capsule)
     {
@@ -368,7 +381,7 @@ internal static class VoiceUiKit
             image.pixelsPerUnitMultiplier = multiplier;
     }
 
-    private static void FitRoundedImages()
+    internal static void FitRoundedImages()
     {
         foreach (var entry in _roundedImages)
         {
@@ -541,8 +554,7 @@ internal static class VoiceUiKit
 
     public static TMP_FontAsset? GameFont()
     {
-        if (_font != null) return VoiceUiBranding.Font(_font);
-        if (HudManager.InstanceExists)
+        if (_font == null && HudManager.InstanceExists)
         {
             foreach (var t in HudManager.Instance.GetComponentsInChildren<TextMeshPro>(true))
                 if (t != null && t.font != null) { _font = t.font; break; }
@@ -553,7 +565,11 @@ internal static class VoiceUiKit
                 if (t != null && t.font != null) { _font = t.font; break; }
         }
         if (_font == null) _font = TMP_Settings.defaultFontAsset;
+#if STARLIGHT
+        return _font;
+#else
         return VoiceUiBranding.Font(_font);
+#endif
     }
 
     public static RectTransform Rect(string name, Transform parent)

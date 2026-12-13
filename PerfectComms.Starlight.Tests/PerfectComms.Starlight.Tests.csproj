@@ -24,6 +24,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <_StarlightHostAssembly Include="core/MonoMod.Backports.dll;core/MonoMod.ILHelpers.dll" />
     <Compile Include="..\PerfectComms.Tests\AndroidMicrophoneMonitorTests.cs"
              Link="AndroidMicrophoneMonitorTests.cs" />
     <Compile Include="..\PerfectComms.Tests\AndroidTouchInputDecisionTests.cs"

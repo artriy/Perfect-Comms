@@ -9,6 +9,7 @@
   <ItemGroup>
     <_StarlightHostAssembly Include="core/0Harmony.dll;core/BepInEx.Core.dll;core/BepInEx.Unity.Common.dll;core/BepInEx.Unity.IL2CPP.dll;core/Il2CppInterop.Runtime.dll;core/SemanticVersioning.dll" />
     <_StarlightHostAssembly Include="interop/Assembly-CSharp.dll;interop/Hazel.dll;interop/Il2Cppmscorlib.dll;interop/Unity.TextMeshPro.dll;interop/UnityEngine.AnimationModule.dll;interop/UnityEngine.AudioModule.dll;interop/UnityEngine.CoreModule.dll;interop/UnityEngine.ImageConversionModule.dll;interop/UnityEngine.InputLegacyModule.dll;interop/UnityEngine.Physics2DModule.dll;interop/UnityEngine.TextCoreFontEngineModule.dll;interop/UnityEngine.UI.dll;interop/UnityEngine.UIModule.dll" />
+    <_StarlightHostAssembly Include="interop/UnityEngine.UnityWebRequestModule.dll" />
     <Reference Include="@(_StarlightHostAssembly->'$(_StarlightHostDirectory)/assets/BepInEx/%(Identity)')" Private="$(StarlightHostCopyLocal)" />
   </ItemGroup>
 

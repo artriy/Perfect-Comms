@@ -1,8 +1,10 @@
 using System;
-using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+#if !STARLIGHT
+using System.Net.Http;
 using System.Threading.Tasks;
+#endif
 
 namespace VoiceChatPlugin;
 
@@ -28,16 +30,19 @@ internal static class PerfectCommsUpdateClient
     private const string LegacyCloudflareUpdateUrl = "https://perfect-comms-lobbies.edgetel.workers.dev/updates/latest";
     private const string GitHubReleasesUrl = "https://github.com/artriy/Perfect-Comms/releases/latest";
 
+#if !STARLIGHT
     private static readonly HttpClient Client = new()
     {
         Timeout = TimeSpan.FromSeconds(5)
     };
+#endif
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
     };
 
+#if !STARLIGHT
     internal static async Task<PerfectCommsUpdateInfo?> GetLatestAsync(string configuredUrl)
     {
         var url = BuildUrl(configuredUrl);
@@ -50,11 +55,12 @@ internal static class PerfectCommsUpdateClient
         var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
         return ParseUpdateInfo(text);
     }
+#endif
 
     internal static bool IsNewerThanCurrent(string latestVersion)
         => CompareVersions(latestVersion, VoiceChatPluginMain.Version) > 0;
 
-    private static string BuildUrl(string configuredUrl)
+    internal static string BuildUrl(string configuredUrl)
     {
         var url = string.IsNullOrWhiteSpace(configuredUrl) ? GitHubLatestReleaseUrl : configuredUrl.Trim();
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
@@ -70,7 +76,7 @@ internal static class PerfectCommsUpdateClient
         return url + separator + "current=" + Uri.EscapeDataString(VoiceChatPluginMain.Version);
     }
 
-    private static PerfectCommsUpdateInfo? ParseUpdateInfo(string text)
+    internal static PerfectCommsUpdateInfo? ParseUpdateInfo(string text)
     {
         var github = JsonSerializer.Deserialize<GitHubReleaseInfo>(text, JsonOptions);
         if (!string.IsNullOrWhiteSpace(github?.TagName))

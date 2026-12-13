@@ -173,6 +173,7 @@ internal static class Program
             "UnityEngine.TextCoreFontEngineModule|0.0.0.0|",
             "UnityEngine.UI|1.0.0.0|",
             "UnityEngine.UIModule|0.0.0.0|",
+            "UnityEngine.UnityWebRequestModule|0.0.0.0|",
             "netstandard|2.0.0.0|cc7b13ffcd2ddd51"
         };
 
@@ -242,7 +243,7 @@ internal static class Program
         {
             if (args.Length == 0)
             {
-                throw new InvalidOperationException("Expected prepare, merge, self-test, or validate command.");
+                throw new InvalidOperationException("Expected prepare, merge, self-test, validate, or audit-hooks command.");
             }
 
             var command = args[0];
@@ -266,6 +267,11 @@ internal static class Program
                     break;
                 case "validate":
                     ValidateMergedAssembly(RequiredOption(options, "assembly"));
+                    break;
+                case "audit-hooks":
+                    HarmonyHookAudit.Run(
+                        RequiredOption(options, "assembly"),
+                        RequiredOption(options, "game-stubs"));
                     break;
                 default:
                     throw new InvalidOperationException($"Unknown command '{command}'.");
@@ -371,6 +377,7 @@ internal static class Program
             }
             RunManagedClosureSelfTests();
             RunResourceSelfTests();
+            HarmonyHookAudit.RunForbiddenHookSelfTest();
 
             var unreadablePath = Path.Combine(directory, "unreadable.dll");
             File.WriteAllBytes(unreadablePath, [0x00, 0x01, 0x02, 0x03]);
@@ -2208,6 +2215,13 @@ internal static class Program
             throw new InvalidOperationException($"Merged assembly must be named {OutputFileName}.");
         }
 
+        using var assembly = AssemblyDefinition.ReadAssembly(path, new ReaderParameters
+        {
+            InMemory = true,
+            ReadSymbols = false
+        });
+        HarmonyHookAudit.RejectForbiddenHooks(assembly.MainModule);
+
         var exactPassed = StarlightAssemblyValidator.IsAssemblySafe(path);
         if (!exactPassed)
         {
@@ -2225,11 +2239,6 @@ internal static class Program
             }
         }
 
-        using var assembly = AssemblyDefinition.ReadAssembly(path, new ReaderParameters
-        {
-            InMemory = true,
-            ReadSymbols = false
-        });
         ValidatePluginIdentity(assembly.Name);
         if (assembly.Name.HasPublicKey ||
             assembly.Name.PublicKeyToken.Length != 0 ||

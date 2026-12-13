@@ -1,59 +1,148 @@
+#if !STARLIGHT
 using HarmonyLib;
+#endif
 using UnityEngine;
 
 namespace VoiceChatPlugin.VoiceChat;
 
-/// <summary>
-/// Arms automatic setup from the main-menu lifecycle and waits until the frame after Start
-/// before asking the setup UI to show. The setup implementation owns its persisted/process
-/// guards; this adapter only guarantees one readiness callback per MainMenuManager instance.
-/// </summary>
 internal static class VoiceFirstRunSetupMainMenuLifecycle
 {
     private static int _menuInstanceId = int.MinValue;
-    private static int _startFrame = int.MaxValue;
-    private static bool _pending;
+    private static MainMenuAutomaticSetup _automaticSetup;
 
     internal static void OnMainMenuStarted(MainMenuManager menu)
     {
         _menuInstanceId = menu.GetInstanceID();
-        _startFrame = Time.frameCount;
-        _pending = true;
+        _automaticSetup.Arm(Time.frameCount);
+        PerfectCommsUpdateNotifier.OnMainMenuLoaded();
     }
 
-    internal static void LateUpdate(MainMenuManager menu)
+    internal static void UpdateMainMenu(MainMenuManager menu)
     {
-        if (!_pending || menu.GetInstanceID() != _menuInstanceId)
-            return;
-
-        // Start is too early for a modal overlay: let the vanilla menu and other Start postfixes
-        // finish constructing their objects before the setup creates its persistent canvas.
-        if (Time.frameCount <= _startFrame)
-            return;
-
-        if (VoiceFirstRunSetup.TryShowAutomatic() ||
-            !VoiceFirstRunSetup.ShouldDeferMainMenuPopups)
+#if STARLIGHT
+        if (_automaticSetup.Pending)
         {
-            _pending = false;
+            AdvanceAutomaticSetup(menu);
             return;
         }
+        if (VoiceFirstRunSetup.IsOpen) return;
+#else
+        AdvanceAutomaticSetup(menu);
+#endif
+        VoiceLobbyBrowserUi.EnsureMainMenuButton(menu);
+        VoiceLobbyBrowserUi.Update();
+        PerfectCommsUpdateNotifier.Update(menu);
+    }
 
-        // A local panel or a transient UI construction failure can defer setup. Keep this menu
-        // armed, but back off so a broken scene object cannot produce a log/error every frame.
-        _startFrame = Time.frameCount + 30;
+    private static void AdvanceAutomaticSetup(MainMenuManager menu)
+    {
+        if (!_automaticSetup.Pending || menu.GetInstanceID() != _menuInstanceId)
+            return;
+
+        int frame = Time.frameCount;
+        if (!_automaticSetup.ShouldAttempt(frame))
+            return;
+
+        bool shown = VoiceFirstRunSetup.TryShowAutomatic();
+        _automaticSetup.RecordAttempt(frame, shown, !shown && VoiceFirstRunSetup.ShouldDeferMainMenuPopups);
     }
 }
 
+internal struct MainMenuAutomaticSetup
+{
+    private int _waitThroughFrame;
+
+    internal bool Pending { get; private set; }
+
+    internal void Arm(int frame)
+    {
+        _waitThroughFrame = frame;
+        Pending = true;
+    }
+
+    internal bool ShouldAttempt(int frame)
+        => Pending && frame > _waitThroughFrame;
+
+    internal void RecordAttempt(int frame, bool shown, bool shouldDefer)
+    {
+        Pending = !shown && shouldDefer;
+        if (Pending)
+            _waitThroughFrame = frame + 30;
+    }
+}
+
+#if STARLIGHT
+internal enum StarlightMainMenuStep
+{
+    None,
+    Begin,
+    FirstUpdate,
+    Update
+}
+
+internal struct StarlightMainMenuStartup
+{
+    private int? _lastMenuFrame;
+    private bool _updated;
+
+    internal int? SceneHandle { get; private set; }
+    internal int? MenuInstanceId { get; private set; }
+
+    internal bool ObserveScene(int? sceneHandle)
+    {
+        if (SceneHandle == sceneHandle)
+            return false;
+
+        SceneHandle = sceneHandle;
+        ObserveMenu(null);
+        return true;
+    }
+
+    internal StarlightMainMenuStep Tick(int? menuInstanceId, bool active, bool startupFinished, int frame)
+    {
+        if (!SceneHandle.HasValue)
+            return StarlightMainMenuStep.None;
+
+        ObserveMenu(menuInstanceId);
+        if (!menuInstanceId.HasValue || !active || !startupFinished || _lastMenuFrame == frame)
+            return StarlightMainMenuStep.None;
+
+        bool firstReadyFrame = !_lastMenuFrame.HasValue;
+        _lastMenuFrame = frame;
+        if (firstReadyFrame)
+            return StarlightMainMenuStep.Begin;
+
+        if (_updated)
+            return StarlightMainMenuStep.Update;
+
+        _updated = true;
+        return StarlightMainMenuStep.FirstUpdate;
+    }
+
+    private void ObserveMenu(int? menuInstanceId)
+    {
+        if (MenuInstanceId == menuInstanceId)
+            return;
+
+        MenuInstanceId = menuInstanceId;
+        _lastMenuFrame = null;
+        _updated = false;
+    }
+}
+#endif
+
+#if !STARLIGHT
 [HarmonyPatch(typeof(MainMenuManager), nameof(MainMenuManager.Start))]
-internal static class VoiceFirstRunSetupMainMenuStartPatch
+internal static class VoiceMainMenuStartPatch
 {
     private static void Postfix(MainMenuManager __instance)
         => VoiceFirstRunSetupMainMenuLifecycle.OnMainMenuStarted(__instance);
 }
 
 [HarmonyPatch(typeof(MainMenuManager), "LateUpdate")]
-internal static class VoiceFirstRunSetupMainMenuLateUpdatePatch
+internal static class VoiceMainMenuLateUpdatePatch
 {
     private static void Postfix(MainMenuManager __instance)
-        => VoiceFirstRunSetupMainMenuLifecycle.LateUpdate(__instance);
+        => VoiceFirstRunSetupMainMenuLifecycle.UpdateMainMenu(__instance);
 }
+#endif

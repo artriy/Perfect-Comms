@@ -1,15 +1,22 @@
 using System;
+#if !STARLIGHT
 using System.Globalization;
+#endif
 using System.Reflection;
 using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
+#if !STARLIGHT
 using TMPro;
 using UnityEngine;
+#endif
 
 namespace VoiceChatPlugin.VoiceChat;
 
 internal static class VoiceReactorCredits
 {
+    private static bool _registered;
+
+#if !STARLIGHT
     private const string FontName = "Perfect Comms Space Grotesk SDF";
     private const string GradientName = "PerfectCommsCredits";
     private static readonly string PlainEntry =
@@ -18,13 +25,13 @@ internal static class VoiceReactorCredits
     private static readonly string PingEntry = StyledEntry("50%", "35%");
     private static string _styledPingEntry = PingEntry;
     private static float _pingCharacterSpacing;
-    private static bool _registered;
     private static bool _styleDisabled;
     private static TMP_FontAsset? _creditFont;
     private static string? _lastMenuText;
     private static string? _lastStyledMenuText;
     private static string? _lastPingText;
     private static string? _lastStyledPingText;
+#endif
 
     internal static void Register(Harmony harmony)
     {
@@ -37,11 +44,14 @@ internal static class VoiceReactorCredits
                 ?? throw new TypeLoadException("Reactor.Utilities.ReactorCredits is unavailable.");
             var location = credits.GetNestedType("Location")
                 ?? throw new MissingMemberException(credits.FullName, "Location");
+#if !STARLIGHT
             if (Enum.GetUnderlyingType(location) != typeof(int))
                 throw new NotSupportedException("Reactor credits use an unsupported location type.");
+#endif
             var register = credits.GetMethod("Register", BindingFlags.Public | BindingFlags.Static, null,
                 new[] { typeof(string), typeof(string), typeof(bool), typeof(Func<,>).MakeGenericType(location, typeof(bool)) }, null)
                 ?? throw new MissingMethodException(credits.FullName, "Register");
+#if !STARLIGHT
             var getText = credits.GetMethod("GetText", BindingFlags.NonPublic | BindingFlags.Static, null,
                 new[] { location }, null)
                 ?? throw new MissingMethodException(credits.FullName, "GetText");
@@ -49,6 +59,7 @@ internal static class VoiceReactorCredits
             harmony.Patch(getText, postfix: new HarmonyMethod(typeof(VoiceReactorCredits), nameof(StyleCredits)));
             harmony.Patch(AccessTools.Method(typeof(PingTracker), nameof(PingTracker.Update)),
                 prefix: new HarmonyMethod(typeof(VoiceReactorCredits), nameof(CaptureGameplaySpacing)));
+#endif
             register.Invoke(null, new object?[] { "Perfect Comms", VoiceChatPluginMain.Version, false, null });
             _registered = true;
         }
@@ -59,6 +70,7 @@ internal static class VoiceReactorCredits
         }
     }
 
+#if !STARLIGHT
     private static string StyledEntry(string nameSize, string versionSize) =>
         $"<font=\"{FontName}\"><size={nameSize}><color=#A6ACC3>Perfect Comms</color></size> " +
         $"<size={versionSize}><color=#818AA7>v{VoiceChatPluginMain.Version}</color></size></font>";
@@ -122,4 +134,5 @@ internal static class VoiceReactorCredits
             VoiceChatPluginMain.Logger.LogWarning("[VC] Reactor credits styling failed; keeping Reactor's default text: " + ex.Message);
         }
     }
+#endif
 }
