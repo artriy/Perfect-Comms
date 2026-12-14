@@ -13,9 +13,9 @@ By default every player needs the host's **exact Perfect Comms version**. Withou
 
 With Reactor installed, Perfect Comms registers as required on all clients and Reactor performs the check. Keep Reactor on both sides or neither. Other mods and servers can still impose their own installation requirements.
 
-The desktop `PerfectComms.dll` and Starlight `PerfectCommsStarlight.dll` of one release share a version and play together.
+Desktop and Android players can share a voice lobby. On Android, use the official release in the [Starlight app](/install#android-on-starlight), not a separate DLL.
 
-Releases that change voice compatibility say so under **Compatibility** in the changelog. v4.1.12 introduced voice protocol 8 and host-settings format 5.
+Check the release notes for compatibility changes. v4.1.12 introduced voice protocol 8 and host-settings format 5.
 
 ### Checking your version
 
@@ -38,7 +38,7 @@ Voice does not start in Freeplay or in games hosted on this computer (`localhost
 | Build | Game |
 | :--- | :--- |
 | Desktop `PerfectComms.dll` | Among Us v19 or newer, x64 Windows build. Current release targets Steam Among Us `2026.9.29`. Windows x86 not supported. |
-| Android `PerfectCommsStarlight.dll` | Starlight 2.3.2 on Android, targeting Among Us `2026.12.1`. |
+| Android | Starlight 2.3.2, targeting Among Us `2026.12.1`. |
 
 If a game update breaks hooks Perfect Comms needs, voice stays off and the HUD repeats **Perfect Comms voice disabled: critical game hooks are unavailable. Update the mod or game.** Install the release that supports your game version.
 
@@ -46,8 +46,8 @@ If a game update breaks hooks Perfect Comms needs, voice stays off and the HUD r
 
 | | Windows | Linux (Proton) | macOS (Wine/CrossOver) | Android (Starlight) |
 | :--- | :---: | :---: | :---: | :---: |
-| Package | `PerfectComms.dll` | `PerfectComms.dll` | `PerfectComms.dll` | `PerfectCommsStarlight.dll` |
-| Audio engine | `PerfectCommsAudio.exe` helper | Native Linux helper | Native macOS helper app | Built into the DLL |
+| Get Perfect Comms | `PerfectComms.dll` | `PerfectComms.dll` | `PerfectComms.dll` | Starlight app |
+| Audio engine | `PerfectCommsAudio.exe` helper | Native Linux helper | Native macOS helper | Starlight capture and Unity playback |
 | Keybinds tab | Yes | Yes | Yes | No (touch buttons) |
 | Speaker selector | Yes | Yes | Yes | No (follows the system audio route) |
 | Noise Suppression and Echo Cancellation | Yes | Yes | Yes | Yes |

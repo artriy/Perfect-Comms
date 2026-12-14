@@ -11,7 +11,7 @@ Find your symptom below. HUD connection messages are explained in [Compatibility
 - **No Voice settings button, voice HUD, or voice lobby browser button on desktop:** check that `PerfectComms.dll` is directly inside `BepInEx/plugins`, not a subfolder. Then check `BepInEx/LogOutput.log` for load errors.
 - **No console window:** your mod or modpack's BepInEx controls the console. Perfect Comms does not need one; use `BepInEx/LogOutput.log`.
 - **Installed alongside a role mod:** keep that mod's BepInEx, MiraAPI, and Reactor files. Do not add duplicate copies.
-- **Nothing appears on Starlight:** check that only `PerfectCommsStarlight.dll` was uploaded or copied, then follow the testing build's log instructions.
+- **Nothing appears on Android:** check that Perfect Comms is available and enabled in the Starlight app. Launch Among Us through Starlight and open **Options > Voice settings**.
 
 ## You can't hear anyone
 

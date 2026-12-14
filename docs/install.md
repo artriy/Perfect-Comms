@@ -59,16 +59,13 @@ More BepInEx detail: [official IL2CPP installation guide](https://docs.bepinex.d
 
 ## Android on Starlight
 
-The Android build is one self-contained file, `PerfectCommsStarlight.dll` (not an APK, no native payload). Do not add other DLLs or archives.
+Perfect Comms will be available directly in the **Starlight app**. You don't need to download a DLL from GitHub or copy files into the game.
 
-Public Starlight builds do not load unapproved local mods, so use one of the paths in the [Starlight developer testing guide](https://allofus.dev/guides/starlight-dev-guide/#testing):
+1. Open Starlight and select Perfect Comms when it's available.
+2. Launch Among Us through Starlight. Follow the first-time setup or open **Options > Voice settings**.
+3. Allow microphone access when you test the mic or first try to speak. If you decline, you can still listen.
 
-1. Send the DLL to All Of Us staff for approval and testing; or
-2. upload or copy it with a Starlight beta/local-mod testing build available to approved beta testers.
-
-Follow the placement instructions from All Of Us staff or the testing build. Starlight asks for microphone access when you run Mic Check or first try to transmit. You can still listen if you decline. If Android stops showing the prompt, allow microphone access in **Settings > Apps > Starlight > Permissions**, then retry Mic Check or unmute. Starlight and desktop players can share a voice lobby.
-
-When updating a tester profile, replace the old package rather than adding a second copy. The `Perfect Comms Starlight startup build=...` line in `LogOutput.log` identifies the loaded build even when two test DLLs have the same version. If the game closes at launch, keep the fresh log and the Android crash report.
+If Android stops showing the prompt, allow microphone access in **Settings > Apps > Starlight > Permissions**, then retry the mic test or unmute.
 
 ## Verify it loaded
 
@@ -77,7 +74,7 @@ When updating a tester profile, replace the old package rather than adding a sec
 - Hosts see **Host voice settings** at the lobby game-settings console.
 - The main menu shows the voice lobby browser button.
 
-If these are missing on desktop, check `BepInEx/LogOutput.log`. On Starlight, follow the testing build's log instructions. Common fixes are in [Troubleshooting](/troubleshooting).
+If these are missing, check `BepInEx/LogOutput.log` on desktop or check that Perfect Comms is enabled in Starlight on Android. See [Troubleshooting](/troubleshooting).
 
 ## Requirements
 
@@ -92,14 +89,14 @@ On Linux/Proton and macOS/Wine, Perfect Comms runs a native audio helper outside
 When a newer release exists, a main-menu card appears: **View release** opens the release page and **Dismiss** hides the card for that menu visit. The card waits while a Perfect Comms panel or first-time setup is open. Updates are never installed automatically.
 
 - **Desktop:** close the game and replace `BepInEx/plugins/PerfectComms.dll`. Leave BepInEx unchanged.
-- **Android on Starlight:** get the updated `PerfectCommsStarlight.dll` through the approved testing channel and upload or copy that one file per the testing build's instructions.
+- **Android:** check Starlight for Perfect Comms updates. The desktop download isn't needed.
 
 Settings survive the update. They live in one user-wide file in the game's persistent data folder, shared by every Among Us installation on the same account.
 
 ## Uninstalling
 
 - **Desktop:** close the game and remove `BepInEx/plugins/PerfectComms.dll`.
-- **Android on Starlight:** remove `PerfectCommsStarlight.dll` through the Starlight beta or approved testing process.
+- **Android:** disable Perfect Comms in Starlight.
 
 Optionally delete `PerfectComms/com.edgetel.perfectcomms.cfg` under Starlight's `STAR_DATA_PATH` on Android or the game's persistent data folder on desktop (on Windows, `%USERPROFILE%\AppData\LocalLow\Innersloth\Among Us`). If that folder was unavailable, Perfect Comms used `BepInEx/config/com.edgetel.perfectcomms.cfg`. `BepInEx/LogOutput.log` names the file in use.
 

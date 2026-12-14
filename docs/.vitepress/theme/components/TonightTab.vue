@@ -9,7 +9,7 @@ import PanelSegmented from './PanelSegmented.vue'
 import PanelSelector from './PanelSelector.vue'
 
 type Platform = 'desktop' | 'android'
-type Step = 'bepinex' | 'folder' | 'antivirus' | 'game' | 'testing' | 'mic'
+type Step = 'bepinex' | 'folder' | 'antivirus' | 'game' | 'starlight' | 'mic'
 
 const latest = releases[0]
 const versionOptions = [...releases].reverse().map((release) => ({ value: release.tag, label: release === latest ? `${release.tag} (latest)` : release.tag }))
@@ -31,16 +31,20 @@ const platform = ref<Platform>('desktop')
 const bepinex = ref<'have' | 'none'>('have')
 const antivirusOpen = ref(false)
 const downloaded = ref(false)
-const done = reactive<Record<Step, boolean>>({ bepinex: false, folder: false, antivirus: false, game: false, testing: false, mic: false })
+const done = reactive<Record<Step, boolean>>({ bepinex: false, folder: false, antivirus: false, game: false, starlight: false, mic: false })
 
 const tag = computed(() => invite.value?.version ?? chosenTag.value)
 const release = computed(() => releases.find((entry) => entry.tag === tag.value) ?? null)
-const download = computed(() => (platform.value === 'desktop' ? release.value?.desktop : release.value?.android) ?? null)
+const download = computed(() => platform.value === 'desktop' ? release.value?.desktop : null)
 const fileName = computed(() => download.value?.split('/').pop() ?? '')
-const steps = computed<Step[]>(() => (platform.value === 'desktop' ? ['bepinex', 'folder', 'antivirus', 'game'] : ['testing', 'mic']))
+const steps = computed<Step[]>(() => (platform.value === 'desktop' ? ['bepinex', 'folder', 'antivirus', 'game'] : ['starlight', 'mic']))
 const left = computed(() => steps.value.filter((step) => !done[step]).length)
 const ready = computed(() => left.value === 0)
-const progress = computed(() => (ready.value ? 1 : ((downloaded.value ? 1 : 0) + steps.value.length - left.value) / (steps.value.length + 1)))
+const progress = computed(() => {
+  const total = steps.value.length + (download.value ? 1 : 0)
+  const pending = left.value + (download.value && !downloaded.value ? 1 : 0)
+  return ready.value ? 1 : (total - pending) / total
+})
 
 const title = computed(() => {
   if (!invite.value) return "Get on voice for tonight's lobby"
@@ -56,16 +60,16 @@ const status = computed(() => {
 })
 const joinNote = computed(() => {
   if (status.value.tone === 'warn') {
-    return invite.value
-      ? `The host admits only ${tag.value}. Without Perfect Comms, or on any other version, you are removed while loading in.`
-      : 'A Perfect Comms host admits only their exact version. Without it, or on any other version, you are removed while loading in.'
+    return `Use Perfect Comms ${tag.value} for voice. If the host makes the mod optional, you can play without it and use game chat.`
   }
   if (status.value.tone === 'step') return 'Tick each step below as you finish it.'
   return 'Ready. Your way in is at the bottom of the list.'
 })
 const joinSteps = computed(() => {
   const lobby = invite.value
-  if (!lobby?.code) return 'Open Among Us and join your host’s lobby. F10 opens Voice settings any time.'
+  if (!lobby?.code) return platform.value === 'android'
+    ? 'Join your host’s lobby. Open Options > Voice settings to adjust your audio.'
+    : 'Open Among Us and join your host’s lobby. F10 opens Voice settings any time.'
   const region = regionLabel(lobby.region)
   return `In Among Us choose Online${region ? `, the ${region} server` : ''}, and enter code ${lobby.code}.`
 })
@@ -107,7 +111,7 @@ onUnmounted(() => clearInterval(clock))
         <a href="https://github.com/artriy/Perfect-Comms/releases">all releases</a>.
       </p>
       <div v-else class="needs pick">
-        <span>No Discord, no mute bots: hear the players near you. Everyone needs the host’s exact version.</span>
+        <span>No Discord, no mute bots: hear the players near you. Match your host’s version to use voice.</span>
         <div class="pick-row">
           <span>Your host runs</span>
           <PanelSelector v-model="chosenTag" class="version" :options="versionOptions" label="host version" />
@@ -121,10 +125,7 @@ onUnmounted(() => clearInterval(clock))
         <PanelSegmented v-model="platform" :options="platforms" label="Platform" />
         <p class="platform-hint">
           <template v-if="platform === 'desktop'">Windows, Linux (Proton) and macOS (Wine). The plugin DLL only; BepInEx is separate.</template>
-          <template v-else>
-            Android runs Perfect Comms only through Starlight testing builds and shares voice lobbies with desktop players. Check the first step below before you download.
-            <a :href="withBase('/install#android-on-starlight')">How Android works</a>
-          </template>
+          <template v-else>Perfect Comms will be available in the Starlight app. No separate download needed.</template>
         </p>
       </div>
       <a v-if="download" class="download" :class="{ done: downloaded }" :href="download" @click="downloaded = true">
@@ -140,10 +141,10 @@ onUnmounted(() => clearInterval(clock))
           </span>
         </Transition>
       </a>
-      <p v-else class="download missing">
-        {{ tag }} has no Android build. <a :href="release.page">Open the {{ tag }} release</a>
-      </p>
-      <p class="source">From the <a :href="release.page">{{ tag }} release</a> on GitHub. Perfect Comms is open source.</p>
+      <a v-else class="download" :href="withBase('/install#android-on-starlight')">
+        <span class="label">Starlight setup guide</span>
+      </a>
+      <p v-if="download" class="source">From the <a :href="release.page">{{ tag }} release</a> on GitHub. Perfect Comms is open source.</p>
     </div>
 
     <template v-if="release">
@@ -228,15 +229,12 @@ onUnmounted(() => clearInterval(clock))
       </template>
       <template v-else>
         <div class="pc-row step">
-          <button type="button" class="tick" :aria-pressed="done.testing" aria-label="Starlight testing build done" @click="toggle('testing')">
+          <button type="button" class="tick" :aria-pressed="done.starlight" aria-label="Starlight setup done" @click="toggle('starlight')">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 6.2 11.5 13 4.5" /></svg>
           </button>
           <div class="text">
-            <div class="pc-name">Starlight testing build</div>
-            <div class="pc-hint">
-              Public Starlight builds do not load unapproved local mods. Send the DLL to All Of Us staff, or add it with a Starlight beta or local-mod testing build:
-              <a href="https://allofus.dev/guides/starlight-dev-guide/#testing">Starlight testing guide</a>.
-            </div>
+            <div class="pc-name">Perfect Comms in Starlight</div>
+            <div class="pc-hint">Check that Starlight offers Perfect Comms {{ tag }} for your lobby. Select it in the app and launch Among Us.</div>
           </div>
         </div>
         <div class="pc-row step">
@@ -485,11 +483,6 @@ onUnmounted(() => clearInterval(clock))
   color: var(--pc-text-2);
 }
 
-.platform-hint a {
-  color: var(--pc-cyan);
-  white-space: nowrap;
-}
-
 .download {
   position: relative;
   display: flex;
@@ -589,19 +582,6 @@ onUnmounted(() => clearInterval(clock))
 .pop-enter-from {
   opacity: 0;
   transform: scale(0.9);
-}
-
-.missing {
-  display: block;
-  min-height: 0;
-  padding: 18px 22px;
-  border: 1px solid var(--pc-border);
-  background: var(--pc-row);
-  color: var(--pc-text-2);
-}
-
-.missing a {
-  color: var(--pc-cyan);
 }
 
 .lobby {

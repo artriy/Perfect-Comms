@@ -53,22 +53,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          project_version="$(sed -n 's:.*<Version>\([^<]*\)</Version>.*:\1:p' PerfectComms.csproj | head -n1)"
-          assembly_version="$(sed -n 's:.*<AssemblyVersion>\([^<]*\)</AssemblyVersion>.*:\1:p' PerfectComms.csproj | head -n1)"
-          file_version="$(sed -n 's:.*<FileVersion>\([^<]*\)</FileVersion>.*:\1:p' PerfectComms.csproj | head -n1)"
-          informational_version="$(sed -n 's:.*<InformationalVersion>\([^<]*\)</InformationalVersion>.*:\1:p' PerfectComms.csproj | head -n1)"
-          plugin_version="$(sed -n 's/.*public const string Version = "\([^"]*\)";.*/\1/p' VoiceChatPluginMain.cs | head -n1)"
           tag_version="${GITHUB_REF_NAME#v}"
-          expected_four_part="$project_version.0"
-          if [[ ! "$project_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || \
-             [[ "$plugin_version" != "$project_version" ]] || \
-             [[ "$informational_version" != "$project_version" ]] || \
-             [[ "$assembly_version" != "$expected_four_part" ]] || \
-             [[ "$file_version" != "$expected_four_part" ]] || \
-             [[ "$tag_version" != "$project_version" ]]; then
-            echo "release version mismatch: tag=$tag_version project=$project_version plugin=$plugin_version assembly=$assembly_version file=$file_version informational=$informational_version" >&2
+          plugin_version="$(sed -n 's/.*public const string Version = "\([^"]*\)";.*/\1/p' VoiceChatPluginMain.cs | head -n1)"
+          if [[ ! "$tag_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$plugin_version" != "$tag_version" ]]; then
+            echo "release version mismatch: tag=$tag_version plugin=$plugin_version" >&2
             exit 1
           fi
+          for project in PerfectComms.csproj PerfectComms.Starlight.csproj; do
+            for field in Version InformationalVersion AssemblyVersion FileVersion; do
+              expected="$tag_version"
+              if [[ "$field" == AssemblyVersion || "$field" == FileVersion ]]; then
+                expected="$tag_version.0"
+              fi
+              actual="$(sed -n "s:.*<$field>\\([^<]*\\)</$field>.*:\\1:p" "$project")"
+              if [[ "$actual" != "$expected" ]]; then
+                echo "$project $field mismatch: expected $expected, got $actual" >&2
+                exit 1
+              fi
+            done
+          done
           git fetch --no-tags origin main:refs/remotes/origin/main
           tag_commit="$(git rev-parse "${GITHUB_SHA}^{commit}")"
           main_commit="$(git rev-parse "refs/remotes/origin/main^{commit}")"
@@ -103,7 +106,7 @@ jobs:
           # The universal macOS Pion dylib is sealed inside the signed helper app.
       - name: Package desktop DLL
         run: bash scripts/package-release.sh Release
-      - name: Build and validate Starlight tester DLL
+      - name: Build and validate Starlight DLL
         run: |
           bash scripts/package-starlight.sh Release
           python3 scripts/verify-release-assets.py --starlight-dll artifacts/PerfectCommsStarlight.dll
@@ -139,7 +142,7 @@ jobs:
             artifacts/PerfectComms.dll
           if-no-files-found: error
           retention-days: 14
-      - name: Upload Starlight tester DLL
+      - name: Upload Starlight DLL
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: PerfectComms-Starlight-testers-${{ github.run_id }}-${{ github.run_attempt }}
@@ -189,6 +192,11 @@ jobs:
         with:
           name: PerfectComms-standalone-dlls-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts
+      - name: Download Starlight DLL
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: PerfectComms-Starlight-testers-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts
       - name: Download reference-only API package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -206,6 +214,7 @@ jobs:
           api_package_version="$(sed -n 's:.*<PerfectCommsApiPackageVersion>\([^<]*\)</PerfectCommsApiPackageVersion>.*:\1:p' PerfectComms.csproj | head -n1)"
           api_package="artifacts/PerfectComms.Api.$api_package_version.nupkg"
           test -s artifacts/PerfectComms.dll
+          python3 scripts/verify-release-assets.py --starlight-dll artifacts/PerfectCommsStarlight.dll
           test -s "$api_package"
           test -s artifacts/PerfectComms-OBS-win-x64.zip
           python3 scripts/verify-nuget-package.py "$api_package" --expected-version "$api_package_version"
@@ -215,8 +224,10 @@ jobs:
         with:
           name: Perfect Comms ${{ github.ref_name }}
           body_path: release-notes.md
+          fail_on_unmatched_files: true
           files: |
             artifacts/PerfectComms.dll
+            artifacts/PerfectCommsStarlight.dll
             artifacts/PerfectComms-OBS-win-x64.zip
       - name: Authenticate to NuGet.org
         id: nuget-login

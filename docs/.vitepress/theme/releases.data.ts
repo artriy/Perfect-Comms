@@ -5,7 +5,6 @@ export interface Release {
   date: string
   page: string
   desktop: string | null
-  android: string | null
 }
 
 interface GitHubAsset {
@@ -39,16 +38,13 @@ export default defineLoader({
       releases.push(...batch)
       if (batch.length < 100) break
     }
-    const asset = (release: GitHubRelease, match: (name: string) => boolean) =>
-      release.assets.find((file) => match(file.name))?.browser_download_url ?? null
     return releases
       .filter((release) => !release.draft && !release.prerelease)
       .map((release) => ({
         tag: release.tag_name,
         date: release.published_at,
         page: release.html_url,
-        desktop: asset(release, (name) => name === 'PerfectComms.dll'),
-        android: asset(release, (name) => name.startsWith('PerfectCommsStarlight') && name.endsWith('.dll')),
+        desktop: release.assets.find((file) => file.name === 'PerfectComms.dll')?.browser_download_url ?? null,
       }))
       .filter((release) => release.desktop)
   },

@@ -39,8 +39,16 @@
 
 ## Install
 
+Desktop and Android players can share the same voice lobby using the same Perfect Comms version.
+
+### Android (Starlight)
+
+Perfect Comms will be available officially in the **Starlight app**. No separate DLL download is needed. Launch Among Us through Starlight and open **Options > Voice settings**. See the [Android setup guide](https://artriy.github.io/Perfect-Comms/install#android-on-starlight).
+
+### Desktop
+
 1. Close Among Us.
-2. Download `PerfectComms.dll` from the [latest release](https://github.com/artriy/Perfect-Comms/releases/latest).
+2. Download `PerfectComms.dll` from the [GitHub release](https://github.com/artriy/Perfect-Comms/releases) that matches your host's version.
 3. Put it in `BepInEx/plugins`. If your mod or modpack already provides BepInEx, keep it and **don't install another copy over it**.
 4. Launch the game and follow the first-time setup.
 
@@ -53,14 +61,6 @@
 3. Launch the game once to finish BepInEx setup, then close it and continue from step 2 above.
 
 See the [official IL2CPP installation guide](https://docs.bepinex.dev/master/articles/user_guide/installation/unity_il2cpp.html) for help. Perfect Comms installs beside mods that use Reactor or MiraAPI (such as TOU-Mira) without replacing their loader or dependencies.
-
-</details>
-
-<details>
-<summary><b>Android (Starlight tester build)</b></summary>
-<br>
-
-Android support is the single managed `PerfectCommsStarlight.dll` tester build. It is not an APK; use it only in an All Of Us staff-approved test or a Starlight beta/local-mod build, following the [Starlight developer testing guide](https://allofus.dev/guides/starlight-dev-guide/#testing). It uses Starlight recording and Unity playback, follows Android's system audio route, and plays with desktop players in the same voice lobby. Open Perfect Comms from the in-game Options menu.
 
 </details>
 

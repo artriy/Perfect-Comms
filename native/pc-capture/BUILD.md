@@ -120,10 +120,9 @@ Opus, mixing, and peer transport. `PerfectComms.Starlight.csproj` compiles with
 `artifacts/PerfectCommsStarlight.dll`. The self-contained managed DLL includes
 the merged media dependency closure, the Perfect Comms license, the Starlight
 dependency notices, and the complete SIPSorcery terms. It has no companion
-DLLs or native Android payload and is intended only for Starlight beta or
-staff-approved local-mod testing. This does not imply public Starlight
-availability or approval. The desktop build and native media path are
-unchanged.
+DLLs or native Android payload. The release workflow publishes the DLL, but
+Android players get Perfect Comms through the Starlight app. The desktop build
+and native media path are unchanged.
 
 ## Mic permission (TCC) and fallback
 
@@ -132,7 +131,7 @@ On macOS, mic permission (TCC) attributes to the **CrossOver / host process that
 ## CI
 
 - `.github/workflows/native-helpers.yml`: builds the four desktop Rust targets and their Pion companions on GitHub-hosted runners (`windows-latest` x64, glibc-2.31 Linux x64, `macos-latest` universal x64+arm64). It uploads the native artifacts and runs `scripts/ci-smoke-helper.sh`. The smoke verifies the Cubeb build contract/backend inventory, managed/native protocol version, Pion startup, control-only ready handshake, synthetic level cadence, reusable `stop`, prompt exit on control EOF, and final macOS DSP/Pion loading.
-- `.github/workflows/release.yml`: on `v*` tags, waits for the managed, helper, DSP, RTC/TURN, Starlight, and packaging gates, then publishes the self-contained desktop `PerfectComms.dll` and optional `PerfectComms-OBS-win-x64.zip`. It also retains `PerfectCommsStarlight.dll` as the sole managed Starlight tester artifact for Starlight beta or staff-approved local-mod testing. The Starlight DLL contains its merged managed dependencies and embedded legal notices; no companion DLL is required. BepInEx remains an external desktop runtime selected by the player or modpack and is not included in release assets. The final macOS app embedded in the desktop DLL is ad-hoc signed after both DSP dylibs are staged.
+- `.github/workflows/release.yml`: on `v*` tags, waits for the managed, helper, DSP, RTC/TURN, Starlight, and packaging gates, then publishes the desktop `PerfectComms.dll`, Android `PerfectCommsStarlight.dll`, and optional `PerfectComms-OBS-win-x64.zip`. The Starlight DLL contains its merged managed dependencies and embedded legal notices; no companion DLL is required. BepInEx remains an external desktop runtime selected by the player or modpack and is not included in release assets. The final macOS app embedded in the desktop DLL is ad-hoc signed after both DSP dylibs are staged.
 
 ## Compatibility
 

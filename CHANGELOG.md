@@ -2,22 +2,17 @@
 
 ## Perfect Comms v4.1.14
 
-**Perfect Comms now works on Android through Starlight.** You can join the same voice lobby as desktop players, host a game, use proximity chat and Team Radio, and adjust everyone's volume without a keyboard.
+**Perfect Comms is coming to Android as an official release in the Starlight app.** No separate DLL download or manual installation needed.
 
 ### Android and Starlight
 
-- **New release download:** `PerfectCommsStarlight.dll` is now included in every release. It's the only file you need for Starlight, not an APK. This build targets Starlight 2.3.2 and Among Us `2026.12.1`. See the [Starlight install guide](https://artriy.github.io/Perfect-Comms/install#android-on-starlight) for which builds can load local mods.
+- Host a game or join the same voice lobby as desktop players. Proximity chat, Team Radio, and individual player volumes all work with touch controls.
 - Fixed the startup crashes and connection failures that could keep Starlight players from reaching the main menu or joining voice.
 - Android has its own first-time setup with optional audio tests and illustrated instructions for the mic, speaker, and radio buttons.
 - Starlight asks for microphone access when you test the mic or first try to speak. If you decline, you can still listen and retry later by unmuting. Cancelling a mic test while the prompt is open leaves the mic off.
 - Added noise suppression, stronger noise suppression, echo cancellation, and automatic mic gain. If your phone already adjusts quiet and loud speech, you can turn off **Automatic mic gain** under **Audio**.
 - **Advanced > Menu size** offers Compact, Standard, and Large without resizing the HUD. Menus fit around screen cutouts, remember each tab's scroll position while open, and distinguish vertical scrolling from sideways slider adjustments.
 - The new radio icon lights up while you transmit and shows the channel you're talking on. Only a short tap changes channels. Push to Talk and Team Radio keep separate hold buttons in compact mode.
-
-### Upgrading from v4.1.13
-
-- **Desktop:** replace `PerfectComms.dll` in `BepInEx/plugins`. Don't install both DLLs.
-- Everyone running Perfect Comms needs the host's exact version. A v4.1.13 client can't join a v4.1.14 host, even when the host allows players without the mod.
 
 ### Playing with or without voice
 

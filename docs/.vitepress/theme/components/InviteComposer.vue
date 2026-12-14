@@ -93,7 +93,7 @@ onMounted(() => {
       :when="when ? `${when.day} ${when.time}` : null"
       :status="{ text: `Needs ${version}`, tone: 'warn' }"
     />
-    <p class="preview-note">The link opens Tonight with this lobby, a Download for {{ version }}, and the install steps.</p>
+    <p class="preview-note">The link opens Tonight with this lobby and setup instructions for desktop and Starlight.</p>
 
     <div class="actions">
       <CopyButton :text="link" label="Copy invite link" primary />

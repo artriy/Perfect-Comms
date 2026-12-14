@@ -101,7 +101,7 @@ onUnmounted(() => {
         </button>
         <a v-if="!isHome" class="get" :href="latest.desktop!">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M4 16.5h12" /></svg>
-          Download {{ latest.tag }}
+          Desktop {{ latest.tag }}
         </a>
         <a class="github" :href="REPO" aria-label="Perfect Comms on GitHub">
           <svg viewBox="0 0 16 16" aria-hidden="true">

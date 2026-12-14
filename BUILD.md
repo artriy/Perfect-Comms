@@ -172,7 +172,7 @@ the desktop APM libraries, and the Windows x64 and Linux x64 Pion
 libraries; the universal macOS Pion dylib is already sealed inside the signed
 helper app. Missing or empty files are a hard error.
 
-Build the canonical managed Android tester DLL with either command:
+Build the managed Android release DLL with either command:
 
 ```bash
 bash scripts/package-starlight.sh Release
@@ -188,9 +188,10 @@ at build time. The DLL also embeds the Perfect Comms license, Starlight
 third-party notices, and the complete SIPSorcery license. Validation rejects
 native payloads, unmanaged imports outside Starlight's exact capture ABI,
 executable extraction, unexpected sibling DLLs or archives, and any output
-other than the single managed assembly. Copy
-or upload only `PerfectCommsStarlight.dll` for Starlight beta or approved
-local-mod testing. It is not an APK and contains no native Android payload.
+other than the single managed assembly. The Android release asset is
+`PerfectCommsStarlight.dll`. It is not an APK and contains no native Android payload.
+The DLL remains a GitHub release asset. Android players get Perfect Comms
+through the Starlight app without manually installing the DLL.
 
 Desktop packaging publishes `PerfectComms.dll`. The desktop DLL embeds its
 cross-platform native helpers, managed runtime dependencies, and complete
@@ -233,8 +234,7 @@ managed, native, RTC, desktop, Starlight, and packaging gates, then uploads
 four Actions artifacts for 14 days:
 
 - `PerfectComms-standalone-dlls-*`, containing the desktop `PerfectComms.dll`;
-- `PerfectComms-Starlight-testers-*`, containing only
-  `PerfectCommsStarlight.dll` for Starlight beta or approved local-mod testing;
+- `PerfectComms-Starlight-testers-*`, containing the Android release DLL `PerfectCommsStarlight.dll`;
 - `PerfectComms-OBS-*`, containing the optional `PerfectComms-OBS-win-x64.zip` OBS plugin;
 - `PerfectComms-api-nuget-*`, containing the reference-only `PerfectComms.Api.<PerfectCommsApiPackageVersion>.nupkg`.
 
@@ -243,7 +243,8 @@ four Actions artifacts for 14 days:
 1. Set `<Version>` and `<InformationalVersion>` to `X.Y.Z` and
    `<AssemblyVersion>` and `<FileVersion>` to `X.Y.Z.0` in both
    `PerfectComms.csproj` and `PerfectComms.Starlight.csproj`, set
-   `VoiceChatPluginMain.Version` to `X.Y.Z`, and set
+   `VoiceChatPluginMain.Version` to `X.Y.Z`, update `PluginVersion` in
+   `Starlight/DependencySanitizer/Program.cs` to `new(X, Y, Z, 0)`, and set
    `<PerfectCommsApiPackageVersion>` to the immutable NuGet version published for that API contract.
 2. Add the matching `## Perfect Comms vX.Y.Z` changelog entry, commit the changes
    on `main`, and wait for every workflow triggered by that push.
@@ -251,13 +252,12 @@ four Actions artifacts for 14 days:
 4. Create and push tag `vX.Y.Z` on that tested `main` commit.
 
 The tag run repeats every gate, verifies the tag is the current `main` tip,
-checks every version field, publishes the desktop `PerfectComms.dll` and
-`PerfectComms-OBS-win-x64.zip` GitHub release assets, and publishes the
-reference-only API package to NuGet.org using OIDC. The single managed
-`PerfectCommsStarlight.dll` remains the `PerfectComms-Starlight-testers-*`
-workflow artifact for Starlight beta or approved local-mod testing. The GitHub
-release notes are the matching `CHANGELOG.md` section.
-A failed gate cannot publish a partial release.
+and checks the desktop and Starlight versions against the tag. Each GitHub
+Release includes `PerfectComms.dll`, `PerfectCommsStarlight.dll`, and the
+optional `PerfectComms-OBS-win-x64.zip`. Missing assets block publication.
+The release notes come from the matching `CHANGELOG.md` section. The
+reference-only API package goes to NuGet.org using OIDC, not GitHub Releases.
 
-The docs site in `docs/` deploys to GitHub Pages from `main` through the Docs
-workflow; run `npm ci` and `npm run dev` in `docs/` to preview it locally.
+The Docs workflow rebuilds the site from `main` after a successful tag release
+so the download links include the new assets. Run `npm ci` and `npm run dev`
+in `docs/` to preview it locally.
