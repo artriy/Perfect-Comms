@@ -2,15 +2,57 @@
 
 ## Perfect Comms v4.1.14
 
-### Added
+**Perfect Comms now works on Android through Starlight.** You can join the same voice lobby as desktop players, host a game, use proximity chat and Team Radio, and adjust everyone's volume without a keyboard.
 
-- Hosts without Reactor can turn off **Require Perfect Comms** in **Host voice settings > Lobby**. Players without the mod can then join and use game chat.
-- Use **Join voice** or **Leave voice** without leaving the game. Turn off **Auto-join voice** to start future sessions without audio.
-- The voice lobby browser shows whether the mod is required or optional.
+### Android and Starlight
 
-### Compatibility
+- **New release download:** `PerfectCommsStarlight.dll` is now included in every release. It's the only file you need for Starlight, not an APK. This build targets Starlight 2.3.2 and Among Us `2026.12.1`. See the [Starlight install guide](https://artriy.github.io/Perfect-Comms/install#android-on-starlight) for which builds can load local mods.
+- Fixed the startup crashes and connection failures that could keep Starlight players from reaching the main menu or joining voice.
+- Android has its own first-time setup with optional audio tests and illustrated instructions for the mic, speaker, and radio buttons.
+- Starlight asks for microphone access when you test the mic or first try to speak. If you decline, you can still listen and retry later by unmuting. Cancelling a mic test while the prompt is open leaves the mic off.
+- Added noise suppression, stronger noise suppression, echo cancellation, and automatic mic gain. If your phone already adjusts quiet and loud speech, you can turn off **Automatic mic gain** under **Audio**.
+- **Advanced > Menu size** offers Compact, Standard, and Large without resizing the HUD. Menus fit around screen cutouts, remember each tab's scroll position while open, and distinguish vertical scrolling from sideways slider adjustments.
+- The new radio icon lights up while you transmit and shows the channel you're talking on. Only a short tap changes channels. Push to Talk and Team Radio keep separate hold buttons in compact mode.
 
-- Use the same Perfect Comms release on desktop and Android. This release changes how hosts send voice settings and participation updates. Reactor lobbies still require the mod on every client.
+### Upgrading from v4.1.13
+
+- **Desktop:** replace `PerfectComms.dll` in `BepInEx/plugins`. Don't install both DLLs.
+- Everyone running Perfect Comms needs the host's exact version. A v4.1.13 client can't join a v4.1.14 host, even when the host allows players without the mod.
+
+### Playing with or without voice
+
+- **Hosts:** turn off **Host voice settings > Lobby > Require Perfect Comms** to let friends without the mod play and use game chat. New lobbies still require the mod by default. Reactor locks this setting on.
+- The choice lasts between rounds. You can switch back to required once pending joins finish and everyone in the room has the mod. Changing the setting never kicks players.
+- **Players:** choose **Leave voice** under **Audio** to stop both microphone capture and playback without leaving the game. **Join voice** reconnects you. Turn off **Auto-join voice** to start future games in text chat. Hosts can manage the room either way.
+- Players who stick to game chat still count toward the lobby total, but they don't appear in Player Volumes or hold up voice connections. Voice conversations aren't copied into game chat.
+- When the host changes, the next Perfect Comms host keeps the room's installation requirement. If a replacement host doesn't provide voice settings within 10 seconds, voice pauses and the game continues.
+
+### Voice controls and HUD
+
+- **HUD > Compact mode** puts mute, deafen, player volumes, voice settings, and joining or leaving voice behind one floating microphone. Drag it to move it, tap or click to open it, and tap outside to close.
+- **Button opacity** adjusts idle controls from 25% to 100%. The X and Y sliders now use the full available screen area. Buttons stay put when you mute or unmute, even at the edges.
+- On Android, the controls start above the joystick instead of covering the lobby's **View** and **Pet** buttons. **HUD > Move controls** lets you drag the group or tap a new position in a preview. Desktop keeps its bottom-right default.
+- Mic and speaker tooltips show your current volume, state, and shortcuts without covering either button. When Team Radio is available, the mic tooltip also shows the channel and radio shortcuts.
+- **Voice controls** and **Speaking bar** replace the old **Disable** switches. **On** means visible. Your saved choices carry over.
+- Fixed old names and avatars lingering on the speaking bar when the game reloads the HUD.
+
+### Menus, setup, and keyboard controls
+
+- Voice settings, host rules, Player Volumes, Voice Lobbies, and notifications share a darker, high-contrast design. Smaller controls leave more room for labels and descriptions. **Off** and **On** are explicit choices.
+- Host settings use shorter labels and indent rules under the options they depend on. Look for **Voice Occlusion** under its new name, **Wall effect**, just below **Walls block audio**.
+- **Player Volumes:** on desktop, use Up and Down to select a player, Left and Right to adjust volume in 5% steps, and Backspace to reset to 100%. On Android, open the mixer from **Audio > Open mixer** or the floating microphone.
+- **Voice Lobbies:** listings distinguish **Mod required** from **Mod optional**. **Wrong version** now catches a different Perfect Comms release even if the voice protocol matches. On desktop, use Up and Down to choose a lobby and Enter to join.
+- On Windows, the OBS controls moved from the **Streaming** group to the bottom of **Audio**, alongside the recording status.
+- Tapping a moving list stops the scroll without changing the setting under your finger.
+
+### Desktop audio
+
+- Echo cancellation follows what actually comes out of your speakers, including playback delay, and readjusts when you switch outputs.
+- **macOS:** fixed voice failing to start after an update or under Porting Kit. Voice no longer disconnects while you answer the microphone permission prompt.
+
+### Mod integrations
+
+The [mod compatibility guide](https://artriy.github.io/Perfect-Comms/compatibility#mod-compatibility-and-integrations) now covers role mutes, hearing effects, and private Team Radio channels in TOU-Mira and Endless Host Roles.
 
 ## Perfect Comms v4.1.13
 
