@@ -106,8 +106,9 @@ public static class VoiceSettingsPanelTriggers
 
     [HarmonyPatch(typeof(HudManager), nameof(HudManager.Update))]
     [HarmonyPostfix]
-    static void PerfectComms_HudTick()
+    static void PerfectComms_HudTick(HudManager __instance)
     {
+        PingTrackerPatch.ObserveHud(__instance);
         VoiceUiKit.Tick();
     }
 }

@@ -24,7 +24,7 @@ Find your symptom below. HUD connection messages are explained in [Compatibility
 ## Others can't hear you
 
 1. Check you are not muted. In **Push To Talk** mode, hold **Push To Talk (Hold)** (<kbd>C</kbd> by default).
-2. Check the selected **Microphone**; test with **Hear Your Microphone**.
+2. Check the selected **Microphone** and select **Microphone test > Start test**.
 3. Check **Mic Volume** and **Mic Sensitivity**.
 4. Grant the game microphone permission in your OS. On Android, grant it to Starlight; without it you can hear others but your mic stays off.
 
@@ -63,7 +63,7 @@ Other antivirus software: add the same folder as an exclusion.
 
 ## OBS does not show voice chat
 
-- **Perfect Comms Audio is missing from OBS:** enable **Audio > Streaming > OBS Compatibility Mode** (native Windows), enter a voice lobby, and wait for the minimized **Perfect Comms Audio** window. Then reopen the **Application Audio Capture** source properties to refresh its list. No other player is needed.
+- **Perfect Comms Audio is missing from OBS:** enable **Audio > OBS Compatibility Mode** (native Windows), enter a voice lobby, and wait for the minimized **Perfect Comms Audio** window. Then reopen the **Application Audio Capture** source properties to refresh its list. No other player is needed.
 - **Recording plugin problems:** see [Status and recording problems](/obs#status-and-recording-problems).
 
 ## Collect logs for a bug report

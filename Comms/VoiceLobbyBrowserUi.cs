@@ -13,10 +13,29 @@ namespace VoiceChatPlugin.VoiceChat;
 internal static class VoiceLobbyBrowserUi
 {
     private const int SortBase = 32740;
-    private const float PanelWidth = 1120f;
-    private const float PanelHeight = 760f;
-    private const float RowHeight = 116f;
-    private const float RowGap = 8f;
+#if ANDROID
+    private const float PanelWidth = 1400f;
+    private const float PanelHeight = 850f;
+    private const float ButtonHeight = 72f;
+    private const float JoinWidth = 200f;
+    private const float FieldHeight = 80f;
+    private const float ScrollbarWidth = 44f;
+    private const string EditorHint = "Tap a field to edit it.";
+    private static TouchScreenKeyboard? _editorKeyboard;
+#else
+    private const float PanelWidth = 1232f;
+    private const float PanelHeight = 832f;
+    private const float ButtonHeight = 52f;
+    private const float JoinWidth = 180f;
+    private const float FieldHeight = 64f;
+    private const float ScrollbarWidth = 28f;
+    private const string EditorHint = "Tab: switch field     Enter: save     Esc: cancel";
+#endif
+    private const float RowHeight = 132f;
+    private const float ListTop = 62f;
+    private const float FooterHeight = ButtonHeight + 20f;
+    private const int TitleLimit = 40;
+    private const int LanguageLimit = 16;
     private const float PanelAnimationSeconds = 0.18f;
     private static VoiceUiKit.PanelShell? _shell;
     private static RectTransform? _directoryRoot;
@@ -56,6 +75,7 @@ internal static class VoiceLobbyBrowserUi
     private static float _panelAnimation;
     private static bool _editorOpen;
     private static bool _editingLanguage;
+    private static ListingRow? _focusedLobby;
     private static string _editTitle = "";
     private static string _editLanguage = "";
     private static DateTime _nextLiveAgeTickUtc = DateTime.MinValue;
@@ -257,6 +277,9 @@ internal static class VoiceLobbyBrowserUi
 
     internal static void ForceClose()
     {
+#if ANDROID
+        CloseEditorKeyboard();
+#endif
         _panelVisible = false;
         _panelClosing = false;
         _panelAnimation = 0f;
@@ -279,9 +302,12 @@ internal static class VoiceLobbyBrowserUi
     internal static void OpenInfoEditor()
     {
         if (VoiceFirstRunSetup.ShouldDeferMainMenuPopups) return;
+#if ANDROID
+        CloseEditorKeyboard();
+#endif
         var settings = VoiceSettings.Instance;
-        _editTitle = settings?.LobbyBrowserTitle.Value ?? "Perfect Comms";
-        _editLanguage = settings?.LobbyBrowserLanguage.Value ?? "English";
+        _editTitle = LimitText(settings?.LobbyBrowserTitle.Value ?? "Perfect Comms", TitleLimit);
+        _editLanguage = LimitText(settings?.LobbyBrowserLanguage.Value ?? "English", LanguageLimit);
         _editingLanguage = false;
         _editorOpen = true;
         VoiceLobbyLiveBrowserClient.Disconnect();
@@ -319,9 +345,9 @@ internal static class VoiceLobbyBrowserUi
                 bool unavailable = status.StartsWith("Live directory", StringComparison.Ordinal);
                 if (connecting || unavailable)
                 {
-                    SetStatus(status);
                     if (_rows.Count == 0)
                         SetEmptyState(connecting ? "Connecting to directory" : "Directory unavailable", status);
+                    else SetStatus(status);
                 }
             }
             else if (_rows.Count > 0 && DateTime.UtcNow >= _nextLiveAgeTickUtc)
@@ -332,6 +358,14 @@ internal static class VoiceLobbyBrowserUi
         }
         AnimatePanel(dt);
         if (!_panelVisible || _shell == null || Time.frameCount <= _openedFrame) return;
+#if ANDROID
+        if (_editorKeyboard != null)
+        {
+            UpdateEditorKeyboard();
+            UpdateEditorPresentation();
+            return;
+        }
+#endif
         if (Input.GetKeyDown(KeyCode.Escape))
         {
             VoiceUiKit.SwallowClick();
@@ -343,10 +377,27 @@ internal static class VoiceLobbyBrowserUi
         if (!_panelVisible) return;
         if (_editorOpen)
         {
-            if (Input.GetMouseButtonDown(0))
+            if (VoiceUiKit.PointerDown)
             {
+#if ANDROID
+                bool language = _languageField != null && VoiceUiKit.Contains(_languageField);
+                if (language || (_titleField != null && VoiceUiKit.Contains(_titleField)))
+                {
+                    _editingLanguage = language;
+                    VoiceUiKit.SwallowClick();
+                    if (TouchScreenKeyboard.isSupported)
+                    {
+                        _editorKeyboard = TouchScreenKeyboard.Open(language ? _editLanguage : _editTitle,
+                            TouchScreenKeyboardType.Default, false, false, false, false,
+                            language ? "Language" : "Lobby title", language ? LanguageLimit : TitleLimit);
+                        UpdateEditorPresentation();
+                        return;
+                    }
+                }
+#else
                 if (_titleField != null && VoiceUiKit.Contains(_titleField)) _editingLanguage = false;
                 else if (_languageField != null && VoiceUiKit.Contains(_languageField)) _editingLanguage = true;
+#endif
             }
             UpdateEditorInput();
             if (!_editorOpen) return;
@@ -356,13 +407,22 @@ internal static class VoiceLobbyBrowserUi
         }
         else
         {
-            bool scrollbarOwnsPointer = UpdateScroll();
+            bool scrollConsumed = UpdateScroll();
+            if (scrollConsumed || VoiceUiKit.PointerDown || Input.mouseScrollDelta.y != 0f)
+                FocusLobby(null);
+            else if (Input.GetKeyDown(KeyCode.DownArrow)) MoveFocus(1);
+            else if (Input.GetKeyDown(KeyCode.UpArrow)) MoveFocus(-1);
+            else if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))
+            {
+                _focusedLobby?.Join();
+                if (!_panelVisible) return;
+            }
             _refreshButton?.Tick(dt);
             if (!_panelVisible || _editorOpen) return;
             _infoButton?.Tick(dt);
             if (!_panelVisible || _editorOpen) return;
             for (int i = 0; i < _rows.Count && _panelVisible; i++)
-                _rows[i].Tick(dt, !scrollbarOwnsPointer);
+                _rows[i].Tick(dt, !scrollConsumed);
         }
     }
 
@@ -404,6 +464,9 @@ internal static class VoiceLobbyBrowserUi
     private static void ClosePanel()
     {
         VoiceUiKit.SwallowClick();
+#if ANDROID
+        CloseEditorKeyboard();
+#endif
         _panelVisible = false;
         _editorOpen = false;
         _editTitle = "";
@@ -423,15 +486,19 @@ internal static class VoiceLobbyBrowserUi
         if (_shell == null) return;
         _panelAnimation = Mathf.MoveTowards(_panelAnimation, _panelVisible ? 1f : 0f, dt / PanelAnimationSeconds);
         ApplyPanelTransform();
-        if (!_panelVisible && _panelAnimation <= 0f && !Input.GetMouseButton(0) && !Input.GetKey(KeyCode.Escape))
+        if (!_panelVisible && _panelAnimation <= 0f && !VoiceUiKit.PointerHeld && !Input.GetKey(KeyCode.Escape))
             ForceClose();
     }
 
     private static void ApplyPanelTransform()
     {
         if (_shell == null) return;
+#if ANDROID
+        float fit = VoiceUiKit.MobileFit(PanelWidth, PanelHeight);
+#else
         Rect canvas = VoiceUiKit.CanvasRect.rect;
         float fit = Mathf.Min(1f, Mathf.Min(canvas.width / (PanelWidth + 64f), canvas.height / (PanelHeight + 64f)));
+#endif
         float eased = 1f - Mathf.Pow(1f - Mathf.Clamp01(_panelAnimation), 3f);
         float scale = fit * Mathf.Lerp(0.97f, 1f, eased);
         _shell.RootRect.localScale = new Vector3(scale, scale, 1f);
@@ -443,45 +510,52 @@ internal static class VoiceLobbyBrowserUi
     {
         if (_shell != null && _shell.Root != null) return;
         _shell = new VoiceUiKit.PanelShell("VC_LobbyBrowserPanel", "Voice lobbies", PanelWidth, PanelHeight,
-            ClosePanel, rail: false, subtitle: "Public directory  /  Find a lobby using Perfect Comms");
+            ClosePanel, rail: false, subtitle: "Voice lobbies");
         float w = _shell.PaneClip.rect.width;
         float h = _shell.PaneClip.rect.height;
+        float listHeight = h - ListTop - FooterHeight - 8f;
         _directoryRoot = VoiceUiKit.Rect("Directory", _shell.PaneRoot);
         Place(_directoryRoot, 0f, 0f, w, h);
-        Label("LobbyColumn", _directoryRoot, "Public voice lobbies", 12f, VoiceUiKit.TextFaint, 0f, 0f, 500f, 24f);
-        _statusText = Label("DirectoryStatus", _directoryRoot, "Connecting to Perfect Comms live lobbies...", 14f,
-            VoiceUiKit.TextMuted, 0f, 28f, w - 8f, 44f);
+        Label("LobbyColumn", _directoryRoot, "Public directory", 30f, VoiceUiKit.TextBright,
+            8f, 0f, 300f, 56f, FontStyles.Bold);
+        _statusText = Label("DirectoryStatus", _directoryRoot, "", 23f,
+            VoiceUiKit.TextMuted, 324f, 0f, w - 332f, 56f);
+        _statusText.alignment = TextAlignmentOptions.Right;
+        _statusText.overflowMode = TextOverflowModes.Ellipsis;
         _statusText.enableWordWrapping = true;
         _listClip = VoiceUiKit.Rect("LobbyViewport", _directoryRoot);
-        Place(_listClip, 0f, 84f, w, h - 172f);
+        Place(_listClip, 0f, ListTop, w, listHeight);
         _listClip.gameObject.AddComponent<RectMask2D>();
         _rowsRoot = VoiceUiKit.Rect("LobbyRows", _listClip);
-        Place(_rowsRoot, 0f, 0f, w - 24f, 0f);
-        _emptyTitle = Label("EmptyTitle", _listClip, "Connecting to directory", 24f, VoiceUiKit.TextPrimary,
-            32f, 112f, w - 64f, 40f, FontStyles.Bold);
+        Place(_rowsRoot, 0f, 0f, w - ScrollbarWidth, 0f);
+        _emptyTitle = Label("EmptyTitle", _listClip, "", 32f, VoiceUiKit.TextPrimary,
+            32f, listHeight * 0.5f - 64f, w - 64f, 48f, FontStyles.Bold);
+        _emptyDescription = Label("EmptyDescription", _listClip, "", 24f,
+            VoiceUiKit.TextMuted, 80f, listHeight * 0.5f, w - 160f, 128f);
+        _emptyDescription.overflowMode = TextOverflowModes.Ellipsis;
         _emptyTitle.alignment = TextAlignmentOptions.Center;
-        _emptyDescription = Label("EmptyDescription", _listClip, "Waiting for the live lobby list.", 16f,
-            VoiceUiKit.TextMuted, 80f, 164f, w - 160f, 96f);
         _emptyDescription.alignment = TextAlignmentOptions.Top;
         _emptyDescription.enableWordWrapping = true;
         _scrollbar = VoiceUiKit.Rect("DirectoryScrollbar", _listClip);
-        Place(_scrollbar, w - 20f, 0f, 20f, h - 172f);
+        Place(_scrollbar, w - ScrollbarWidth, 0f, ScrollbarWidth, listHeight);
         var track = VoiceUiKit.Panel("Track", _scrollbar, VoiceUiKit.TrackBg);
-        Place(track.rectTransform, 8f, 0f, 4f, h - 172f);
+        Place(track.rectTransform, ScrollbarWidth * 0.5f - 2f, 0f, 4f, listHeight);
         _scrollThumb = VoiceUiKit.Rect("ThumbHit", _scrollbar);
-        Place(_scrollThumb, 0f, 0f, 20f, 40f);
-        _scrollThumbImage = VoiceUiKit.Panel("Thumb", _scrollThumb, VoiceUiKit.TextFaint);
-        _scrollThumbImage.rectTransform.Anchor(Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f));
-        _scrollThumbImage.rectTransform.offsetMin = new Vector2(6f, 2f);
-        _scrollThumbImage.rectTransform.offsetMax = new Vector2(-6f, -2f);
+        Place(_scrollThumb, 0f, 0f, ScrollbarWidth, ButtonHeight);
+        _scrollThumbImage = VoiceUiKit.Panel("Thumb", _scrollThumb, VoiceUiKit.TextMuted);
+        _scrollThumbImage.rectTransform.Anchor(new Vector2(0.5f, 0f), new Vector2(0.5f, 1f), new Vector2(0.5f, 0.5f));
+        _scrollThumbImage.rectTransform.sizeDelta = new Vector2(8f, -4f);
         var footerLine = VoiceUiKit.Panel("DirectoryFooterDivider", _directoryRoot, VoiceUiKit.Divider, false);
-        Place(footerLine.rectTransform, 0f, h - 72f, w, 1f);
-        _refreshButton = new VoiceUiKit.ActionButton(_directoryRoot, "Refresh", 144f, 48f, 0f, -h + 56f,
+        Place(footerLine.rectTransform, 0f, h - FooterHeight, w, 1f);
+        float buttonY = -h + ButtonHeight + 8f;
+        _refreshButton = new VoiceUiKit.ActionButton(_directoryRoot, "Refresh", 156f, ButtonHeight, 8f, buttonY,
             VoiceUiKit.ButtonKind.Secondary, () => Refresh());
-        _infoButton = new VoiceUiKit.ActionButton(_directoryRoot, "Edit lobby info", 192f, 48f, w - 200f, -h + 56f,
-            VoiceUiKit.ButtonKind.Secondary, OpenInfoEditor);
-        Label("DirectoryNote", _directoryRoot, "Host a lobby to publish it in game settings.", 12f,
-            VoiceUiKit.TextFaint, 160f, h - 52f, w - 368f, 40f);
+        _infoButton = new VoiceUiKit.ActionButton(_directoryRoot, "Edit lobby info", 220f, ButtonHeight, w - 228f, buttonY,
+            VoiceUiKit.ButtonKind.Secondary, OpenInfoEditor, () => VoiceSettings.Instance != null);
+        var note = Label("DirectoryNote", _directoryRoot, "Hosts can enable Public Voice Lobby to appear here.", 23f,
+            VoiceUiKit.TextMuted, 180f, -buttonY, w - 424f, ButtonHeight);
+        note.alignment = TextAlignmentOptions.Center;
+        note.enableWordWrapping = true;
         BuildEditor(w, h);
         _shell.Root.SetActive(false);
         UpdateScrollVisual();
@@ -491,40 +565,44 @@ internal static class VoiceLobbyBrowserUi
     {
         _editorRoot = VoiceUiKit.Rect("LobbyInfoEditor", _shell!.PaneRoot);
         Place(_editorRoot, 0f, 0f, w, h);
-        Label("EditorHeading", _editorRoot, "Lobby info", 30f, VoiceUiKit.TextPrimary, 8f, 0f, w - 16f, 44f, FontStyles.Bold);
+        Label("EditorHeading", _editorRoot, "Lobby info", 32f, VoiceUiKit.TextBright, 8f, 0f, w - 16f, 52f, FontStyles.Bold);
         var explanation = Label("PublishingScope", _editorRoot,
-            "These details appear in the public voice directory when you host a lobby and enable Public Voice Lobby.",
-            16f, VoiceUiKit.TextMuted, 8f, 56f, w - 40f, 64f);
+            "These details appear in the directory when you host a lobby and enable Public Voice Lobby.",
+            24f, VoiceUiKit.TextMuted, 8f, 56f, w - 16f, 72f);
         explanation.enableWordWrapping = true;
-        Label("TitleLabel", _editorRoot, "Lobby title", 16f, VoiceUiKit.TextPrimary, 8f, 144f, w - 24f, 28f, FontStyles.Bold);
-        _titleCount = Label("TitleCount", _editorRoot, "", 12f, VoiceUiKit.TextFaint, w - 120f, 144f, 112f, 28f);
+        const float titleY = 140f;
+        const float languageY = titleY + 48f + FieldHeight + 28f;
+        Label("TitleLabel", _editorRoot, "Lobby title", 27f, VoiceUiKit.TextPrimary, 8f, titleY, w - 160f, 40f, FontStyles.Bold);
+        _titleCount = Label("TitleCount", _editorRoot, "", 23f, VoiceUiKit.TextMuted, w - 128f, titleY, 120f, 40f);
         _titleCount.alignment = TextAlignmentOptions.Right;
-        _titleField = BuildEditorField("LobbyTitle", 180f, w, out _titleFocus, out _titleValue);
-        Label("LanguageLabel", _editorRoot, "Language", 16f, VoiceUiKit.TextPrimary, 8f, 272f, w - 24f, 28f, FontStyles.Bold);
-        _languageCount = Label("LanguageCount", _editorRoot, "", 12f, VoiceUiKit.TextFaint, w - 120f, 272f, 112f, 28f);
+        _titleField = BuildEditorField("LobbyTitle", titleY + 48f, w, out _titleFocus, out _titleValue);
+        Label("LanguageLabel", _editorRoot, "Language", 27f, VoiceUiKit.TextPrimary, 8f, languageY, w - 160f, 40f, FontStyles.Bold);
+        _languageCount = Label("LanguageCount", _editorRoot, "", 23f, VoiceUiKit.TextMuted, w - 128f, languageY, 120f, 40f);
         _languageCount.alignment = TextAlignmentOptions.Right;
-        _languageField = BuildEditorField("LobbyLanguage", 308f, w, out _languageFocus, out _languageValue);
-        Label("EditorKeyboardHint", _editorRoot, "Tab: switch field     Enter: save     Esc: cancel", 13f,
-            VoiceUiKit.TextFaint, 8f, 392f, w - 16f, 28f);
+        _languageField = BuildEditorField("LobbyLanguage", languageY + 48f, w, out _languageFocus, out _languageValue);
+        Label("EditorKeyboardHint", _editorRoot, EditorHint, 23f, VoiceUiKit.TextMuted,
+            8f, languageY + FieldHeight + 64f, w - 16f, 40f);
         var line = VoiceUiKit.Panel("EditorFooterDivider", _editorRoot, VoiceUiKit.Divider, false);
-        Place(line.rectTransform, 0f, h - 72f, w, 1f);
-        Label("EditorSaveScope", _editorRoot, "Only Save changes your lobby info.", 13f, VoiceUiKit.TextMuted,
-            8f, h - 56f, w - 344f, 48f);
-        _cancelButton = new VoiceUiKit.ActionButton(_editorRoot, "Cancel", 144f, 48f, w - 320f, -h + 56f,
+        Place(line.rectTransform, 0f, h - FooterHeight, w, 1f);
+        float buttonY = -h + ButtonHeight + 8f;
+        Label("EditorSaveScope", _editorRoot, "Blank fields use Perfect Comms and English.", 23f, VoiceUiKit.TextMuted,
+            8f, -buttonY, w - 384f, ButtonHeight);
+        _cancelButton = new VoiceUiKit.ActionButton(_editorRoot, "Cancel", 164f, ButtonHeight, w - 352f, buttonY,
             VoiceUiKit.ButtonKind.Secondary, CancelEditor);
-        _saveButton = new VoiceUiKit.ActionButton(_editorRoot, "Save", 152f, 48f, w - 160f, -h + 56f,
-            VoiceUiKit.ButtonKind.Primary, SaveEditor);
+        _saveButton = new VoiceUiKit.ActionButton(_editorRoot, "Save", 164f, ButtonHeight, w - 172f, buttonY,
+            VoiceUiKit.ButtonKind.Primary, SaveEditor, () => VoiceSettings.Instance != null);
         _editorRoot.gameObject.SetActive(false);
     }
 
     private static RectTransform BuildEditorField(string name, float y, float w, out Image focus, out TextMeshProUGUI value)
     {
-        focus = VoiceUiKit.Panel(name + "Focus", _editorRoot!, VoiceUiKit.Divider).Round(VoiceUiKit.RadiusField);
-        Place(focus.rectTransform, 8f, y, w - 16f, 64f);
-        var inset = VoiceUiKit.Panel("Inset", focus.transform, VoiceUiKit.PanelOuter).Round(VoiceUiKit.RadiusField - 2f);
-        Place(inset.rectTransform, 2f, 2f, w - 20f, 60f);
-        value = Label(name + "Value", inset.rectTransform, "", 22f, VoiceUiKit.TextPrimary,
-            18f, 12f, w - 64f, 36f);
+        focus = VoiceUiKit.Panel(name + "Focus", _editorRoot!, VoiceUiKit.ControlBg).Round(VoiceUiKit.RadiusField);
+        Place(focus.rectTransform, 8f, y, w - 16f, FieldHeight);
+        value = Label(name + "Value", focus.rectTransform, "", 28f, VoiceUiKit.TextPrimary,
+            20f, 0f, w - 56f, FieldHeight);
+        value.enableAutoSizing = true;
+        value.fontSizeMin = 22f;
+        value.fontSizeMax = 28f;
         value.overflowMode = TextOverflowModes.Ellipsis;
         return focus.rectTransform;
     }
@@ -539,7 +617,7 @@ internal static class VoiceLobbyBrowserUi
         {
             ClearRows();
             SetEmptyState("Connecting to directory", "Waiting for the live lobby list.");
-            SetStatus("Connecting to Perfect Comms live lobbies...");
+            SetStatus("");
         }
         EnsureLiveDirectory();
         VoiceLobbyLiveBrowserClient.RequestSnapshot();
@@ -579,30 +657,70 @@ internal static class VoiceLobbyBrowserUi
             removed.Add(entry.Key);
         }
         foreach (string identity in removed) _rowByIdentity.Remove(identity);
+        if (_focusedLobby != null)
+        {
+            int index = _rows.IndexOf(_focusedLobby);
+            if (!_focusedLobby.JoinEnabled || index < 0 || index * RowHeight < _scroll
+                || (index + 1) * RowHeight > _scroll + _listClip!.rect.height)
+                FocusLobby(null);
+        }
         _rowsRoot.sizeDelta = new Vector2(_rowsRoot.sizeDelta.x, ContentHeight);
         if (listings.Count == 0)
         {
-            SetEmptyState("No public voice lobbies", "Host a lobby and enable Public Voice Lobby in game settings to appear here.");
-            SetStatus("No public voice lobbies listed.");
+            SetEmptyState("No public voice lobbies", "New lobbies appear here as hosts list them.");
+            SetStatus("");
         }
         else
         {
             _emptyTitle!.gameObject.SetActive(false);
             _emptyDescription!.gameObject.SetActive(false);
-            SetStatus($"{listings.Count} public voice {(listings.Count == 1 ? "lobby" : "lobbies")}  /  Join availability shown on each row");
+            SetStatus($"{listings.Count} public voice {(listings.Count == 1 ? "lobby" : "lobbies")}");
         }
         UpdateScrollVisual();
     }
 
-    private static float ContentHeight => Mathf.Max(0f, _rows.Count * (RowHeight + RowGap) - RowGap);
+    private static float ContentHeight => _rows.Count * RowHeight;
     private static float MaxScroll => Mathf.Max(0f, ContentHeight - (_listClip?.rect.height ?? 0f));
+
+    private static void FocusLobby(ListingRow? row)
+    {
+        if (_focusedLobby == row) return;
+        _focusedLobby?.SetFocus(false);
+        _focusedLobby = row;
+        row?.SetFocus(true);
+    }
+
+    private static void MoveFocus(int direction)
+    {
+        if (_listClip == null || _rows.Count == 0) return;
+        float height = _listClip.rect.height;
+        int index = _focusedLobby == null
+            ? Mathf.Min(_rows.Count - 1, Mathf.FloorToInt((direction > 0 ? _scroll : _scroll + height - 1f) / RowHeight))
+            : _rows.IndexOf(_focusedLobby) + direction;
+        for (; index >= 0 && index < _rows.Count; index += direction)
+        {
+            if (!_rows[index].JoinEnabled) continue;
+            FocusLobby(_rows[index]);
+            _scroll = Mathf.Clamp(_scroll, (index + 1) * RowHeight - height, index * RowHeight);
+            UpdateScrollVisual();
+            return;
+        }
+    }
 
     private static bool UpdateScroll()
     {
         if (_listClip == null || _scrollbar == null || _scrollThumb == null) return false;
         bool consumed = _scrollDragging;
-        if (!Input.GetMouseButton(0)) _scrollDragging = false;
-        if (MaxScroll > 0f && Input.GetMouseButtonDown(0) && VoiceUiKit.Contains(_scrollbar))
+        if (!VoiceUiKit.PointerHeld) _scrollDragging = false;
+#if ANDROID
+        if (VoiceUiKit.ScrollTouch(_listClip, ref _scroll, MaxScroll))
+        {
+            _smoothScroll.Cancel(_scroll);
+            UpdateScrollVisual();
+            return true;
+        }
+#endif
+        if (MaxScroll > 0f && VoiceUiKit.PointerDown && VoiceUiKit.Contains(_scrollbar))
         {
             consumed = true;
             if (VoiceUiKit.LocalPoint(_scrollbar, out var local))
@@ -620,8 +738,19 @@ internal static class VoiceLobbyBrowserUi
             _scroll = Mathf.Clamp01(top / travel) * MaxScroll;
             consumed = true;
         }
-        if (!_scrollDragging && VoiceUiKit.Contains(_listClip))
-            _smoothScroll.Scroll(_scroll, -Input.mouseScrollDelta.y * 72f, MaxScroll);
+        if (!_scrollDragging)
+        {
+            float delta = VoiceUiKit.Contains(_listClip) ? -Input.mouseScrollDelta.y * RowHeight * 0.5f : 0f;
+            if (Input.GetKeyDown(KeyCode.Home)) delta = -MaxScroll;
+            else if (Input.GetKeyDown(KeyCode.End)) delta = MaxScroll;
+            else if (Input.GetKeyDown(KeyCode.PageUp)) delta = -_listClip.rect.height;
+            else if (Input.GetKeyDown(KeyCode.PageDown)) delta = _listClip.rect.height;
+            if (delta != 0f)
+            {
+                _smoothScroll.Scroll(_scroll, delta, MaxScroll);
+                consumed = true;
+            }
+        }
         _scroll = _smoothScroll.Step(_scroll, MaxScroll, Time.unscaledDeltaTime);
         UpdateScrollVisual();
         return consumed;
@@ -636,69 +765,93 @@ internal static class VoiceLobbyBrowserUi
         _scrollbar.gameObject.SetActive(visible);
         if (!visible) { _scrollDragging = false; return; }
         float track = _scrollbar.rect.height;
-        float thumb = Mathf.Clamp(track * _listClip.rect.height / ContentHeight, 40f, track);
-        _scrollThumb.sizeDelta = new Vector2(20f, thumb);
+        float thumb = Mathf.Clamp(track * _listClip.rect.height / ContentHeight, ButtonHeight, track);
+        _scrollThumb.sizeDelta = new Vector2(ScrollbarWidth, thumb);
         _scrollThumb.anchoredPosition = new Vector2(0f, -(track - thumb) * _scroll / MaxScroll);
         if (_scrollThumbImage != null)
             _scrollThumbImage.color = _scrollDragging ? VoiceUiKit.Accent
-                : VoiceUiKit.Contains(_scrollbar) ? VoiceUiKit.TextPrimary : VoiceUiKit.TextFaint;
+                : VoiceUiKit.Contains(_scrollbar) ? VoiceUiKit.TextPrimary : VoiceUiKit.TextMuted;
     }
 
     private sealed class ListingRow
     {
         internal readonly RectTransform Root;
         private readonly TextMeshProUGUI _title;
-        private readonly TextMeshProUGUI _details;
+        private readonly TextMeshProUGUI _host;
+        private readonly TextMeshProUGUI _region;
         private readonly TextMeshProUGUI _slots;
         private readonly TextMeshProUGUI _age;
-        private readonly TextMeshProUGUI _availability;
         private readonly VoiceUiKit.ActionButton _join;
         private VoiceLobbyListing _listing = null!;
-        private bool _joinEnabled;
+        internal bool JoinEnabled { get; private set; }
 
         internal ListingRow(RectTransform parent, float width)
         {
-            var background = VoiceUiKit.Panel("LobbyRow", parent, VoiceUiKit.PanelInner);
-            Root = background.rectTransform;
+            Root = VoiceUiKit.Rect("LobbyRow", parent);
             Place(Root, 0f, 0f, width, RowHeight);
-            _title = Label("LobbyTitle", Root, "", 22f, VoiceUiKit.TextPrimary, 20f, 12f, width - 340f, 34f, FontStyles.Bold);
-            _title.overflowMode = TextOverflowModes.Ellipsis;
-            _details = Label("HostRegionLanguageCode", Root, "", 13f, VoiceUiKit.TextMuted,
-                20f, 52f, width - 340f, 24f);
-            _details.overflowMode = TextOverflowModes.Ellipsis;
-            _age = Label("LobbyStateAge", Root, "", 12f, VoiceUiKit.TextFaint, 20f, 84f, width - 340f, 22f);
-            _slots = Label("PlayerSlots", Root, "", 20f, VoiceUiKit.TextPrimary, width - 304f, 20f, 112f, 30f, FontStyles.Bold);
+            var divider = VoiceUiKit.Panel("Divider", Root, VoiceUiKit.Divider, false);
+            Place(divider.rectTransform, 8f, 0f, width - 16f, 1f);
+
+            const float playersWidth = 180f;
+            float joinX = width - JoinWidth - 8f;
+            float playersX = joinX - playersWidth - 12f;
+            float textWidth = playersX - 20f;
+            _title = Label("LobbyTitle", Root, "", 30f, VoiceUiKit.TextBright, 8f, 8f, textWidth, 44f, FontStyles.Bold);
+            _host = Label("HostLanguage", Root, "", 23f, VoiceUiKit.TextMuted, 8f, 50f, textWidth, 36f);
+            _region = Label("RegionCode", Root, "", 23f, VoiceUiKit.TextMuted, 8f, 86f, textWidth, 36f);
+            FitListingText(_title);
+            FitListingText(_host);
+            FitListingText(_region);
+
+            _slots = Label("PlayerSlots", Root, "", 30f, VoiceUiKit.TextPrimary, playersX, 8f, playersWidth, 44f, FontStyles.Bold);
             _slots.alignment = TextAlignmentOptions.Center;
-            var players = Label("PlayersLabel", Root, "players", 10f, VoiceUiKit.TextFaint, width - 304f, 52f, 112f, 20f);
+            _slots.overflowMode = TextOverflowModes.Ellipsis;
+            var players = Label("PlayersLabel", Root, "players", 23f, VoiceUiKit.TextMuted, playersX, 50f, playersWidth, 36f);
             players.alignment = TextAlignmentOptions.Center;
-            _join = new VoiceUiKit.ActionButton(Root, "Join", 144f, 44f, width - 164f, -16f,
-                VoiceUiKit.ButtonKind.Primary, () => JoinListing(_listing), () => _joinEnabled);
-            _availability = Label("JoinAvailability", Root, "", 11f, VoiceUiKit.TextMuted, width - 180f, 72f, 176f, 28f);
-            _availability.alignment = TextAlignmentOptions.Center;
-            _availability.overflowMode = TextOverflowModes.Ellipsis;
+            _age = Label("LobbyStateAge", Root, "", 22f, VoiceUiKit.TextMuted, playersX, 86f, playersWidth, 36f);
+            _age.alignment = TextAlignmentOptions.Center;
+            FitListingText(_age);
+            _join = new VoiceUiKit.ActionButton(Root, "Join", JoinWidth, ButtonHeight, joinX, (ButtonHeight - RowHeight) * 0.5f,
+                VoiceUiKit.ButtonKind.Primary, Join, () => JoinEnabled);
+        }
+
+        private static void FitListingText(TextMeshProUGUI label)
+        {
+            label.fontSizeMax = label.fontSize;
+            label.fontSizeMin = 20f;
+            label.enableAutoSizing = true;
+            label.overflowMode = TextOverflowModes.Ellipsis;
         }
 
         internal void Bind(VoiceLobbyListing listing, int index)
         {
             _listing = listing;
-            Root.anchoredPosition = new Vector2(0f, -index * (RowHeight + RowGap));
+            Root.anchoredPosition = new Vector2(0f, -index * RowHeight);
             Root.SetSiblingIndex(index);
             _title.text = string.IsNullOrWhiteSpace(listing.Title) ? "?" : listing.Title.Trim();
             string host = string.IsNullOrWhiteSpace(listing.Host) ? "Unknown" : listing.Host.Trim();
-            var details = new List<string> { "Host: " + host };
-            if (!string.IsNullOrWhiteSpace(listing.Region)) details.Add(listing.Region.Trim());
-            if (!string.IsNullOrWhiteSpace(listing.Language)) details.Add(listing.Language.Trim());
-            if (!string.IsNullOrWhiteSpace(listing.Code)) details.Add(listing.Code.Trim());
-            _details.text = string.Join("  /  ", details);
+            _host.text = string.IsNullOrWhiteSpace(listing.Language) ? "Host: " + host
+                : $"Host: {host}  /  {listing.Language.Trim()}";
+            string region = listing.Region?.Trim() ?? "";
+            string code = listing.Code?.Trim() ?? "";
+            _region.text = region.Length == 0 ? code : code.Length == 0 ? region : $"{region}  /  {code}";
             _slots.text = $"{listing.Players}/{listing.MaxPlayers}";
             string status = JoinStatus(listing);
-            _joinEnabled = IsJoinable(listing) && !string.IsNullOrWhiteSpace(listing.Region);
-            if (status == "JOIN" && string.IsNullOrWhiteSpace(listing.Code)) status = "NO CODE";
-            else if (status == "JOIN" && string.IsNullOrWhiteSpace(listing.Region)) status = "NO REGION";
-            _join.SetText(_joinEnabled ? "Join" : JoinStatusText(status));
-            _availability.text = "";
+            JoinEnabled = status == "JOIN";
+            if (JoinEnabled) SetFocus(_focusedLobby == this);
+            else _join.SetText(JoinStatusText(status));
             UpdateAge();
             _join.Tick(1f, allowInput: false);
+        }
+
+        internal void Join()
+        {
+            if (JoinEnabled) JoinListing(_listing);
+        }
+
+        internal void SetFocus(bool focused)
+        {
+            if (JoinEnabled) _join.SetText(focused ? "Join (Enter)" : "Join");
         }
 
         internal void UpdateAge() => _age.text = StateWithDuration(_listing);
@@ -715,25 +868,22 @@ internal static class VoiceLobbyBrowserUi
         _ => "Unavailable",
     };
 
-    private static bool IsJoinable(VoiceLobbyListing listing)
-        => string.Equals(listing.State, "Lobby", StringComparison.OrdinalIgnoreCase)
-           && listing.Players < listing.MaxPlayers
-           && listing.ProtocolVersion == VoiceProtocol.ProtocolVersion
-           && !string.IsNullOrWhiteSpace(listing.Code);
-
     private static string JoinStatus(VoiceLobbyListing listing)
     {
         var state = listing.State ?? "";
         if (listing.ProtocolVersion != VoiceProtocol.ProtocolVersion) return "VERSION";
         if (string.Equals(state, "InGame", StringComparison.OrdinalIgnoreCase)) return "IN GAME";
-        if (!string.Equals(state, "Lobby", StringComparison.OrdinalIgnoreCase)) return string.IsNullOrWhiteSpace(state) ? "UNKNOWN" : state.ToUpperInvariant();
+        if (!string.Equals(state, "Lobby", StringComparison.OrdinalIgnoreCase)) return "UNKNOWN";
         if (listing.Players >= listing.MaxPlayers) return "FULL";
+        if (string.IsNullOrWhiteSpace(listing.Code)) return "NO CODE";
+        if (string.IsNullOrWhiteSpace(listing.Region)) return "NO REGION";
         return "JOIN";
     }
 
     private static string StateWithDuration(VoiceLobbyListing listing)
     {
-        var label = string.Equals(listing.State, "InGame", StringComparison.OrdinalIgnoreCase) ? "In game" : "Lobby";
+        var label = string.Equals(listing.State, "InGame", StringComparison.OrdinalIgnoreCase) ? "In game"
+            : string.Equals(listing.State, "Lobby", StringComparison.OrdinalIgnoreCase) ? "Lobby" : "Unknown";
         var since = listing.StateChangedAt > 0 ? listing.StateChangedAt : listing.UpdatedAt;
         if (since <= 0) return label;
         var seconds = Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - since);
@@ -833,12 +983,7 @@ internal static class VoiceLobbyBrowserUi
 
     private static void JoinListing(VoiceLobbyListing listing)
     {
-        if (!IsJoinable(listing)) return;
-        if (string.IsNullOrWhiteSpace(listing.Region))
-        {
-            SetStatus("Join failed: listing does not include an Among Us region");
-            return;
-        }
+        if (JoinStatus(listing) != "JOIN") return;
         if (!TrySelectRegion(listing.Region.Trim(), out var regionError))
         {
             SetStatus("Join failed: " + regionError);
@@ -859,21 +1004,76 @@ internal static class VoiceLobbyBrowserUi
     private static void RenderEditor()
     {
         EnsurePanel();
+        FocusLobby(null);
         _directoryRoot!.gameObject.SetActive(false);
         _editorRoot!.gameObject.SetActive(true);
         _scrollDragging = false;
         UpdateEditorPresentation();
     }
 
+#if ANDROID
+    private static void CloseEditorKeyboard()
+    {
+        if (_editorKeyboard == null) return;
+        _editorKeyboard.active = false;
+        _editorKeyboard = null;
+    }
+
+    private static void UpdateEditorKeyboard()
+    {
+        var status = _editorKeyboard!.status;
+        if (status == TouchScreenKeyboard.Status.Visible)
+        {
+            if (Input.GetKeyDown(KeyCode.Escape))
+            {
+                VoiceUiKit.SwallowClick();
+                CloseEditorKeyboard();
+            }
+            return;
+        }
+        if (status == TouchScreenKeyboard.Status.Done)
+        {
+            if (_editingLanguage) _editLanguage = LimitText(_editorKeyboard.text, LanguageLimit);
+            else _editTitle = LimitText(_editorKeyboard.text, TitleLimit);
+        }
+        _editorKeyboard = null;
+        VoiceUiKit.SwallowClick();
+    }
+#endif
+
+    private static string LimitText(string input, int limit)
+    {
+        Span<char> text = stackalloc char[limit];
+        int count = 0;
+        foreach (char c in input)
+        {
+            if (count == limit) break;
+            if (!char.IsControl(c)) text[count++] = c;
+        }
+        if (count > 0 && char.IsHighSurrogate(text[count - 1])) count--;
+        return new string(text[..count]);
+    }
+
     private static void UpdateEditorPresentation()
     {
+        string title = _editTitle;
+        string language = _editLanguage;
+#if ANDROID
+        if (_editorKeyboard != null)
+        {
+            if (_editingLanguage) language = _editorKeyboard.text;
+            else title = _editorKeyboard.text;
+        }
+#endif
         bool caret = Mathf.Repeat(Time.unscaledTime, 1f) < 0.6f;
-        _titleValue!.text = _editTitle + (!_editingLanguage && caret ? "|" : "");
-        _languageValue!.text = _editLanguage + (_editingLanguage && caret ? "|" : "");
-        _titleFocus!.color = !_editingLanguage ? VoiceUiKit.Accent : VoiceUiKit.Divider;
-        _languageFocus!.color = _editingLanguage ? VoiceUiKit.Accent : VoiceUiKit.Divider;
-        _titleCount!.text = $"{_editTitle.Length}/40";
-        _languageCount!.text = $"{_editLanguage.Length}/16";
+        _titleValue!.text = !_editingLanguage && caret ? title + "|" : title;
+        _languageValue!.text = _editingLanguage && caret ? language + "|" : language;
+        _titleFocus!.color = _editingLanguage ? VoiceUiKit.ControlBg : VoiceUiKit.Accent;
+        _titleValue.color = _editingLanguage ? VoiceUiKit.TextBright : VoiceUiKit.OnAccent;
+        _languageFocus!.color = _editingLanguage ? VoiceUiKit.Accent : VoiceUiKit.ControlBg;
+        _languageValue.color = _editingLanguage ? VoiceUiKit.OnAccent : VoiceUiKit.TextBright;
+        _titleCount!.text = $"{title.Length}/{TitleLimit}";
+        _languageCount!.text = $"{language.Length}/{LanguageLimit}";
     }
 
     private static void UpdateEditorInput()
@@ -883,8 +1083,10 @@ internal static class VoiceLobbyBrowserUi
         {
             if (c == '\b')
             {
-                if (_editingLanguage && _editLanguage.Length > 0) _editLanguage = _editLanguage[..^1];
-                else if (!_editingLanguage && _editTitle.Length > 0) _editTitle = _editTitle[..^1];
+                if (_editingLanguage && _editLanguage.Length > 0)
+                    _editLanguage = LimitText(_editLanguage, _editLanguage.Length - 1);
+                else if (!_editingLanguage && _editTitle.Length > 0)
+                    _editTitle = LimitText(_editTitle, _editTitle.Length - 1);
             }
             else if (c is '\n' or '\r')
             {
@@ -893,8 +1095,8 @@ internal static class VoiceLobbyBrowserUi
             }
             else if (!char.IsControl(c))
             {
-                if (_editingLanguage && _editLanguage.Length < 16) _editLanguage += c;
-                else if (!_editingLanguage && _editTitle.Length < 40) _editTitle += c;
+                if (_editingLanguage && _editLanguage.Length < LanguageLimit) _editLanguage += c;
+                else if (!_editingLanguage && _editTitle.Length < TitleLimit) _editTitle += c;
             }
         }
         if (Input.GetKeyDown(KeyCode.Tab)) _editingLanguage = !_editingLanguage;
@@ -913,11 +1115,11 @@ internal static class VoiceLobbyBrowserUi
     private static void SaveEditor()
     {
         var settings = VoiceSettings.Instance;
-        if (settings != null)
-        {
-            settings.LobbyBrowserTitle.Value = string.IsNullOrWhiteSpace(_editTitle) ? "Perfect Comms" : _editTitle.Trim();
-            settings.LobbyBrowserLanguage.Value = string.IsNullOrWhiteSpace(_editLanguage) ? "English" : _editLanguage.Trim();
-        }
+        if (settings == null) return;
+        string title = LimitText(_editTitle, TitleLimit).Trim();
+        string language = LimitText(_editLanguage, LanguageLimit).Trim();
+        settings.LobbyBrowserTitle.Value = title.Length == 0 ? "Perfect Comms" : title;
+        settings.LobbyBrowserLanguage.Value = language.Length == 0 ? "English" : language;
         _editorOpen = false;
         _editTitle = "";
         _editLanguage = "";
@@ -928,6 +1130,7 @@ internal static class VoiceLobbyBrowserUi
 
     private static void ClearRows()
     {
+        _focusedLobby = null;
         foreach (var row in _rows)
         {
             if (row.Root == null) continue;
@@ -937,6 +1140,9 @@ internal static class VoiceLobbyBrowserUi
         _rows.Clear();
         _rowByIdentity.Clear();
         _scroll = 0f;
+#if ANDROID
+        _smoothScroll.Cancel(_scroll);
+#endif
         _scrollDragging = false;
         if (_rowsRoot != null) _rowsRoot.sizeDelta = new Vector2(_rowsRoot.sizeDelta.x, 0f);
         UpdateScrollVisual();

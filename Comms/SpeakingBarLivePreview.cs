@@ -18,17 +18,17 @@ namespace VoiceChatPlugin.VoiceChat;
 /// </summary>
 internal sealed class SpeakingBarLivePreview
 {
-    private const float DefaultHeaderHeight = 76f;
+    private const float DefaultHeaderHeight = 64f;
     private const float DefaultViewportMaxWidth = 420f;
     private const float DefaultViewportMaxHeight = 236.25f;
-    private const float DefaultViewportY = 34f;
+    private const float DefaultViewportY = 44f;
     private const float DefaultRevealSlide = 28f;
     private const float EmbeddedCardWidth = 424f;
     private const float EmbeddedCardHeight = 262f;
     private const float EmbeddedHeaderHeight = 44f;
     private const float EmbeddedViewportMaxWidth = 264f;
     private const float EmbeddedViewportMaxHeight = 148.5f;
-    private const float EmbeddedViewportY = 12f;
+    private const float EmbeddedViewportY = 8f;
     private const float EmbeddedRevealSlide = 12f;
     private const float PixelsPerWorldUnit = 36f;
     private const int SlotsPerPrewarmTick = 3;
@@ -94,7 +94,7 @@ internal sealed class SpeakingBarLivePreview
     private readonly RectTransform _viewportRoot;
     private readonly RectTransform _barRoot;
     private readonly Image _backdrop;
-    private readonly TextMeshProUGUI _badgeText;
+    private readonly TextMeshProUGUI _previewState;
     private readonly TextMeshProUGUI _statusText;
     private readonly TextMeshProUGUI _detailText;
     private readonly List<PreviewSlot> _slots = new(SpeakingBarPreviewRoster.PlayerCount);
@@ -104,7 +104,6 @@ internal sealed class SpeakingBarLivePreview
     private readonly float _viewportMaxHeight;
     private readonly float _revealSlide;
     private readonly float _presentationStartScale;
-    private readonly string _liveBadgeLabel;
 
     private SpeakingBarPreviewSettings _lastSettings;
     private bool _hasLastSettings;
@@ -139,7 +138,6 @@ internal sealed class SpeakingBarLivePreview
         _viewportMaxHeight = embedded ? EmbeddedViewportMaxHeight : DefaultViewportMaxHeight;
         _revealSlide = embedded ? EmbeddedRevealSlide : DefaultRevealSlide;
         _presentationStartScale = embedded ? 1f : 0.96f;
-        _liveBadgeLabel = embedded ? "Live" : "\u25CF  Live";
 
         float cardWidth = embedded
             ? EmbeddedCardWidth
@@ -167,29 +165,11 @@ internal sealed class SpeakingBarLivePreview
         _cardGroup.interactable = false;
         _cardGroup.blocksRaycasts = false;
 
-        if (!embedded)
-        {
-            var shadow = VoiceUiKit.GlowImage("PreviewShadow", CardRoot, VoiceUiKit.PanelShadow);
-            shadow.rectTransform.Anchor(Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f));
-            shadow.rectTransform.offsetMin = new Vector2(-38f, -46f);
-            shadow.rectTransform.offsetMax = new Vector2(38f, 34f);
-
-            var rim = VoiceUiKit.GlowImage("PreviewRim", CardRoot, VoiceUiKit.AccentGlow);
-            rim.rectTransform.Anchor(Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f));
-            rim.rectTransform.offsetMin = new Vector2(-18f, -18f);
-            rim.rectTransform.offsetMax = new Vector2(18f, 18f);
-        }
-
-        var surface = VoiceUiKit.Rect("PreviewSurface", CardRoot);
-        surface.Anchor(Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f));
-        surface.offsetMin = Vector2.zero;
-        surface.offsetMax = Vector2.zero;
-        var surfaceImage = surface.gameObject.AddComponent<Image>();
-        surfaceImage.sprite = embedded ? VoiceUiKit.Rounded(true) : VoiceUiKit.PanelGradient();
-        surfaceImage.type = Image.Type.Sliced;
-        surfaceImage.Round(VoiceUiKit.RadiusCard);
-        surfaceImage.color = embedded ? new Color32(17, 22, 30, 248) : Color.white;
-        surfaceImage.raycastTarget = false;
+        var surface = VoiceUiKit.Panel("PreviewSurface", CardRoot, VoiceUiKit.PanelInner)
+            .Round(embedded ? VoiceUiKit.RadiusCard : VoiceUiKit.RadiusPanel);
+        surface.rectTransform.Anchor(Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f));
+        surface.rectTransform.offsetMin = Vector2.zero;
+        surface.rectTransform.offsetMax = Vector2.zero;
 
         var header = VoiceUiKit.Rect("PreviewHeader", CardRoot);
         header.Anchor(
@@ -198,11 +178,6 @@ internal sealed class SpeakingBarLivePreview
             new Vector2(0.5f, 1f));
         header.sizeDelta = new Vector2(0f, headerHeight);
         header.anchoredPosition = Vector2.zero;
-        var headerImage = header.gameObject.AddComponent<Image>();
-        headerImage.sprite = VoiceUiKit.HeaderGradient();
-        headerImage.type = Image.Type.Sliced;
-        headerImage.color = Color.white;
-        headerImage.raycastTarget = false;
 
         var divider = VoiceUiKit.Panel(
             "PreviewHeaderDivider",
@@ -213,70 +188,39 @@ internal sealed class SpeakingBarLivePreview
             new Vector2(0f, 0f),
             new Vector2(1f, 0f),
             new Vector2(0.5f, 0f));
-        divider.rectTransform.sizeDelta = new Vector2(0f, embedded ? 1f : 1.5f);
+        divider.rectTransform.sizeDelta = new Vector2(-36f, 1f);
         divider.rectTransform.anchoredPosition = Vector2.zero;
 
         var title = VoiceUiKit.Text(
             "PreviewTitle",
             header,
-            embedded ? "HUD preview" : "HUD live preview",
-            embedded ? 20f : 25f,
-            VoiceUiKit.TextBright,
+            "Speaking bar",
+            embedded ? 20f : 29f,
+            VoiceUiKit.TextPrimary,
             TextAlignmentOptions.Left,
             FontStyles.Bold);
-        title.characterSpacing = 0f;
         title.rectTransform.Anchor(
             new Vector2(0f, 0.5f),
             new Vector2(1f, 0.5f),
             new Vector2(0f, 0.5f));
-        title.rectTransform.sizeDelta = new Vector2(embedded ? -118f : -155f, headerHeight);
-        title.rectTransform.anchoredPosition = new Vector2(embedded ? 18f : 26f, 0f);
+        title.rectTransform.sizeDelta = new Vector2(-144f, headerHeight);
+        title.rectTransform.anchoredPosition = new Vector2(18f, 0f);
 
-        var badge = VoiceUiKit.Panel(
-            "LiveBadge",
+        _previewState = VoiceUiKit.Text(
+            "PreviewState",
             header,
-            embedded ? new Color32(22, 55, 40, 210) : new Color32(18, 64, 44, 230),
-            soft: true);
-        badge.rectTransform.Anchor(
+            "",
+            embedded ? 17f : 23f,
+            VoiceUiKit.TextMuted,
+            TextAlignmentOptions.Right);
+        _previewState.rectTransform.Anchor(
             new Vector2(1f, 0.5f),
             new Vector2(1f, 0.5f),
             new Vector2(1f, 0.5f));
-        badge.rectTransform.sizeDelta = new Vector2(embedded ? 82f : 104f, embedded ? 24f : 32f);
-        badge.rectTransform.anchoredPosition = new Vector2(embedded ? -16f : -22f, 0f);
-        _badgeText = VoiceUiKit.Text(
-            "LiveBadgeText",
-            badge.rectTransform,
-            _liveBadgeLabel,
-            embedded ? 15f : 14f,
-            new Color32(118, 239, 165, 255),
-            TextAlignmentOptions.Center,
-            FontStyles.Bold);
-        _badgeText.rectTransform.Anchor(Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f));
-        _badgeText.rectTransform.offsetMin = Vector2.zero;
-        _badgeText.rectTransform.offsetMax = Vector2.zero;
+        _previewState.rectTransform.sizeDelta = new Vector2(108f, headerHeight);
+        _previewState.rectTransform.anchoredPosition = new Vector2(-18f, 0f);
 
-        if (!embedded)
-        {
-            var viewportGlow = VoiceUiKit.GlowImage(
-                "ViewportGlow",
-                CardRoot,
-                new Color32(34, 211, 238, 34));
-            viewportGlow.rectTransform.Anchor(
-                new Vector2(0.5f, 0.5f),
-                new Vector2(0.5f, 0.5f),
-                new Vector2(0.5f, 0.5f));
-            viewportGlow.rectTransform.sizeDelta = new Vector2(
-                _viewportMaxWidth + 24f,
-                _viewportMaxHeight + 24f);
-            viewportGlow.rectTransform.anchoredPosition = new Vector2(0f, viewportY);
-        }
-
-        var viewportFrame = VoiceUiKit.Panel(
-            "GameViewportFrame",
-            CardRoot,
-            new Color32(4, 7, 11, 255),
-            rounded: true,
-            soft: true);
+        var viewportFrame = VoiceUiKit.Panel("GameViewportFrame", CardRoot, VoiceUiKit.ControlBg);
         viewportFrame.rectTransform.Anchor(
             new Vector2(0.5f, 0.5f),
             new Vector2(0.5f, 0.5f),
@@ -318,7 +262,7 @@ internal sealed class SpeakingBarLivePreview
             "PreviewStatus",
             CardRoot,
             "",
-            18f,
+            embedded ? 18f : 26f,
             VoiceUiKit.TextPrimary,
             TextAlignmentOptions.Center,
             FontStyles.Bold);
@@ -327,42 +271,41 @@ internal sealed class SpeakingBarLivePreview
             new Vector2(0.5f, 0f),
             new Vector2(0.5f, 0.5f));
         _statusText.rectTransform.sizeDelta =
-            new Vector2(embedded ? 396f : 410f, embedded ? 22f : 32f);
+            new Vector2(embedded ? 396f : 410f, embedded ? 24f : 72f);
         _statusText.rectTransform.anchoredPosition =
-            new Vector2(0f, embedded ? 45f : 70f);
+            new Vector2(0f, embedded ? 45f : 122f);
 
         _detailText = VoiceUiKit.Text(
             "PreviewDetails",
             CardRoot,
-            "10 alive / 5 ghosts / synthetic voice activity",
-            14f,
+            "",
+            embedded ? 16f : 22f,
             VoiceUiKit.TextMuted,
             TextAlignmentOptions.Center);
-        if (embedded) _detailText.fontSize = 16f;
         _detailText.rectTransform.Anchor(
             new Vector2(0.5f, 0f),
             new Vector2(0.5f, 0f),
             new Vector2(0.5f, 0.5f));
         _detailText.rectTransform.sizeDelta =
-            new Vector2(embedded ? 396f : 410f, embedded ? 20f : 28f);
+            new Vector2(embedded ? 396f : 410f, embedded ? 20f : 34f);
         _detailText.rectTransform.anchoredPosition =
-            new Vector2(0f, embedded ? 20f : 39f);
+            new Vector2(0f, embedded ? 20f : 64f);
 
         if (!embedded)
         {
             var note = VoiceUiKit.Text(
                 "PreviewNote",
                 CardRoot,
-                "Canvas-only preview / isolated from the real game HUD",
-                12f,
-                VoiceUiKit.TextFaint,
+                "Sample players and voice activity",
+                21f,
+                VoiceUiKit.TextMuted,
                 TextAlignmentOptions.Center);
             note.rectTransform.Anchor(
                 new Vector2(0.5f, 0f),
                 new Vector2(0.5f, 0f),
                 new Vector2(0.5f, 0.5f));
-            note.rectTransform.sizeDelta = new Vector2(410f, 24f);
-            note.rectTransform.anchoredPosition = new Vector2(0f, 15f);
+            note.rectTransform.sizeDelta = new Vector2(410f, 32f);
+            note.rectTransform.anchoredPosition = new Vector2(0f, 29f);
         }
 
         SetWarmupStatus();
@@ -433,10 +376,9 @@ internal sealed class SpeakingBarLivePreview
 
     private void SetWarmupStatus()
     {
-        _badgeText.text = "Loading";
-        _badgeText.color = VoiceUiKit.TextMuted;
+        _previewState.text = "Loading";
         _statusText.text = "Preparing preview";
-        _detailText.text = "Building the canvas HUD preview";
+        _detailText.text = "Loading sample players";
     }
 
     private void AdvanceSlotBuild()
@@ -489,7 +431,7 @@ internal sealed class SpeakingBarLivePreview
         ringCutoutImage.sprite = VoiceUiKit.Rounded(true);
         ringCutoutImage.type = Image.Type.Sliced;
         ringCutoutImage.Round();
-        ringCutoutImage.color = new Color32(4, 7, 11, 255);
+        ringCutoutImage.color = VoiceUiKit.ControlBg;
         ringCutoutImage.raycastTarget = false;
         slot.RingRoot.gameObject.SetActive(SpeakingBarPreviewRoster.VoiceLevel(index) > 0f);
 
@@ -591,8 +533,8 @@ internal sealed class SpeakingBarLivePreview
         {
             Layout(settings, width / PixelsPerWorldUnit, height / PixelsPerWorldUnit,
                 hudWidth, hudHeight);
-            _badgeText.text = hasHudCapacity ? _liveBadgeLabel : "Preview";
-            _badgeText.color = hasHudCapacity ? new Color32(118, 239, 165, 255) : VoiceUiKit.TextMuted;
+            _previewState.text = hasHudCapacity ? "Live" : "Preview";
+            _previewState.color = hasHudCapacity ? VoiceUiKit.TextPrimary : VoiceUiKit.TextMuted;
             _lastSettings = settings;
             _hasLastSettings = true;
             _lastViewportWidth = width;
@@ -951,7 +893,8 @@ internal sealed class SpeakingBarLivePreview
             : PositionLabel(settings.Position);
         string layout = lineCount == 1 ? "1 lane" : $"{lineCount} lines";
         int percent = Mathf.RoundToInt(settings.Scale * 100f);
-        _statusText.text = $"{placement} / {layout} / {percent}%";
+        string separator = _embedded ? " / " : "\n";
+        _statusText.text = $"{placement}{separator}{layout} / {percent}%";
         _detailText.text = settings.Backdrop
             ? "10 alive / 5 ghosts / backdrop on"
             : "10 alive / 5 ghosts / backdrop off";

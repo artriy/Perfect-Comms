@@ -219,13 +219,12 @@ internal static class SpeakingBarLivePreviewLifecyclePolicy
 /// </summary>
 internal static class SpeakingBarLivePreviewWorkspacePolicy
 {
-    internal const float SettingsWidth = 1296f;
-    internal const float SettingsHeight = 840f;
+    internal const float SettingsWidth = 1600f;
+    internal const float SettingsHeight = 880f;
     internal const float PreviewWidth = 450f;
-    internal const float PreviewHeight = 554f;
+    internal const float PreviewHeight = 496f;
     internal const float Gap = 18f;
-    // Includes the cards' outer shadow footprint at normal scale.
-    internal const float SafeMargin = 64f;
+    internal const float SafeMargin = 32f;
     internal const float NormalScale = 1f;
 
     internal static SpeakingBarPreviewWorkspace Compute(float canvasWidth, float canvasHeight)

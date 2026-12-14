@@ -30,7 +30,7 @@ Requires native Windows x64 Perfect Comms and 64-bit OBS Studio. Tested with OBS
 
 1. Install the matching desktop `PerfectComms.dll` normally, and download `PerfectComms-OBS-win-x64.zip` from the same release.
 2. Close OBS. Extract the ZIP into your OBS installation folder (the one containing `bin`, `data`, and `obs-plugins`), merging its `obs-plugins` folder. The DLL must end up at `obs-plugins/64bit/perfect-comms-obs.dll`. Restart OBS. The ZIP is not an installer and does not include OBS.
-3. In **Voice settings > Audio > Streaming**, enable **OBS Recording Integration** and join voice. Under **Separate Voice Files**, choose **Per player** (default) or **Alive / dead**. Mode changes apply to the next recording.
+3. In **Voice settings > Audio**, enable **OBS Recording Integration** and join voice. Under **Separate Voice Files**, choose **Per player** (default) or **Alive / dead**. Mode changes apply to the next recording.
 4. In OBS **Sources**, add **Perfect Comms** once. Use **Add Existing** for other scenes; extra new instances stay silent. Keep its **Sync Offset** at **0 ms** in **Advanced Audio Properties**.
 5. Turn **OBS Compatibility Mode** off and remove any Application Audio Capture of **Perfect Comms Audio**. Capture game sound with an **Application Audio Capture** of **Among Us**, not **Desktop Audio**. Typical setup: **Perfect Comms** (voice chat), **Among Us** (game sound), and your microphone.
 6. Optional: in **Settings > Output** (Advanced mode), give sources their own recording tracks, for example track 1 your combined mix, 2 game, 3 microphone, 4 Perfect Comms. Assign them in **Advanced Audio Properties** and enable those tracks in Recording. These are ordinary OBS tracks, not the voice files.
@@ -53,7 +53,7 @@ One recording can span several matches. A player who stays connected under the s
 
 ### Status and recording problems
 
-**Audio > Streaming** shows **Off**, **Waiting for OBS**, **Connected**, **Recording**, **Paused**, or **Recording error**; **Open Guide** opens this section. A failed recording also shows the HUD warning **OBS recording failed, check Audio settings**. The OBS source's Properties show status and the recording folder, with **Refresh connection and recording status**.
+**Audio > OBS recording status** shows **Off**, **Waiting for OBS**, **Connected**, **Recording**, **Paused**, or **Recording error**; **Open Guide** opens this section. A failed recording also shows the HUD warning **OBS recording failed, check Audio settings**. The OBS source's Properties show status and the recording folder, with **Refresh connection and recording status**.
 
 - **Perfect Comms source missing:** check the ZIP folder layout, restart 64-bit OBS, and check the OBS log for a plugin load error. The mod DLL alone does not install the plugin.
 - **Waiting for OBS:** enable the integration, join voice, and add the source. Run OBS and Among Us as the same Windows user.
@@ -63,6 +63,6 @@ One recording can span several matches. A player who stays connected under the s
 
 ## OBS Compatibility Mode
 
-1. Open **Voice settings > Audio > Streaming**, enable **OBS Compatibility Mode**, and join a voice lobby. A minimized **Perfect Comms Audio** window appears. Closing it only minimizes it; turning the option off removes it.
+1. Open **Voice settings > Audio**, enable **OBS Compatibility Mode**, and join a voice lobby. A minimized **Perfect Comms Audio** window appears. Closing it only minimizes it; turning the option off removes it.
 2. In OBS **Sources**, add an **Application Audio Capture** of the **Perfect Comms Audio** window. It carries voice chat only.
 3. Capture game sound with a second **Application Audio Capture** of **Among Us**, and keep your microphone as its own input. Do not use **Desktop Audio** for game sound: it also contains voice chat, so every voice plays twice.

@@ -8,23 +8,38 @@ namespace VoiceChatPlugin.VoiceChat;
 
 public static class VoiceVolumeMenu
 {
-    private const float PanelW = 920f;
-    private const float PanelH = 740f;
-    private const float PanelScale = 1f;
-    private const float RowH = 88f;
+#if ANDROID
+    private const float PanelW = 1280f;
+    private const float PanelH = 764f;
+    private const float RowH = 112f;
+    private const float ScrollbarWidth = 44f;
+    private const string DragHint = "Drag to adjust. Tap the reset arrow for 100%.";
+#else
+    private const float PanelW = 1032f;
+    private const float PanelH = 804f;
+    private const float RowH = 100f;
+    private const float ScrollbarWidth = 28f;
+    private const string DragHint = "Drag or use arrow keys. Click the reset arrow for 100%.";
+#endif
     private const float TopPad = 8f;
-    private const float RosterWidth = PanelW - 88f;
+    private const float RosterWidth = PanelW - 56f - ScrollbarWidth;
+    private const string KeyHint = "Up/down: player     Left/right: volume     Backspace: reset";
     private const float VMin = 0f;
     private const float VMax = 2f;
 
     private static VoiceUiKit.PanelShell? _shell;
     private static readonly List<VoiceUiKit.PlayerVolumeRow> _rows = new();
     private static VoiceUiKit.PlayerVolumeRow? _activeRow;
+    private static List<PlayerEntry>? _players;
+    private static TMPro.TextMeshProUGUI? _description;
+    private static TMPro.TextMeshProUGUI? _range;
+    private static int _focusedIndex = -1;
     private static float _scroll;
     private static readonly VoiceSettingsScrollPolicy.SmoothScroller _smoothScroll = new();
     private static float _contentHeight;
     private static float _animT;
     private static int _rosterSignature;
+    private static int _openedFrame;
     private static bool _shown;
     private static RectTransform? _scrollbarRoot;
     private static RectTransform? _scrollbarThumb;
@@ -74,10 +89,14 @@ public static class VoiceVolumeMenu
         _shell.Group.interactable = true;
         _shell.Group.blocksRaycasts = true;
         _scroll = 0f;
+#if ANDROID
+        _smoothScroll.Cancel(_scroll);
+#endif
         _shell.PaneRoot.anchoredPosition = Vector2.zero;
         _animT = 0f;
         ApplyOpenAnim();
         _shown = true;
+        _openedFrame = Time.frameCount;
         VoiceChatPatches.ReleaseHeldTransmitInputs();
 
         if (!rebuilt) RebuildRows();
@@ -112,55 +131,26 @@ public static class VoiceVolumeMenu
         _shell = new VoiceUiKit.PanelShell("VC_VolumeMenu", "Player volumes", PanelW, PanelH,
             HeaderClose, rail: false, backdrop: false, subtitle: "Player volumes");
 
-        var scope = VoiceUiKit.Rect("PersonalMixScope", _shell.HeaderRect);
-        scope.Anchor(new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f));
-        scope.sizeDelta = new Vector2(172f, 36f);
-        scope.anchoredPosition = new Vector2(-92f, 0f);
-        var scopeText = VoiceUiKit.Text("Scope", scope, "Personal mix", 14f,
+        var scope = VoiceUiKit.Text("PersonalMixScope", _shell.HeaderRect, "Only changes what you hear", 24f,
             VoiceUiKit.TextMuted, TMPro.TextAlignmentOptions.Right);
-        scopeText.rectTransform.Anchor(Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f));
-        scopeText.rectTransform.offsetMin = Vector2.zero;
-        scopeText.rectTransform.offsetMax = Vector2.zero;
+        scope.rectTransform.Anchor(new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f));
+        scope.rectTransform.sizeDelta = new Vector2(380f, 44f);
+        scope.rectTransform.anchoredPosition = new Vector2(-120f, 0f);
 
-        var heading = VoiceUiKit.Text("MixHeading", _shell.RootRect, "Your mix", 26f,
-            VoiceUiKit.TextBright, TMPro.TextAlignmentOptions.Left, TMPro.FontStyles.Bold);
-        heading.rectTransform.Anchor(new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
-        heading.rectTransform.sizeDelta = new Vector2(300f, 40f);
-        heading.rectTransform.anchoredPosition = new Vector2(32f, -116f);
-        var range = VoiceUiKit.Text("VolumeRange", _shell.RootRect, "100% normal   /   0-200%", 13f,
+        _description = VoiceUiKit.Text("MixDescription", _shell.RootRect, DragHint, 24f,
+            VoiceUiKit.TextPrimary, TMPro.TextAlignmentOptions.Left);
+        _description.rectTransform.Anchor(new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f));
+        _description.rectTransform.sizeDelta = new Vector2(-260f, 44f);
+        _description.rectTransform.anchoredPosition = new Vector2(32f, -106f);
+        _range = VoiceUiKit.Text("VolumeRange", _shell.RootRect, "0% to 200%", 23f,
             VoiceUiKit.TextMuted, TMPro.TextAlignmentOptions.Right);
-        range.rectTransform.Anchor(new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f));
-        range.rectTransform.sizeDelta = new Vector2(320f, 32f);
-        range.rectTransform.anchoredPosition = new Vector2(-32f, -124f);
-        var description = VoiceUiKit.Text("MixDescription", _shell.RootRect,
-            "Adjust each player without changing lobby voice rules.", 15f,
-            VoiceUiKit.TextMuted, TMPro.TextAlignmentOptions.Left);
-        description.rectTransform.Anchor(new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f));
-        description.rectTransform.sizeDelta = new Vector2(-64f, 28f);
-        description.rectTransform.anchoredPosition = new Vector2(32f, -160f);
-
-        _shell.PaneClip.offsetMin = new Vector2(32f, 80f);
-        _shell.PaneClip.offsetMax = new Vector2(-32f, -200f);
+        _range.rectTransform.Anchor(new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f));
+        _range.rectTransform.sizeDelta = new Vector2(172f, 44f);
+        _range.rectTransform.anchoredPosition = new Vector2(-32f, -106f);
+        _shell.PaneClip.offsetMin = new Vector2(28f, 24f);
+        _shell.PaneClip.offsetMax = new Vector2(-28f, -160f);
         _shell.PaneRoot.Anchor(new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
         _shell.PaneRoot.sizeDelta = new Vector2(RosterWidth, 0f);
-
-        var divider = VoiceUiKit.Panel("HelperDivider", _shell.RootRect, VoiceUiKit.Divider, false);
-        divider.rectTransform.Anchor(new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f));
-        divider.rectTransform.sizeDelta = new Vector2(-64f, 1f);
-        divider.rectTransform.anchoredPosition = new Vector2(0f, 68f);
-        var helper = VoiceUiKit.Text("PersonalMixNote", _shell.RootRect,
-            "Only changes what you hear", 16f, VoiceUiKit.TextPrimary,
-            TMPro.TextAlignmentOptions.Left, TMPro.FontStyles.Bold);
-        helper.rectTransform.Anchor(Vector2.zero, new Vector2(1f, 0f), new Vector2(0f, 0f));
-        helper.rectTransform.sizeDelta = new Vector2(-64f, 28f);
-        helper.rectTransform.anchoredPosition = new Vector2(32f, 36f);
-        var resetNote = VoiceUiKit.Text("ResetNote", _shell.RootRect,
-            "Use the reset arrow to return a player to 100%.", 13f,
-            VoiceUiKit.TextMuted, TMPro.TextAlignmentOptions.Left);
-        resetNote.rectTransform.Anchor(Vector2.zero, new Vector2(1f, 0f), new Vector2(0f, 0f));
-        resetNote.rectTransform.sizeDelta = new Vector2(-64f, 24f);
-        resetNote.rectTransform.anchoredPosition = new Vector2(32f, 12f);
-
         BuildScrollbar();
         RebuildRows();
     }
@@ -178,6 +168,10 @@ public static class VoiceVolumeMenu
             _shell = null;
         }
         _rows.Clear();
+        _players = null;
+        _description = null;
+        _range = null;
+        _focusedIndex = -1;
         _scrollbarRoot = null;
         _scrollbarThumb = null;
         _scrollbarThumbImage = null;
@@ -203,19 +197,27 @@ public static class VoiceVolumeMenu
         _rows.Clear();
 
         players ??= CollectPlayers();
+        _players = players;
+        _focusedIndex = -1;
         _rosterSignature = ComputeRosterSignature(players);
+        if (_range != null) _range.gameObject.SetActive(players.Count > 0);
+        if (_description != null)
+        {
+            _description.gameObject.SetActive(players.Count > 0);
+            _description.text = DragHint;
+        }
 
         float y = -TopPad;
         for (int i = 0; i < players.Count; i++)
         {
             var entry = players[i];
-            float current = GetSavedVolume(entry);
+            entry.Volume = GetSavedVolume(entry);
             var pc = FindPlayerControl(entry.PlayerId);
 
             var row = new VoiceUiKit.PlayerVolumeRow(
-                () => current,
-                v => current = ApplyVolume(entry, v, persist: false),
-                () => SaveVolume(entry, current),
+                () => entry.Volume,
+                v => entry.Volume = ApplyVolume(entry, v, persist: false),
+                () => SaveVolume(entry, entry.Volume),
                 pc, VMin, VMax)
                 .Build(_shell.PaneRoot, entry.Name, RosterWidth, y, RowH);
             row.PlayerId = entry.PlayerId;
@@ -230,17 +232,18 @@ public static class VoiceVolumeMenu
 
         if (players.Count == 0)
         {
-            var empty = VoiceUiKit.Text("Empty", _shell.PaneRoot, "No other players in the room yet", 22f,
+            float emptyTop = _shell.PaneClip.rect.height * 0.5f - 74f;
+            var empty = VoiceUiKit.Text("Empty", _shell.PaneRoot, "No other players yet", 30f,
                 VoiceUiKit.TextPrimary, TMPro.TextAlignmentOptions.Center, TMPro.FontStyles.Bold);
             empty.rectTransform.Anchor(new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f));
             empty.rectTransform.sizeDelta = new Vector2(0f, 40f);
-            empty.rectTransform.anchoredPosition = new Vector2(0f, -144f);
+            empty.rectTransform.anchoredPosition = new Vector2(0f, -emptyTop);
             var emptyNote = VoiceUiKit.Text("EmptyNote", _shell.PaneRoot,
-                "Player volume controls appear here when someone joins.", 15f,
+                "Volume controls appear here when someone joins.", 24f,
                 VoiceUiKit.TextMuted, TMPro.TextAlignmentOptions.Center);
             emptyNote.rectTransform.Anchor(new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f));
-            emptyNote.rectTransform.sizeDelta = new Vector2(0f, 28f);
-            emptyNote.rectTransform.anchoredPosition = new Vector2(0f, -192f);
+            emptyNote.rectTransform.sizeDelta = new Vector2(0f, 40f);
+            emptyNote.rectTransform.anchoredPosition = new Vector2(0f, -emptyTop - 48f);
         }
     }
 
@@ -260,6 +263,7 @@ public static class VoiceVolumeMenu
             Hide();
             return;
         }
+        if (Time.frameCount == _openedFrame) return;
 
         if (Input.GetKeyDown(KeyCode.Escape))
         {
@@ -268,7 +272,7 @@ public static class VoiceVolumeMenu
             return;
         }
 
-        float dt = Time.deltaTime;
+        float dt = Time.unscaledDeltaTime;
         if (_animT < 1f)
             _animT = Mathf.Min(1f, _animT + dt / 0.22f);
         ApplyOpenAnim();
@@ -276,12 +280,20 @@ public static class VoiceVolumeMenu
         _shell.TickHeader();
         if (_shell == null || !_shown) return;
         bool pointerConsumed = HandleScroll();
-        _scroll = _smoothScroll.Step(_scroll, MaxScroll(), Time.unscaledDeltaTime);
+        _scroll = _smoothScroll.Step(_scroll, MaxScroll(), dt);
+        if (pointerConsumed || VoiceUiKit.RowDown || _activeRow != null || Input.mouseScrollDelta.y != 0f)
+        {
+            if (_focusedIndex >= 0 && _description != null) _description.text = DragHint;
+            _focusedIndex = -1;
+        }
+        else HandleKeyboard();
         ApplyScroll();
         HandleInput(pointerConsumed);
 
         FeedMeters(privacy, privacyPhase);
         for (int i = 0; i < _rows.Count; i++) _rows[i].Tick(dt);
+        if (_focusedIndex >= 0 && _rows[_focusedIndex].Hover is { } highlight)
+            highlight.color = VoiceUiKit.AccentFaint;
 
         if (Time.frameCount % 30 == 0) RefreshRosterIfChanged();
     }
@@ -341,10 +353,14 @@ public static class VoiceVolumeMenu
     private static void ApplyOpenAnim()
     {
         if (_shell == null) return;
+#if ANDROID
+        float fit = VoiceUiKit.MobileFit(PanelW, PanelH);
+#else
         Rect canvas = VoiceUiKit.CanvasRect.rect;
-        float fit = Mathf.Min(PanelScale,
+        float fit = Mathf.Min(1f,
             Mathf.Min(Mathf.Max(0f, canvas.width - 64f) / PanelW,
                 Mathf.Max(0f, canvas.height - 64f) / PanelH));
+#endif
         float scale = fit * Mathf.Lerp(0.96f, 1f, 1f - Mathf.Pow(1f - _animT, 3f));
         _shell.RootRect.localScale = new Vector3(scale, scale, 1f);
         _shell.SetLayoutOffset(Vector2.zero);
@@ -368,8 +384,8 @@ public static class VoiceVolumeMenu
         if (_shell == null) return;
         _scrollbarRoot = VoiceUiKit.Rect("MixerScrollbar", _shell.PaneClip);
         _scrollbarRoot.Anchor(new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0.5f, 0.5f));
-        _scrollbarRoot.sizeDelta = new Vector2(20f, -16f);
-        _scrollbarRoot.anchoredPosition = new Vector2(-10f, 0f);
+        _scrollbarRoot.sizeDelta = new Vector2(ScrollbarWidth, -16f);
+        _scrollbarRoot.anchoredPosition = new Vector2(-ScrollbarWidth * 0.5f, 0f);
         var track = VoiceUiKit.Panel("ScrollbarTrack", _scrollbarRoot, VoiceUiKit.TrackBg, true, true);
         track.rectTransform.Anchor(new Vector2(0.5f, 0f), new Vector2(0.5f, 1f), new Vector2(0.5f, 0.5f));
         track.rectTransform.sizeDelta = new Vector2(4f, -4f);
@@ -394,8 +410,8 @@ public static class VoiceVolumeMenu
         }
         float trackHeight = Mathf.Max(1f, _scrollbarRoot.rect.height);
         float thumbHeight = VoiceSettingsScrollPolicy.ThumbHeight(
-            trackHeight, _shell.PaneClip.rect.height, _contentHeight, 40f);
-        _scrollbarThumb.sizeDelta = new Vector2(20f, thumbHeight);
+            trackHeight, _shell.PaneClip.rect.height, _contentHeight, 72f);
+        _scrollbarThumb.sizeDelta = new Vector2(ScrollbarWidth, thumbHeight);
         _scrollbarThumb.anchoredPosition = new Vector2(0f,
             -VoiceSettingsScrollPolicy.ThumbTopFromScroll(_scroll, maxScroll, trackHeight, thumbHeight));
         if (_scrollbarThumbImage != null)
@@ -407,12 +423,19 @@ public static class VoiceVolumeMenu
     private static bool HandleScroll()
     {
         if (_shell == null || _scrollbarRoot == null || _scrollbarThumb == null) return false;
-        if (!Input.GetMouseButton(0)) _scrollbarDragging = false;
+        if (!VoiceUiKit.PointerHeld) _scrollbarDragging = false;
+#if ANDROID
+        if (VoiceUiKit.ScrollTouch(_shell.PaneClip, ref _scroll, MaxScroll()))
+        {
+            _smoothScroll.Cancel(_scroll);
+            return true;
+        }
+#endif
         bool consumed = _scrollbarDragging;
         bool insideClip = VoiceUiKit.Contains(_shell.PaneClip);
         if (MaxScroll() > 0f && _activeRow == null && PointerReachesList(insideClip, _scrollbarDragging))
         {
-            if (insideClip && Input.GetMouseButtonDown(0) && VoiceUiKit.Contains(_scrollbarRoot)
+            if (insideClip && VoiceUiKit.PointerDown && VoiceUiKit.Contains(_scrollbarRoot)
                 && VoiceUiKit.LocalPoint(_scrollbarRoot, out var down))
             {
                 float fromTop = _scrollbarRoot.rect.yMax - down.y;
@@ -433,7 +456,6 @@ public static class VoiceVolumeMenu
             else if (insideClip)
                 _smoothScroll.Scroll(_scroll, -Input.mouseScrollDelta.y * RowH, MaxScroll());
         }
-        ApplyScroll();
         return consumed;
     }
 
@@ -446,15 +468,48 @@ public static class VoiceVolumeMenu
         _scrollbarDragOffset = 0f;
     }
 
+    private static void HandleKeyboard()
+    {
+        if (_shell == null || _players == null || _players.Count == 0) return;
+        float height = _shell.PaneClip.rect.height;
+        int page = Mathf.Max(1, Mathf.FloorToInt((height - 2f * TopPad) / RowH));
+        int first = Mathf.CeilToInt(_scroll / RowH);
+        int index;
+        if (Input.GetKeyDown(KeyCode.Home)) index = 0;
+        else if (Input.GetKeyDown(KeyCode.End)) index = _players.Count - 1;
+        else if (Input.GetKeyDown(KeyCode.DownArrow)) index = _focusedIndex < 0 ? first : _focusedIndex + 1;
+        else if (Input.GetKeyDown(KeyCode.UpArrow)) index = _focusedIndex < 0 ? first + page - 1 : _focusedIndex - 1;
+        else if (Input.GetKeyDown(KeyCode.PageDown)) index = (_focusedIndex < 0 ? first : _focusedIndex) + page;
+        else if (Input.GetKeyDown(KeyCode.PageUp)) index = (_focusedIndex < 0 ? first : _focusedIndex) - page;
+        else
+        {
+            if (_focusedIndex < 0) return;
+            var player = _players[_focusedIndex];
+            float volume;
+            if (Input.GetKeyDown(KeyCode.RightArrow)) volume = Mathf.Min(VMax, player.Volume + 0.05f);
+            else if (Input.GetKeyDown(KeyCode.LeftArrow)) volume = Mathf.Max(VMin, player.Volume - 0.05f);
+            else if (Input.GetKeyDown(KeyCode.Backspace)) volume = 1f;
+            else return;
+            if (!Mathf.Approximately(volume, player.Volume))
+                player.Volume = ApplyVolume(player, volume, persist: true);
+            return;
+        }
+
+        _focusedIndex = Mathf.Clamp(index, 0, _players.Count - 1);
+        if (_description != null) _description.text = KeyHint;
+        float top = _focusedIndex * RowH;
+        _scroll = Mathf.Clamp(_scroll, top + RowH + 2f * TopPad - height, top);
+    }
+
     private static void HandleInput(bool pointerConsumed)
     {
-        if (!Input.GetMouseButton(0))
+        if (!VoiceUiKit.PointerHeld)
         {
             if (_activeRow != null) { _activeRow.OnMouseUp(); _activeRow = null; }
             return;
         }
         if (_shell == null) return;
-        if (Input.GetMouseButtonDown(0))
+        if (VoiceUiKit.RowDown)
         {
             if (pointerConsumed || !PointerReachesList(VoiceUiKit.Contains(_shell.PaneClip), dragActive: false)) return;
             for (int i = 0; i < _rows.Count; i++) _rows[i].OnMouseDown();
@@ -504,7 +559,10 @@ public static class VoiceVolumeMenu
         return v;
     }
 
-    private record PlayerEntry(byte PlayerId, string Name);
+    private record PlayerEntry(byte PlayerId, string Name)
+    {
+        internal float Volume;
+    }
 
     private static float GetSavedVolume(PlayerEntry entry)
         => TryGetSavedVolume(entry.Name, out float volume) ? volume : 1f;

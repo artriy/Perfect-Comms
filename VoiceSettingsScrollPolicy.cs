@@ -99,6 +99,12 @@ internal static class VoiceSettingsScrollPolicy
 
         internal float Target => _target;
 
+        internal void Cancel(float current)
+        {
+            _shown = _target = current;
+            _velocity = 0f;
+        }
+
         internal void Scroll(float current, float delta, float maxScroll)
         {
             Sync(current);

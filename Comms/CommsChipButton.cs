@@ -7,14 +7,26 @@ namespace VoiceChatPlugin.VoiceChat;
 
 internal sealed class CommsChipButton
 {
-    private const float Width = 320f;
+#if ANDROID
+    private const float Width = 364f;
+    private const float Height = 92f;
+    private const float LabelSize = 28f;
+    private const float EyebrowSize = 21f;
+#else
+    private const float Width = 340f;
     private const float Height = 80f;
+    private const float LabelSize = 25f;
+    private const float EyebrowSize = 19f;
+#endif
 
     public GameObject? Root;
     private RectTransform? _rootRt;
-    private Image? _surface;
-    private Image? _border;
-    private TextMeshProUGUI? _label;
+    private Image _surface = null!;
+    private Image _border = null!;
+    private Image _chevron = null!;
+    private TextMeshProUGUI _label = null!;
+    private TextMeshProUGUI _eyebrow = null!;
+    private bool _highlighted;
 
     private Vector2 _position;
     private float _scale = 1f;
@@ -68,33 +80,33 @@ internal sealed class CommsChipButton
         logo.preserveAspect = true;
         logo.raycastTarget = false;
         logo.rectTransform.Anchor(new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f));
-        logo.rectTransform.sizeDelta = new Vector2(28f, 40f);
-        logo.rectTransform.anchoredPosition = new Vector2(16f, 0f);
+        logo.rectTransform.sizeDelta = new Vector2(40f, 40f);
+        logo.rectTransform.anchoredPosition = new Vector2(12f, 0f);
 
-        _label = VoiceUiKit.Text("Label", rt, labelText, 20f,
+        _label = VoiceUiKit.Text("Label", rt, labelText, LabelSize,
             VoiceUiKit.TextBright, TextAlignmentOptions.Left, FontStyles.Bold);
         _label.overflowMode = TextOverflowModes.Ellipsis;
         _label.rectTransform.Anchor(new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f));
-        _label.rectTransform.sizeDelta = new Vector2(224f, 28f);
-        _label.rectTransform.anchoredPosition = new Vector2(60f, 12f);
+        _label.enableAutoSizing = true;
+        _label.fontSizeMax = LabelSize;
+        _label.fontSizeMin = LabelSize - 4f;
+        _label.rectTransform.sizeDelta = new Vector2(Width - 92f, 36f);
+        _label.rectTransform.anchoredPosition = new Vector2(60f, 14f);
 
-        var eyebrow = VoiceUiKit.Text("Eyebrow", rt, eyebrowText, 12f,
+        _eyebrow = VoiceUiKit.Text("Eyebrow", rt, eyebrowText, EyebrowSize,
             VoiceUiKit.TextMuted, TextAlignmentOptions.Left);
-        eyebrow.overflowMode = TextOverflowModes.Ellipsis;
-        eyebrow.rectTransform.Anchor(new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f));
-        eyebrow.rectTransform.sizeDelta = new Vector2(224f, 20f);
-        eyebrow.rectTransform.anchoredPosition = new Vector2(60f, -16f);
+        _eyebrow.overflowMode = TextOverflowModes.Ellipsis;
+        _eyebrow.rectTransform.Anchor(new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f));
+        _eyebrow.enableAutoSizing = true;
+        _eyebrow.fontSizeMax = EyebrowSize;
+        _eyebrow.fontSizeMin = EyebrowSize - 2f;
+        _eyebrow.rectTransform.sizeDelta = new Vector2(Width - 92f, 28f);
+        _eyebrow.rectTransform.anchoredPosition = new Vector2(60f, -17f);
 
-        var chevronTop = VoiceUiKit.Panel("ChevronTop", rt, VoiceUiKit.TextMuted, false);
-        chevronTop.rectTransform.Anchor(new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(0.5f, 0.5f));
-        chevronTop.rectTransform.sizeDelta = new Vector2(8f, 2f);
-        chevronTop.rectTransform.anchoredPosition = new Vector2(-21f, 2.5f);
-        chevronTop.rectTransform.localEulerAngles = new Vector3(0f, 0f, -45f);
-        var chevronBottom = VoiceUiKit.Panel("ChevronBottom", rt, VoiceUiKit.TextMuted, false);
-        chevronBottom.rectTransform.Anchor(new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(0.5f, 0.5f));
-        chevronBottom.rectTransform.sizeDelta = new Vector2(8f, 2f);
-        chevronBottom.rectTransform.anchoredPosition = new Vector2(-21f, -2.5f);
-        chevronBottom.rectTransform.localEulerAngles = new Vector3(0f, 0f, 45f);
+        _chevron = VoiceUiKit.ChevronIcon(rt, false, 22f, VoiceUiKit.TextMuted);
+        _chevron.rectTransform.Anchor(new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(0.5f, 0.5f));
+        _chevron.rectTransform.anchoredPosition = new Vector2(-18f, 0f);
+        _highlighted = false;
 
         ApplyLayout();
         Root.SetActive(false);
@@ -102,7 +114,7 @@ internal sealed class CommsChipButton
 
     public void ShowWithPop()
     {
-        if (Root == null || !_menuAlive() || !_gate()) return;
+        if (Root == null || !_menuAlive() || !_gate() || VoiceUiKit.BlockGameInput) return;
         _appearT = 0f;
         _scale = 1f;
         _pressedLast = Input.GetMouseButton(0);
@@ -119,35 +131,40 @@ internal sealed class CommsChipButton
 
     public void Tick()
     {
-        bool held = Input.GetMouseButton(0);
-        if (Root == null || !Root.activeInHierarchy)
+        if (Root == null) return;
+        if (!_menuAlive() || !_gate() || VoiceUiKit.BlockGameInput)
         {
-            _pressedLast = held;
+            if (Root.activeSelf) Hide();
             return;
         }
-        if (!_menuAlive() || !_gate())
-        {
-            Hide();
-            return;
-        }
+        if (!Root.activeSelf) ShowWithPop();
+        if (!Root.activeInHierarchy) return;
 
-        if (_appearT < 1f) _appearT = Mathf.Min(1f, _appearT + Time.deltaTime / 0.16f);
+        bool held = Input.GetMouseButton(0);
+        if (_appearT < 1f) _appearT = Mathf.Min(1f, _appearT + Time.unscaledDeltaTime / 0.16f);
         ApplyLayout();
         bool over = CursorOver;
         bool press = over && held;
-        float blend = 1f - Mathf.Exp(-20f * Time.deltaTime);
-        if (_label != null)
-            _label.color = VoiceUiKit.Lerp(_label.color, over ? VoiceUiKit.Accent : VoiceUiKit.TextBright, blend);
-        if (_surface != null)
-            _surface.color = VoiceUiKit.Lerp(_surface.color, over ? VoiceUiKit.ControlBg : VoiceUiKit.PanelInner, blend);
-        if (_border != null)
-            _border.color = VoiceUiKit.Lerp(_border.color, over ? VoiceUiKit.AccentSoft : VoiceUiKit.Divider, blend);
+        float blend = 1f - Mathf.Exp(-20f * Time.unscaledDeltaTime);
+        if (_highlighted != over)
+        {
+            _highlighted = over;
+            _surface.color = over ? VoiceUiKit.Accent : VoiceUiKit.PanelInner;
+            _border.color = over ? VoiceUiKit.Accent : VoiceUiKit.Divider;
+            _label.color = over ? VoiceUiKit.OnAccent : VoiceUiKit.TextBright;
+            _eyebrow.color = _chevron.color = over ? VoiceUiKit.OnAccent : VoiceUiKit.TextMuted;
+        }
         _scale = Mathf.Lerp(_scale, press ? 0.985f : 1f, blend);
 
-        bool click = Input.GetMouseButtonDown(0) && over && !_pressedLast && Time.frameCount > _shownFrame;
-        _pressedLast = held || VoiceUiKit.AnyPanelOpen;
+        bool click = VoiceUiKit.PointerDown && over && !_pressedLast && Time.frameCount > _shownFrame;
+#if ANDROID
+        _pressedLast = _pressedLast && held;
+#else
+        _pressedLast = held;
+#endif
         if (click)
         {
+            VoiceUiKit.SwallowClick();
             try { _onClick(); }
             catch (Exception e) { VoiceDiagnostics.DebugWarning($"[PerfectComms] Chip click failed: {e.Message}"); }
         }

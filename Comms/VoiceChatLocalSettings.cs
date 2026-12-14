@@ -274,6 +274,8 @@ public class VoiceChatLocalSettings
 #endif
     public ConfigEntry<float> ButtonPositionX { get; }
     public ConfigEntry<float> ButtonPositionY { get; }
+    internal ConfigEntry<bool> CompactMode { get; }
+    internal ConfigEntry<float> ButtonOpacity { get; }
     public ConfigEntry<bool> ShowMuteDeafenStatusAlerts { get; }
     public ConfigEntry<bool> ShowVoiceConnectionStatus { get; }
     public ConfigEntry<bool> DisableVoiceControlsHud { get; }
@@ -294,6 +296,9 @@ public class VoiceChatLocalSettings
     public ConfigEntry<float> SpeakingBarX { get; }
     public ConfigEntry<float> SpeakingBarY { get; }
     public ConfigEntry<float> OverlayScale { get; }
+#if ANDROID
+    internal ConfigEntry<AndroidMenuSize> MenuSize { get; }
+#endif
 
     public ConfigEntry<bool> DebugVoiceStats { get; }
     public ConfigEntry<bool> MicCalibrationDiagnostics { get; }
@@ -592,13 +597,29 @@ public class VoiceChatLocalSettings
         };
 #endif
 
-        ButtonPositionX = config.Bind("UI", "ButtonPositionX", 0.99f,
+        ButtonPositionX = config.Bind("UI", "ButtonPositionX", VoiceHudLayout.DefaultX,
             new ConfigDescription("Horizontal position of voice buttons (0 = left edge, 1 = right edge)",
                 new AcceptableValueRange<float>(0f, 1f)));
 
-        ButtonPositionY = config.Bind("UI", "ButtonPositionY", 0.10f,
+        ButtonPositionY = config.Bind("UI", "ButtonPositionY", VoiceHudLayout.DefaultY,
             new ConfigDescription("Vertical position of voice buttons (0 = bottom, 1 = top)",
                 new AcceptableValueRange<float>(0f, 1f)));
+
+#if ANDROID
+        if (ButtonPositionX.Value == 0.99f && ButtonPositionY.Value == 0.10f &&
+            !SpeakingBarScalePolicy.ConfigTextContainsSetting(existingConfigText, "UI", "CompactMode"))
+        {
+            ButtonPositionX.Value = VoiceHudLayout.DefaultX;
+            ButtonPositionY.Value = VoiceHudLayout.DefaultY;
+        }
+#endif
+
+        CompactMode = config.Bind("UI", "CompactMode", false,
+            new ConfigDescription("Use a draggable microphone shortcut for voice actions instead of separate mute and deafen buttons."));
+
+        ButtonOpacity = config.Bind("UI", "ButtonOpacity", 0.75f,
+            new ConfigDescription("Opacity of idle voice controls. Active voice indicators stay visible.",
+                new AcceptableValueRange<float>(0.25f, 1f)));
 
         ShowMuteDeafenStatusAlerts = config.Bind("UI", "ShowMuteDeafenStatusAlerts", true,
             new ConfigDescription("Shows a small persistent HUD reminder while the microphone is muted or voice playback is deafened."));
@@ -676,6 +697,9 @@ public class VoiceChatLocalSettings
                 new AcceptableValueRange<float>(0.75f, 3.00f)));
 
 #if ANDROID
+        MenuSize = config.Bind("UI", "MenuSize", AndroidMenuSize.Standard,
+            new ConfigDescription("Changes the size of voice menus without moving your in-game buttons."));
+
         AutomaticMicGainEnabled = config.Bind("Audio", "AutomaticMicGainEnabled", true,
             new ConfigDescription("Raise quiet speech and turn down loud speech before applying Mic Volume."));
 
@@ -771,6 +795,22 @@ public class VoiceChatLocalSettings
         ApplySpeakingBarV4Migration(hadLegacySpeakingBarScale);
 
         VoiceDiagnostics.SetEnabled(DebugVoiceStats.Value);
+    }
+
+    internal void SaveButtonPosition(VoiceHudPoint point)
+    {
+        using var batch = PerfectCommsConfigStore.BeginBatch(_config);
+        ButtonPositionX.Value = point.X;
+        ButtonPositionY.Value = point.Y;
+        try
+        {
+            PerfectCommsConfigStore.Save(_config);
+        }
+        catch (Exception ex)
+        {
+            VoiceDiagnostics.DebugWarning($"[VC] Could not save voice control position: {ex.Message}");
+            VoiceChatHudState.ShowToastThreadSafe("Could not save the new button position.");
+        }
     }
 
     internal bool NeedsFirstRunSetup
@@ -1700,7 +1740,7 @@ public class VoiceChatLocalSettings
         }
         else if (configEntry == DisableVoiceControlsHud ||
                  configEntry == ButtonPositionX || configEntry == ButtonPositionY ||
-                 configEntry == VoiceControlsLayout)
+                 configEntry == VoiceControlsLayout || configEntry == CompactMode || configEntry == ButtonOpacity)
         {
             VoiceChatHudState.RefreshButtonLayout();
         }

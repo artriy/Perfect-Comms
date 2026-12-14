@@ -6,13 +6,13 @@ description: "Match-wide voice rules for lobby hosts, a live hearing strip for d
 
 The host sets match-wide voice rules; changes apply immediately, sync to every player, and are saved for later lobbies (settings file section `Host.VoiceChat`, location in [Uninstalling](/install#uninstalling)). Players keep their own devices, volumes, keybinds, and HUD.
 
-Open **Host voice settings** from the **Lobby-wide · Perfect Comms** chip on the lobby game-settings console, or press <kbd>F11</kbd> on desktop (host only). If the host role moves to another player, the panel closes and shows **Host voice settings closed: host changed**. Hover **?** for an option's in-game explanation. Indented rows depend on the row above.
+Open **Host voice settings** from the **Lobby-wide · Perfect Comms** chip on the lobby game-settings console, or press <kbd>F11</kbd> on desktop (host only). If the host role moves to another player, the panel closes and shows **Host voice settings closed: host changed**. Each rule has a short explanation. Hover or tap **?** for more detail. Indented rules depend on a setting above them.
 
 Tabs: **Proximity**, **Lobby**, **Voice rules**, **Team radio**, then one per installed mod with voice options under **Mod behaviour**.
 
 ## Proximity tab
 
-The controls below are the tab's first five settings: **Max Distance**, **Voice Falloff**, **Voice Occlusion**, **Walls Block Audio** and **Hear People in Vision Only**. Change a rule and the strip shows who you would hear, using the mod's own distance, falloff and wall rules.
+The controls below are the tab's first five settings: **Max distance**, **Voice falloff**, **Walls block audio**, **Wall effect** and **Visible players only**. Change a rule and the strip shows who you would hear. **Visible players only** can silence a player even if the wall effect would only muffle them.
 
 <HostProximity />
 
@@ -58,9 +58,9 @@ Ghost listening grants no replies to the living and no Team Radio access, and le
 | Setting | Default | Shown when | What it controls |
 | :--- | :---: | :--- | :--- |
 | **Team Radio** | On | Always | Private hold-to-talk channels for eligible teams and roles. |
-| **Team Radio - Impostors** | On | **Team Radio** is on | Impostor channel. |
-| **Team Radio - Usable in Meetings** | Off | **Team Radio** is on | Channels usable in meetings. |
-| **Team Radio - Usable in Tasks Phase** | On | **Team Radio** and **Team Radio - Usable in Meetings** are on | Channels usable during tasks; saved value applies while hidden. |
+| **Impostor radio** | On | **Team Radio** is on | Impostor channel. |
+| **Radio in meetings** | Off | **Team Radio** is on | Channels usable in meetings. |
+| **Radio during tasks** | On | **Team Radio** and **Radio in meetings** are on | Channels usable during tasks; saved value applies while hidden. |
 
 Controls: [Keybinds](/settings#keybinds-tab-desktop) on desktop, the Team Radio button on Android. Hosts can enable Vampires and Lovers in the [TOU MIRA tab](#tou-mira-tab). Other mods, such as [Endless Host Roles](/compatibility#endless-host-roles-ehr), add channels automatically without a settings tab.
 

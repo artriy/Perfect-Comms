@@ -69,6 +69,19 @@ public sealed class VoiceSettingsScrollPolicyTests
     }
 
     [Fact]
+    public void ClickingAMovingRowStopsTheWheelAtTheDisplayedPosition()
+    {
+        var scroller = new VoiceSettingsScrollPolicy.SmoothScroller();
+        scroller.Scroll(0f, 300f, 500f);
+        float displayed = scroller.Step(0f, 500f, 1f / 60f);
+        Assert.InRange(displayed, 1f, 299f);
+        scroller.Cancel(displayed);
+        Assert.Equal(displayed, scroller.Step(displayed, 500f, 1f / 60f));
+        scroller.Scroll(displayed, 100f, 500f);
+        Assert.Equal(displayed + 100f, scroller.Target);
+    }
+
+    [Fact]
     public void ThumbIsProportionalUntilItReachesItsMinimum()
     {
         Assert.Equal(200f, VoiceSettingsScrollPolicy.ThumbHeight(400f, 400f, 800f, 30f), 4);

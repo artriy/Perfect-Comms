@@ -1600,9 +1600,6 @@ internal static class CrewmateAvatarRenderer
         _cosmeticRemovalScratch.Clear();
     }
 
-    // Lifecycle reset hook (called at HudManager.Start). Cosmetics are placed at fixed offsets from the live outfit,
-    // so there is nothing there to clear; we only drop the rainbow color-id memo so a result that happened to resolve
-    // before Town of Us finished registering its colors can never stay stale into the next game.
     internal static void ClearCache()
     {
         RainbowColorIdCache.Clear();

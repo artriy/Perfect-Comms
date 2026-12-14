@@ -7,13 +7,20 @@ namespace VoiceChatPlugin.VoiceChat;
 
 public static class HostSettingsPanel
 {
-    private const float PanelW = 1180f;
-    private const float PanelH = 780f;
-    private const float PanelScale = 1f;
-    private const float RowH = 96f;
-    private const float TopPad = 8f;
-    private const float SectionH = 40f;
-    private const float GroupGap = 16f;
+#if ANDROID
+    private const float PanelW = 1460f;
+    private const float PanelH = 850f;
+    private const float RowH = 104f;
+    private const float NoticeSize = 32f;
+    private const float EmptySize = 30f;
+    private static readonly Dictionary<string, float> _scrollByCategory = new();
+#else
+    private const float PanelW = SpeakingBarLivePreviewWorkspacePolicy.SettingsWidth;
+    private const float PanelH = SpeakingBarLivePreviewWorkspacePolicy.SettingsHeight;
+    private const float RowH = 100f;
+    private const float NoticeSize = 32f;
+    private const float EmptySize = 28f;
+#endif
 
     private static readonly string[] BuiltInCategories =
         { "Proximity", "Lobby", "Voice rules", "Team radio" };
@@ -88,6 +95,10 @@ public static class HostSettingsPanel
         _shell.Group.alpha = 1f;
         _shell.Group.interactable = true;
         _shell.Group.blocksRaycasts = true;
+#if ANDROID
+        _scrollByCategory.Clear();
+        _selectedCategoryKey = null;
+#endif
         _scroll = 0f;
         _shell.PaneRoot.anchoredPosition = Vector2.zero;
         _animT = 0f;
@@ -114,8 +125,8 @@ public static class HostSettingsPanel
         {
             _hostNotice = true;
             var notice = VoiceUiKit.Text("HostOnly", _shell.PaneRoot,
-                "<b>Host only</b>\n<size=80%><color=#8C9CB2>You must be the lobby host to change these options.</color></size>",
-                26f, VoiceUiKit.TextPrimary, TMPro.TextAlignmentOptions.Center);
+                "Only the lobby host can change these settings.",
+                NoticeSize, VoiceUiKit.TextPrimary, TMPro.TextAlignmentOptions.Center);
             notice.enableWordWrapping = true;
             notice.rectTransform.Anchor(new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f));
             notice.rectTransform.sizeDelta = new Vector2(-60f, 160f);
@@ -210,146 +221,95 @@ public static class HostSettingsPanel
         CancelDrag();
         ClearChildren(_shell.PaneRoot);
         _rows.Clear();
-        if (resetScroll) _scroll = 0f;
-
         int category = _rail.Selected;
-        _selectedCategoryKey = CategoryKey(category, VoiceModRegistry.Tabs);
-        var holders = CollectVisible(category);
-        string title = category < BuiltInCategoryCount
-            ? BuiltInCategories[category]
-            : VoiceModRegistry.Tabs[category - BuiltInCategoryCount].Label;
-        string subtitle = category switch
+        string categoryKey = CategoryKey(category, VoiceModRegistry.Tabs);
+#if ANDROID
+        if (resetScroll)
         {
-            0 => "Set how distance, walls and vision shape nearby voice.",
-            1 => "Choose whether other players can discover this voice lobby.",
-            2 => "Set who can speak during tasks, meetings and after death.",
-            3 => "Choose when private team channels are available.",
-            _ => "Lobby-wide voice rules supplied by this mod."
-        };
-        _shell.SetPage(title, subtitle);
-
-        float y = -TopPad;
-        string? previousGroup = null;
-        RectTransform? group = null;
-        float groupTop = 0f;
-        float groupHeight = 0f;
+            if (_selectedCategoryKey != null) _scrollByCategory[_selectedCategoryKey] = _scroll;
+            _scrollByCategory.TryGetValue(categoryKey, out _scroll);
+        }
+#else
+        if (resetScroll) _scroll = 0f;
+#endif
+        _selectedCategoryKey = categoryKey;
+        var holders = CollectVisible(category);
+        float y = 0f;
         for (int i = 0; i < holders.Count; i++)
         {
             var holder = holders[i];
-            string heading = GroupFor(holder, category);
-            if (heading != previousGroup)
-            {
-                if (group != null)
-                {
-                    group.sizeDelta = new Vector2(-24f, groupHeight);
-                    y -= GroupGap;
-                }
-                VoiceUiKit.SectionHeader(heading, _shell.PaneRoot, heading,
-                    _shell.PaneWidth - 24f, y, SectionH);
-                y -= SectionH;
-                var frame = VoiceUiKit.Panel("RuleGroup", _shell.PaneRoot, VoiceUiKit.Divider);
-                group = frame.rectTransform;
-                group.Anchor(new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f));
-                group.anchoredPosition = new Vector2(-12f, y);
-                var fill = VoiceUiKit.Panel("Fill", frame.transform, VoiceUiKit.PanelInner);
-                fill.rectTransform.Anchor(Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f));
-                fill.rectTransform.offsetMin = Vector2.one;
-                fill.rectTransform.offsetMax = -Vector2.one;
-                groupTop = y;
-                groupHeight = 0f;
-                previousGroup = heading;
-            }
             float indent = DependencyIndent(holder);
-            var row = BuildRow(holder, group!, _shell.PaneWidth - 24f - indent, y - groupTop);
+            var (title, summary) = CaptionFor(holder);
+            var row = BuildRow(holder, title, _shell.PaneRoot, _shell.PaneWidth - indent, y);
             if (row != null)
             {
                 row.Root.sizeDelta = new Vector2(-indent, RowH);
-                row.Root.anchoredPosition = new Vector2(indent * 0.5f, y - groupTop);
-                row.ShowDescription(SummaryFor(holder), expanded: true);
+                row.Root.anchoredPosition = new Vector2(indent * 0.5f, y);
+                row.ShowDescription(summary);
                 _rows.Add(row);
             }
-            if (i < holders.Count - 1 && GroupFor(holders[i + 1], category) == heading)
-            {
-                var div = VoiceUiKit.Panel("Div", group!, VoiceUiKit.Divider, false);
-                div.rectTransform.Anchor(new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f));
-                div.rectTransform.sizeDelta = new Vector2(-20f, 1f);
-                div.rectTransform.anchoredPosition = new Vector2(0f, y - groupTop - RowH + 1f);
-            }
             y -= RowH;
-            groupHeight += RowH;
+            if (i == holders.Count - 1) continue;
+            var div = VoiceUiKit.Panel("Div", _shell.PaneRoot, VoiceUiKit.Divider, false);
+            div.rectTransform.Anchor(new Vector2(0f, 1f), Vector2.one, new Vector2(0.5f, 1f));
+            div.rectTransform.sizeDelta = new Vector2(-2f * VoiceUiKit.Row.EdgePad, 1.5f);
+            div.rectTransform.anchoredPosition = new Vector2(0f, y + 1f);
         }
-        if (group != null) group.sizeDelta = new Vector2(-24f, groupHeight);
         if (holders.Count == 0)
         {
             var empty = VoiceUiKit.Text("NoVisibleRules", _shell.PaneRoot,
                 "No rules available\n<size=80%>This category has no visible voice options right now.</size>",
-                22f, VoiceUiKit.TextMuted, TMPro.TextAlignmentOptions.Center);
+                EmptySize, VoiceUiKit.TextMuted, TMPro.TextAlignmentOptions.Center);
             empty.enableWordWrapping = true;
             empty.rectTransform.Anchor(new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f));
             empty.rectTransform.sizeDelta = new Vector2(-48f, 120f);
             empty.rectTransform.anchoredPosition = new Vector2(-12f, -48f);
             y = -176f;
         }
-        _contentHeight = -y + TopPad;
+        _contentHeight = -y;
         _scroll = Mathf.Clamp(_scroll, 0f, MaxScroll());
+        _smoothScroll.Cancel(_scroll);
         _shell.PaneRoot.anchoredPosition = new Vector2(0f, _scroll);
         UpdateScrollbarVisual();
         _visSignature = Signature(holders);
     }
 
-    private static VoiceUiKit.Row? BuildRow(OptionHolder holder, RectTransform parent, float paneW, float y)
+    private static VoiceUiKit.Row? BuildRow(OptionHolder holder, string title, RectTransform parent, float paneW, float y)
     {
         switch (holder)
         {
             case ToggleHolder t:
                 return new VoiceUiKit.ToggleRow(() => t.Value, v => t.Value = v)
-                    .Build(parent, t.Label, paneW, y, RowH, t.HelpText);
+                    .Build(parent, title, paneW, y, RowH, t.HelpText);
             case ModToggleHolder mt:
                 return new VoiceUiKit.ToggleRow(() => mt.Value, v => mt.Value = v)
-                    .Build(parent, mt.Label, paneW, y, RowH, mt.HelpText);
+                    .Build(parent, title, paneW, y, RowH, mt.HelpText);
             case EnumHolder e:
                 return new VoiceUiKit.StepperRow(
                     () => e.Value,
                     i => e.Value = i,
                     () => e.Labels.Length,
                     i => e.Labels[Mathf.Clamp(i, 0, e.Labels.Length - 1)])
-                    .Build(parent, e.Label, paneW, y, RowH, e.HelpText);
+                    .Build(parent, title, paneW, y, RowH, e.HelpText);
             case ModEnumHolder me:
                 return new VoiceUiKit.StepperRow(
                     () => me.Value,
                     i => me.Value = i,
                     () => me.Labels.Length,
                     i => me.Labels[Mathf.Clamp(i, 0, me.Labels.Length - 1)])
-                    .Build(parent, me.Label, paneW, y, RowH, me.HelpText);
+                    .Build(parent, title, paneW, y, RowH, me.HelpText);
             case NumberHolder n:
                 return new VoiceUiKit.SliderRow(
                     () => n.Value, v => n.Value = v, n.Min, n.Max,
                     v => v.ToString(n.Format, CultureInfo.InvariantCulture))
-                    .Build(parent, n.Label, paneW, y, RowH, n.HelpText);
+                    .Build(parent, title, paneW, y, RowH, n.HelpText);
             case ModNumberHolder mn:
                 return new VoiceUiKit.SliderRow(
                     () => mn.Value, v => mn.Value = v, mn.Min, mn.Max,
                     v => v.ToString(mn.Format, CultureInfo.InvariantCulture))
-                    .Build(parent, mn.Label, paneW, y, RowH, mn.HelpText);
+                    .Build(parent, title, paneW, y, RowH, mn.HelpText);
         }
         return null;
-    }
-
-    private static string GroupFor(OptionHolder holder, int category)
-    {
-        var g = VoiceChatGameOptions.Instance;
-        if (category == 0)
-            return holder == g.MaxChatDistance || holder == g.FalloffMode ? "Hearing range" : "Walls & vision";
-        if (category == 1) return "Lobby discovery";
-        if (category == 3)
-            return holder == g.TeamRadio || holder == g.TeamRadioImpostors ? "Private channels" : "When radio is available";
-        if (category >= BuiltInCategoryCount) return "Mod rules";
-        if (holder == g.GracePeriodEnabled || holder == g.GracePeriodSeconds) return "Meeting floor";
-        if (holder == g.OnlyMeetingOrLobby || holder == g.MeetingOnlyImpostorChat ||
-            holder == g.OnlyMeetingOrLobbyAffectsGhosts) return "Meetings & lobby";
-        if (holder == g.HearInVent || holder == g.VentPrivateChat) return "Vent privacy";
-        if (holder == g.CommsSabDisables) return "Communications sabotage";
-        return "Ghosts & impostors";
     }
 
     private static float DependencyIndent(OptionHolder holder)
@@ -361,39 +321,35 @@ public static class HostSettingsPanel
             holder == g.TeamRadioImpostors || holder == g.TeamRadioInMeetings ? 24f : 0f;
     }
 
-    private static string? SummaryFor(OptionHolder holder)
+    private static (string Title, string? Summary) CaptionFor(OptionHolder holder)
     {
         var g = VoiceChatGameOptions.Instance;
-        if (holder == g.PublicVoiceLobby) return "List this voice-enabled lobby in the Perfect Comms live directory.";
-        if (holder == g.MaxChatDistance) return "Maximum hearing distance during tasks.";
-        if (holder == g.FalloffMode) return "How voice fades toward the edge of hearing range.";
-        if (holder == g.OcclusionMode) return "How walls and lost line of sight affect nearby voices.";
-        if (holder == g.WallsBlockSound) return "Let map walls obstruct voice using the selected occlusion mode.";
-        if (holder == g.OnlyHearInSight) return "During tasks, hear only players inside your current vision range.";
-        if (holder == g.CameraCanHear) return "Hear nearby voices around the active security camera.";
-        if (holder == g.GracePeriodEnabled) return "Give the meeting caller an exclusive voice floor when a meeting starts.";
-        if (holder == g.GracePeriodSeconds) return "Duration of the meeting caller's exclusive voice floor.";
-        if (holder == g.OnlyMeetingOrLobby) return "Living players use normal voice only in meetings and lobbies.";
-        if (holder == g.OnlyMeetingOrLobbyAffectsGhosts) return "Apply the meetings-and-lobby restriction to dead players too.";
-        if (holder == g.MeetingOnlyImpostorChat)
-            return "During tasks, actual impostors speak globally to impostors, ghosts and spectators. Dead impostor replies need Across Death.";
-        if (holder == g.OnlyGhostsCanTalk) return "Restrict task-phase voice to dead players.";
-        if (holder == g.GhostsHearLivingDuringTasks)
-            return "During Tasks, ghosts hear nearby living speech despite task restrictions. Does not enable living-to-living speech.";
-        if (holder == g.GhostsHearEachOtherUnlimited) return "Dead players hear each other anywhere on the map.";
-        if (holder == g.ImpostorHearGhosts) return "Living impostors hear dead players when other ghost rules allow speech.";
-        if (holder == g.ImpostorsTalkAcrossDeath)
-            return "Dead impostors can reply to living impostors in task-phase impostor chat and radio. Crew ghosts and spectators only listen.";
-        if (holder == g.ImpostorsTalkAcrossDeathInMeetings)
-            return "Radio-held private meeting chat for living and dead actual impostors. Ghosts and spectators listen; living crew are excluded.";
-        if (holder == g.HearInVent) return "Allow nearby players to hear an impostor inside a vent.";
-        if (holder == g.VentPrivateChat) return "Keep vented speech private from players outside vents.";
-        if (holder == g.CommsSabDisables) return "Disable normal voice while Communications sabotage is active.";
-        if (holder == g.TeamRadio) return "Enable private hold-to-talk channels for eligible teams and roles.";
-        if (holder == g.TeamRadioImpostors) return "Enable the private impostor channel while Team Radio is on.";
-        if (holder == g.TeamRadioInMeetings) return "Allow eligible players to use team radio during meetings.";
-        if (holder == g.TeamRadioInTasks) return "Allow eligible players to use team radio during tasks.";
-        return null;
+        if (holder == g.PublicVoiceLobby) return ("Public voice lobby", "List this lobby in the Perfect Comms browser.");
+        if (holder == g.MaxChatDistance) return ("Max distance", "How far voices travel during tasks.");
+        if (holder == g.FalloffMode) return ("Voice falloff", "How voices fade as players move apart.");
+        if (holder == g.WallsBlockSound) return ("Walls block audio", "Apply the wall effect to nearby voices.");
+        if (holder == g.OcclusionMode) return ("Wall effect", "What you hear through walls and doors.");
+        if (holder == g.OnlyHearInSight) return ("Visible players only", "Only hear nearby players you can see.");
+        if (holder == g.CameraCanHear) return ("Hear through cameras", "Listen near the camera you're watching.");
+        if (holder == g.GracePeriodEnabled) return ("Meeting floor grace period", "Let the caller speak first without interruption.");
+        if (holder == g.GracePeriodSeconds) return ("Grace period seconds", "How long the caller speaks alone.");
+        if (holder == g.OnlyMeetingOrLobby) return ("Meetings/lobby only", "Mute living players during tasks.");
+        if (holder == g.OnlyMeetingOrLobbyAffectsGhosts) return ("Ghosts also meeting/lobby only", "Apply the same restriction to ghosts.");
+        if (holder == g.MeetingOnlyImpostorChat) return ("Meeting only - impostor chat", "Impostors can talk during tasks. Ghosts and spectators can listen.");
+        if (holder == g.OnlyGhostsCanTalk) return ("Only ghosts can talk/hear", "Limit voice chat to ghosts during tasks.");
+        if (holder == g.GhostsHearLivingDuringTasks) return ("Ghosts hear living during tasks", "Ghosts can hear nearby living players even when living chat is off.");
+        if (holder == g.GhostsHearEachOtherUnlimited) return ("Ghosts hear each other anywhere", "Remove the distance limit between ghosts.");
+        if (holder == g.ImpostorHearGhosts) return ("Impostors hear dead", "Living impostors can hear ghosts who can speak.");
+        if (holder == g.ImpostorsTalkAcrossDeath) return ("Impostors talk across death", "Dead impostors can reply in impostor chat and on the radio.");
+        if (holder == g.ImpostorsTalkAcrossDeathInMeetings) return ("Impostors talk across death in meetings", "Hold radio for impostor chat. Ghosts and spectators can listen.");
+        if (holder == g.HearInVent) return ("Hear impostors in vents", "Hear nearby impostors while they're in a vent.");
+        if (holder == g.VentPrivateChat) return ("Private talk in vents", "Only players in vents can hear vented players.");
+        if (holder == g.CommsSabDisables) return ("Comms sabotage disables voice", "Mute normal voice chat until Comms is fixed.");
+        if (holder == g.TeamRadio) return ("Team radio", "Allow private channels for teams and roles.");
+        if (holder == g.TeamRadioImpostors) return ("Impostor radio", "Give impostors a private channel.");
+        if (holder == g.TeamRadioInMeetings) return ("Radio in meetings", "Allow team radio during meetings.");
+        if (holder == g.TeamRadioInTasks) return ("Radio during tasks", "Allow team radio outside meetings.");
+        return (holder.Label, null);
     }
 
     private static List<OptionHolder> CollectVisible(int cat)
@@ -412,7 +368,7 @@ public static class HostSettingsPanel
         {
             0 => new List<OptionHolder>
             {
-                g.MaxChatDistance, g.FalloffMode, g.OcclusionMode, g.WallsBlockSound,
+                g.MaxChatDistance, g.FalloffMode, g.WallsBlockSound, g.OcclusionMode,
                 g.OnlyHearInSight, g.CameraCanHear
             },
             1 => new List<OptionHolder>
@@ -465,7 +421,7 @@ public static class HostSettingsPanel
             return;
         }
 
-        float dt = Time.deltaTime;
+        float dt = Time.unscaledDeltaTime;
         if (_animT < 1f)
             _animT = Mathf.Min(1f, _animT + dt / 0.22f);
         ApplyOpenAnim();
@@ -529,10 +485,14 @@ public static class HostSettingsPanel
     private static void ApplyOpenAnim()
     {
         if (_shell == null) return;
+#if ANDROID
+        float fit = VoiceUiKit.MobileFit(PanelW, PanelH);
+#else
         Rect canvas = VoiceUiKit.CanvasRect.rect;
-        float fit = Mathf.Min(PanelScale,
+        float fit = Mathf.Min(1f,
             Mathf.Min(Mathf.Max(0f, canvas.width - 64f) / PanelW,
                 Mathf.Max(0f, canvas.height - 64f) / PanelH));
+#endif
         float scale = fit * Mathf.Min(1f, VoiceUiKit.AppearScale(_animT));
         _shell.RootRect.localScale = new Vector3(scale, scale, 1f);
         _shell.SetLayoutOffset(Vector2.zero);
@@ -549,7 +509,7 @@ public static class HostSettingsPanel
         _scrollbarRoot.Anchor(new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0.5f, 0.5f));
         _scrollbarRoot.sizeDelta = new Vector2(18f, -16f);
         _scrollbarRoot.anchoredPosition = new Vector2(-9f, 0f);
-        var track = VoiceUiKit.Panel("ScrollbarTrack", _scrollbarRoot, new Color32(26, 39, 55, 205), true, true);
+        var track = VoiceUiKit.Panel("ScrollbarTrack", _scrollbarRoot, VoiceUiKit.ControlBg, true, true);
         track.rectTransform.Anchor(new Vector2(0.5f, 0f), new Vector2(0.5f, 1f), new Vector2(0.5f, 0.5f));
         track.rectTransform.sizeDelta = new Vector2(4f, -4f);
         _scrollbarThumb = VoiceUiKit.Rect("ScrollbarThumbHit", _scrollbarRoot);
@@ -565,7 +525,8 @@ public static class HostSettingsPanel
         if (_shell == null || _scrollbarRoot == null || _scrollbarThumb == null) return;
         float maxScroll = MaxScroll();
         bool visible = maxScroll > 0.5f;
-        _scrollbarRoot.gameObject.SetActive(visible);
+        if (_scrollbarRoot.gameObject.activeSelf != visible)
+            _scrollbarRoot.gameObject.SetActive(visible);
         if (!visible)
         {
             _scrollbarDragging = false;
@@ -586,10 +547,17 @@ public static class HostSettingsPanel
     {
         if (_shell == null || _scrollbarRoot == null || _scrollbarThumb == null) return false;
         bool consumed = false;
-        if (!Input.GetMouseButton(0)) _scrollbarDragging = false;
+        if (!VoiceUiKit.PointerHeld) _scrollbarDragging = false;
+#if ANDROID
+        if (VoiceUiKit.ScrollTouch(_shell.PaneClip, ref _scroll, MaxScroll()))
+        {
+            _smoothScroll.Cancel(_scroll);
+            return true;
+        }
+#endif
         if (MaxScroll() > 0f && _activeRow == null)
         {
-            if (Input.GetMouseButtonDown(0) && VoiceUiKit.Contains(_scrollbarRoot) &&
+            if (VoiceUiKit.PointerDown && VoiceUiKit.Contains(_scrollbarRoot) &&
                 VoiceUiKit.LocalPoint(_scrollbarRoot, out var down))
             {
                 float fromTop = _scrollbarRoot.rect.yMax - down.y;
@@ -603,14 +571,16 @@ public static class HostSettingsPanel
                 _scroll = VoiceSettingsScrollPolicy.ScrollFromThumbTop(
                     _scrollbarRoot.rect.yMax - pointer.y - _scrollbarDragOffset,
                     MaxScroll(), _scrollbarRoot.rect.height, _scrollbarThumb.rect.height);
+                _smoothScroll.Cancel(_scroll);
                 consumed = true;
             }
             else if (VoiceUiKit.Contains(_shell.PaneClip))
-                _smoothScroll.Scroll(_scroll, -Input.mouseScrollDelta.y * RowH, MaxScroll());
+            {
+                if (VoiceUiKit.RowDown) _smoothScroll.Cancel(_scroll);
+                else if (Mathf.Abs(Input.mouseScrollDelta.y) > 0.01f)
+                    _smoothScroll.Scroll(_scroll, -Input.mouseScrollDelta.y * RowH, MaxScroll());
+            }
         }
-        _scroll = Mathf.Clamp(_scroll, 0f, MaxScroll());
-        _shell.PaneRoot.anchoredPosition = new Vector2(0f, _scroll);
-        UpdateScrollbarVisual();
         return consumed;
     }
 
@@ -634,28 +604,28 @@ public static class HostSettingsPanel
 
     private static void HandleInput(bool pointerConsumed)
     {
-        if (!Input.GetMouseButton(0))
+        if (!VoiceUiKit.PointerHeld)
         {
             if (_activeRow != null) { _activeRow.OnMouseUp(); _activeRow = null; }
             return;
         }
-        if (Input.GetMouseButtonDown(0))
+        if (VoiceUiKit.RowDown)
         {
             if (pointerConsumed) return;
             if (_shell == null || !VoiceUiKit.Contains(_shell.PaneClip)) return;
-            for (int i = 0; i < _rows.Count; i++) _rows[i].OnMouseDown();
-            _activeRow = FindDragging();
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                var row = _rows[i];
+                if (!VoiceUiKit.Contains(row.Root)) continue;
+                row.OnMouseDown();
+                if (row.IsDragging) _activeRow = row;
+                else if (VoiceUiKit.PointerDown) RefreshVisibilityIfChanged();
+                break;
+            }
         }
         else if (_activeRow != null)
         {
             _activeRow.OnMouseDrag();
         }
-    }
-
-    private static VoiceUiKit.Row? FindDragging()
-    {
-        for (int i = 0; i < _rows.Count; i++)
-            if (_rows[i].IsDragging) return _rows[i];
-        return null;
     }
 }

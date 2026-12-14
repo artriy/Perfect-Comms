@@ -50,7 +50,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Resources\**\*" Exclude="Resources\VoiceUi\SpaceGroteskSdf.bytes;Resources\VoiceUi\SpaceGroteskSdf.png" />
+    <EmbeddedResource Include="Resources\**\*" />
     <EmbeddedResource Include="LICENSE" LogicalName="Licenses.PerfectComms-LICENSE.txt" />
     <EmbeddedResource Include="Starlight\THIRD_PARTY_NOTICES.md" LogicalName="Licenses.THIRD_PARTY_NOTICES.md" />
     <EmbeddedResource Include="Starlight\licenses\SIPSorcery-LICENSE.md" LogicalName="Licenses.SIPSorcery-LICENSE.md" />

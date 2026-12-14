@@ -65,16 +65,29 @@ public static partial class VoiceChatHudState
     private static SpriteRenderer? _spkIconSr;
     private static SpriteRenderer[]? _micButtonSrs;
     private static SpriteRenderer[]? _spkButtonSrs;
-    private const float ButtonScale = 0.42f;
+#if !ANDROID
+    private const float ButtonScale = 0.35f;
+    private static float _buttonCanvasSize;
+#endif
     private const int ButtonSortOrder = 32760;
     private const int TooltipSortOrder = 32767;
+#if ANDROID
     private const float TooltipHalfWidth = 1.35f;
     private const float TooltipHalfHeight = 1.25f;
     private const float TooltipButtonGap = 0.35f;
     private const float TooltipViewportPadding = 0.02f;
+#else
+    private static int _tooltipRevision;
+    private static VoiceHudRect _hoverBounds;
+#endif
     private const float ButtonViewportDepth = 10f;
-    private static float _btnX = 0.99f;
-    private static float _btnY = 0.10f;
+    private static float _btnX = VoiceHudLayout.DefaultX;
+    private static float _btnY = VoiceHudLayout.DefaultY;
+    private static VoiceHudLayout _buttonLayout;
+    private static bool _compactMode;
+    private static float _buttonOpacity = 0.75f;
+    private static VoiceQuickActions? _quickActions;
+    internal static bool QuickActionsOwnPointer => _quickActions?.BlocksPointer == true;
     private static VoiceControlsLayout _controlsLayout = VoiceControlsLayout.Vertical;
     private static bool _voiceControlsHudEnabled = true;
     private static GameObject? _micTooltip;
@@ -252,6 +265,7 @@ public static partial class VoiceChatHudState
 
     internal static void EndVoiceSession()
     {
+        _quickActions?.Hide();
         _teamRadioHeld = false;
         _keyboardTeamRadioHeld = false;
         _teamRadioChannel = VoiceTeamRadioChannel.None;
@@ -271,6 +285,7 @@ public static partial class VoiceChatHudState
 
     internal static void ReleaseTransmitHoldsFailClosed(bool pushToMuteHeld)
     {
+        _quickActions?.Hide();
         bool changed = _teamRadioHeld || _pushToTalkHeld || _pushToMuteHeld != pushToMuteHeld;
         _teamRadioHeld = false;
         _keyboardTeamRadioHeld = false;
@@ -309,6 +324,9 @@ public static partial class VoiceChatHudState
         _btnX = settings.ButtonPositionX.Value;
         _btnY = settings.ButtonPositionY.Value;
         _controlsLayout = settings.VoiceControlsLayout.Value;
+        _compactMode = settings.CompactMode.Value;
+        _buttonOpacity = settings.ButtonOpacity.Value;
+        if (!_compactMode) _quickActions?.Hide();
         _voiceControlsHudEnabled = VoiceHudFeatureVisibility.Resolve(
             settings.DisableVoiceControlsHud.Value,
             settings.DisableSpeakingBar.Value).VoiceControlsHudVisible;
@@ -335,158 +353,44 @@ public static partial class VoiceChatHudState
 
         var cam = MainCamera();
         if (cam == null)
+        {
+            _buttonLayout = default;
+            HideVoiceControlsHud();
             return;
-        VoiceHudRect safe = NormalizedSafeViewportRect(cam);
-        VoiceHudPoint buttonAnchor = SafeViewportAnchor(safe, _btnX, _btnY);
-        var worldPt = cam.ViewportToWorldPoint(
-            new Vector3(buttonAnchor.X, buttonAnchor.Y, ButtonViewportDepth));
-
-        float scale = _overlayScale * ButtonScale;
-        float spacing = scale * 0.8f;
-        Vector3 micPos;
-        Vector3 spkPos;
-#if ANDROID
-        Vector3 radioPos;
-        bool radioInLayout = _radioTouchButtonObj != null && _radioTouchButtonObj.activeSelf;
-#endif
-        if (_controlsLayout == VoiceControlsLayout.Vertical)
-        {
-            micPos = new Vector3(worldPt.x, worldPt.y, -100f);
-            spkPos = new Vector3(worldPt.x, worldPt.y - spacing, -100f);
-#if ANDROID
-            radioPos = radioInLayout
-                ? new Vector3(worldPt.x, worldPt.y + spacing, -100f)
-                : micPos;
-#endif
         }
-        else
-        {
-            micPos = new Vector3(worldPt.x, worldPt.y, -100f);
-            spkPos = new Vector3(worldPt.x + spacing, worldPt.y, -100f);
+        var drag = _quickActions?.DragPosition;
 #if ANDROID
-            radioPos = radioInLayout
-                ? new Vector3(worldPt.x + spacing * 2f, worldPt.y, -100f)
-                : micPos;
-#endif
-        }
-
-#if ANDROID
-        ClampVoiceButtonViewportPositions(cam, ref micPos, ref spkPos, ref radioPos);
+        _buttonLayout = new VoiceHudLayout(VoiceHudLayout.SafePixels(cam), drag?.X ?? _btnX, drag?.Y ?? _btnY,
+            _controlsLayout, _overlayScale, AndroidRadioVisible, _compactMode, IsPushToTalkMode());
+        PositionAndroidButtons(cam, _micButtonObj, _spkButtonObj);
 #else
-        ClampVoiceButtonViewportPositions(cam, ref micPos, ref spkPos);
+        if (_compactMode)
+        {
+            if (_hoverBounds.Width > 0f) HideTooltips();
+            _buttonLayout = new VoiceHudLayout(VoiceHudLayout.SafePixels(cam), drag?.X ?? _btnX, drag?.Y ?? _btnY,
+                _controlsLayout, _overlayScale, false, compact: true);
+            return;
+        }
+        var mic = _micButtonObj.transform;
+        var speaker = _spkButtonObj.transform;
+        var scale = mic.lossyScale;
+        float worldHeight = 2f * cam.orthographicSize;
+        float pixelsX = cam.pixelWidth / (worldHeight * cam.aspect);
+        float pixelsY = cam.pixelHeight / worldHeight;
+        float spacing = _overlayScale * ButtonScale * 0.8f *
+            (_controlsLayout == VoiceControlsLayout.Vertical ? pixelsY : pixelsX);
+        _buttonLayout = new VoiceHudLayout(VoiceHudLayout.SafePixels(cam), _btnX, _btnY, _controlsLayout,
+            _buttonCanvasSize * Mathf.Abs(scale.x) * pixelsX,
+            _buttonCanvasSize * Mathf.Abs(scale.y) * pixelsY, spacing);
+        mic.position = WorldPosition(_buttonLayout.Mic);
+        speaker.position = WorldPosition(_buttonLayout.Speaker);
+
+        Vector3 WorldPosition(VoiceHudRect button)
+        {
+            var world = cam.ScreenToWorldPoint(new Vector3(button.CenterX, button.CenterY, ButtonViewportDepth));
+            return new Vector3(world.x, world.y, -100f);
+        }
 #endif
-
-        var parent = _micButtonObj.transform.parent;
-        if (parent != null)
-        {
-            _micButtonObj.transform.localPosition = parent.InverseTransformPoint(micPos);
-            _spkButtonObj.transform.localPosition = parent.InverseTransformPoint(spkPos);
-#if ANDROID
-            if (_radioTouchButtonObj != null)
-                _radioTouchButtonObj.transform.localPosition = parent.InverseTransformPoint(radioPos);
-#endif
-        }
-        else
-        {
-            _micButtonObj.transform.position = micPos;
-            _spkButtonObj.transform.position = spkPos;
-#if ANDROID
-            if (_radioTouchButtonObj != null)
-                _radioTouchButtonObj.transform.position = radioPos;
-#endif
-        }
-    }
-
-
-    private static void ClampVoiceButtonViewportPositions(
-        Camera cam,
-        ref Vector3 micPos,
-        ref Vector3 spkPos)
-    {
-        float minX = float.PositiveInfinity;
-        float maxX = float.NegativeInfinity;
-        float minY = float.PositiveInfinity;
-        float maxY = float.NegativeInfinity;
-        IncludeProposedButtonViewportBounds(
-            cam, _micButtonObj, _micButtonSrs, micPos, ref minX, ref maxX, ref minY, ref maxY);
-        IncludeProposedButtonViewportBounds(
-            cam, _spkButtonObj, _spkButtonSrs, spkPos, ref minX, ref maxX, ref minY, ref maxY);
-
-        var delta = ButtonGroupClampDelta(cam, minX, maxX, minY, maxY);
-        micPos += delta;
-        spkPos += delta;
-    }
-
-    private static void IncludeProposedButtonViewportBounds(
-        Camera cam,
-        GameObject? button,
-        SpriteRenderer[]? renderers,
-        Vector3 proposedPosition,
-        ref float minX,
-        ref float maxX,
-        ref float minY,
-        ref float maxY)
-    {
-        bool includedRenderer = false;
-        if (button != null && renderers != null)
-        {
-            var currentPosition = button.transform.position;
-            foreach (var renderer in renderers)
-            {
-                if (renderer == null || renderer.sprite == null) continue;
-                var bounds = renderer.bounds;
-                if (bounds.size.x <= 0f || bounds.size.y <= 0f) continue;
-
-                float worldMinX = proposedPosition.x + bounds.min.x - currentPosition.x;
-                float worldMaxX = proposedPosition.x + bounds.max.x - currentPosition.x;
-                float worldMinY = proposedPosition.y + bounds.min.y - currentPosition.y;
-                float worldMaxY = proposedPosition.y + bounds.max.y - currentPosition.y;
-                IncludeWorldRectViewportBounds(
-                    cam,
-                    worldMinX,
-                    worldMaxX,
-                    worldMinY,
-                    worldMaxY,
-                    proposedPosition.z,
-                    ref minX,
-                    ref maxX,
-                    ref minY,
-                    ref maxY);
-                includedRenderer = true;
-            }
-        }
-
-        if (!includedRenderer)
-        {
-            var viewport = cam.WorldToViewportPoint(proposedPosition);
-            IncludeViewportPoint(viewport, ref minX, ref maxX, ref minY, ref maxY);
-        }
-    }
-
-    private static void IncludeWorldRectViewportBounds(
-        Camera cam,
-        float worldMinX,
-        float worldMaxX,
-        float worldMinY,
-        float worldMaxY,
-        float worldZ,
-        ref float minX,
-        ref float maxX,
-        ref float minY,
-        ref float maxY)
-    {
-        IncludeViewportPoint(
-            cam.WorldToViewportPoint(new Vector3(worldMinX, worldMinY, worldZ)),
-            ref minX, ref maxX, ref minY, ref maxY);
-        IncludeViewportPoint(
-            cam.WorldToViewportPoint(new Vector3(worldMinX, worldMaxY, worldZ)),
-            ref minX, ref maxX, ref minY, ref maxY);
-        IncludeViewportPoint(
-            cam.WorldToViewportPoint(new Vector3(worldMaxX, worldMinY, worldZ)),
-            ref minX, ref maxX, ref minY, ref maxY);
-        IncludeViewportPoint(
-            cam.WorldToViewportPoint(new Vector3(worldMaxX, worldMaxY, worldZ)),
-            ref minX, ref maxX, ref minY, ref maxY);
     }
 
     private static void IncludeViewportPoint(
@@ -500,32 +404,6 @@ public static partial class VoiceChatHudState
         maxX = Mathf.Max(maxX, point.x);
         minY = Mathf.Min(minY, point.y);
         maxY = Mathf.Max(maxY, point.y);
-    }
-
-    private static Vector3 ButtonGroupClampDelta(
-        Camera cam,
-        float minX,
-        float maxX,
-        float minY,
-        float maxY)
-    {
-        if (float.IsInfinity(minX) || float.IsInfinity(maxX)
-            || float.IsInfinity(minY) || float.IsInfinity(maxY))
-            return Vector3.zero;
-
-        VoiceHudRect safe = NormalizedSafeViewportRect(cam);
-        VoiceHudPoint shift = CalculateViewportRectShift(
-            new VoiceHudRect(minX, minY, maxX - minX, maxY - minY), safe);
-        float shiftX = shift.X;
-        float shiftY = shift.Y;
-        if (Mathf.Approximately(shiftX, 0f) && Mathf.Approximately(shiftY, 0f))
-            return Vector3.zero;
-
-        var origin = cam.ViewportToWorldPoint(new Vector3(0f, 0f, ButtonViewportDepth));
-        var shifted = cam.ViewportToWorldPoint(new Vector3(shiftX, shiftY, ButtonViewportDepth));
-        var delta = shifted - origin;
-        delta.z = 0f;
-        return delta;
     }
 
     internal static float CalculateViewportShift(float min, float max, float minAllowed, float maxAllowed)
@@ -638,11 +516,14 @@ public static partial class VoiceChatHudState
             _ = Sprites.MicOff;
             _ = Sprites.SpkOn;
             _ = Sprites.SpkOff;
+#if ANDROID
+            _ = LoadControlSprite(AndroidRadioSprite);
+#endif
 
             // 2) If the HUD already exists, pre-instantiate both buttons and the tooltip objects
             //    under the real HUD root. If the HUD is not up yet, the per-frame path builds them.
             var hud = HudManager.Instance;
-            if (hud != null && hud.MapButton != null)
+            if (hud != null && PingTrackerPatch.HudReady(hud) && hud.MapButton != null)
             {
                 // EnsureHudButtons builds at most one button per call.
                 EnsureHudButtons(hud);
@@ -661,12 +542,10 @@ public static partial class VoiceChatHudState
     {
         _lastUpdateStep = "readiness.hud";
         var hud = HudManager.Instance;
-        if (hud == null)
+        if (hud == null || !PingTrackerPatch.HudReady(hud))
         {
             DestroyGhostListeningNotice();
-#if ANDROID
-            ReleaseAndroidTouchInput();
-#endif
+            HideVoiceControlsHud();
             ApplyAudioPolicy(VoiceChatRoom.Current?.CurrentSnapshot);
             _lastUpdateStep = "waiting.hud";
             return;
@@ -677,9 +556,7 @@ public static partial class VoiceChatHudState
         if (localPlayer == null)
         {
             DestroyGhostListeningNotice();
-#if ANDROID
-            ReleaseAndroidTouchInput();
-#endif
+            HideVoiceControlsHud();
             ApplyAudioPolicy(VoiceChatRoom.Current?.CurrentSnapshot);
             _lastUpdateStep = "waiting.local-player";
             return;
@@ -692,9 +569,7 @@ public static partial class VoiceChatHudState
         if (localPlayer.Data == null)
         {
             DestroyGhostListeningNotice();
-#if ANDROID
-            ReleaseAndroidTouchInput();
-#endif
+            HideVoiceControlsHud();
             ApplyAudioPolicy(VoiceChatRoom.Current?.CurrentSnapshot);
             _lastUpdateStep = "waiting.local-data";
             return;
@@ -704,9 +579,7 @@ public static partial class VoiceChatHudState
         if (hud.MapButton == null)
         {
             DestroyGhostListeningNotice();
-#if ANDROID
-            ReleaseAndroidTouchInput();
-#endif
+            HideVoiceControlsHud();
             ApplyAudioPolicy(VoiceChatRoom.Current?.CurrentSnapshot);
             _lastUpdateStep = "waiting.map-button";
             return;
@@ -742,6 +615,15 @@ public static partial class VoiceChatHudState
         ApplyMicState();
         _lastUpdateStep = "button-visibility";
         UpdateHudButtonsVisibility();
+        if (_compactMode && _voiceControlsHudEnabled && _buttonLayout.Launcher.Width > 0f &&
+            _micButtonObj != null && _spkButtonObj != null && !VoiceUiKit.BlockGameInput &&
+            !VoiceChatPatches.ShouldSuppressVoiceInput() && Minigame.Instance == null &&
+            !VoiceOptionsMenuEntry.MenuOpen && !VoiceHostMenuEntry.MenuOpen)
+        {
+            _quickActions ??= new VoiceQuickActions();
+            _quickActions.Tick(_buttonLayout, IsPushToTalkMode(), _buttonOpacity);
+        }
+        else _quickActions?.Hide();
 #if ANDROID
         _lastUpdateStep = "touch-input";
         if (_voiceControlsHudEnabled)
@@ -807,7 +689,14 @@ public static partial class VoiceChatHudState
                 hideTooltipOnMouseOut: true,
                 out var button,
                 out var icon,
+#if ANDROID
+                out _micPlate,
+#endif
                 out var renderers);
+#if !ANDROID
+            var canvas = icon.sprite;
+            _buttonCanvasSize = canvas.rect.width / canvas.pixelsPerUnit;
+#endif
             _micButtonObj = obj;
             _micButton = button;
             _micIconSr = icon;
@@ -828,6 +717,9 @@ public static partial class VoiceChatHudState
                 hideTooltipOnMouseOut: true,
                 out var button,
                 out var icon,
+#if ANDROID
+                out _speakerPlate,
+#endif
                 out var renderers);
             _spkButtonObj = obj;
             _spkButton = button;
@@ -853,6 +745,9 @@ public static partial class VoiceChatHudState
         bool hideTooltipOnMouseOut,
         out PassiveButton button,
         out SpriteRenderer icon,
+#if ANDROID
+        out SpriteRenderer plate,
+#endif
         out SpriteRenderer[]? renderers)
     {
         GameObject? created = null;
@@ -869,7 +764,11 @@ public static partial class VoiceChatHudState
                 throw new InvalidOperationException($"HUD MapButton clone failed while creating {diagnosticName}");
 
             created.name = objectName;
+#if ANDROID
+            created.SetActive(false);
+#else
             created.transform.localScale = Vector3.one * (_overlayScale * ButtonScale);
+#endif
 
             _lastUpdateStep = $"buttons.{diagnosticName}.clear-background";
             ClearButtonBG(created);
@@ -892,6 +791,9 @@ public static partial class VoiceChatHudState
                 button.OnMouseOut.AddListener((Action)HideTooltips);
 
             _lastUpdateStep = $"buttons.{diagnosticName}.sorting";
+#if ANDROID
+            plate = CreateAndroidTouchSurface(created, button);
+#endif
             renderers = null;
             KeepButtonOnTop(created, ref renderers);
             return created;
@@ -954,10 +856,11 @@ public static partial class VoiceChatHudState
 
     private static void HideVoiceControlsHud()
     {
-        _micButtonObj?.SetActive(false);
-        _spkButtonObj?.SetActive(false);
+        _quickActions?.Hide();
+        if (_micButtonObj != null) _micButtonObj.SetActive(false);
+        if (_spkButtonObj != null) _spkButtonObj.SetActive(false);
 #if ANDROID
-        _radioTouchButtonObj?.SetActive(false);
+        if (_radioTouchButtonObj != null) _radioTouchButtonObj.SetActive(false);
         ReleaseAndroidTouchInput();
 #endif
         HideTooltips();
@@ -973,14 +876,23 @@ public static partial class VoiceChatHudState
             return;
         }
 
-        _micButtonObj?.SetActive(true);
-        _spkButtonObj?.SetActive(true);
 #if ANDROID
+        if (_micButtonObj == null || _spkButtonObj == null)
+        {
+            HideVoiceControlsHud();
+            return;
+        }
+#endif
+        bool showMic = !_compactMode;
+#if ANDROID
+        showMic |= IsPushToTalkMode();
         UpdateAndroidRadioTouchButtonVisibility();
 #endif
+        if (_micButtonObj != null && _micButtonObj.activeSelf != showMic) _micButtonObj.SetActive(showMic);
+        if (_spkButtonObj != null && _spkButtonObj.activeSelf == _compactMode) _spkButtonObj.SetActive(!_compactMode);
         PositionButtons();
-        KeepButtonOnTop(_micButtonObj, ref _micButtonSrs);
-        KeepButtonOnTop(_spkButtonObj, ref _spkButtonSrs);
+        if (showMic) KeepButtonOnTop(_micButtonObj, ref _micButtonSrs);
+        if (!_compactMode) KeepButtonOnTop(_spkButtonObj, ref _spkButtonSrs);
 #if ANDROID
         KeepButtonOnTop(_radioTouchButtonObj, ref _radioTouchButtonSrs);
 #endif
@@ -990,6 +902,9 @@ public static partial class VoiceChatHudState
 
     private static void RefreshButtonVisuals()
     {
+#if ANDROID
+        bool talking = false;
+#endif
         // ── Mic button ────────────────────────────────────────────────────────
         if (_micButtonObj != null)
         {
@@ -1013,6 +928,9 @@ public static partial class VoiceChatHudState
             }
             else if (IsPushToTalkMode())
             {
+#if ANDROID
+                talking = _pushToTalkHeld;
+#endif
                 if (sr != null) { sr.sprite = _pushToTalkHeld ? Sprites.MicOn : Sprites.MicOff; sr.color = _pushToTalkHeld ? Color.white : new Color(0.13f, 0.83f, 0.93f); }
             }
             else
@@ -1034,7 +952,24 @@ public static partial class VoiceChatHudState
             }
         }
 #if ANDROID
-        RefreshAndroidRadioTouchButtonVisuals();
+        RefreshAndroidControlFeedback(talking);
+#else
+        if (!_compactMode && !_speakerMuted)
+        {
+            if (_spkIconSr != null) _spkIconSr.color = new Color(1f, 1f, 1f, _buttonOpacity);
+            if (_micIconSr != null && !_pushToTalkHeld && !_teamRadioHeld && !IsManualMuteActive())
+            {
+                var color = _micIconSr.color;
+                color.a = _buttonOpacity;
+                _micIconSr.color = color;
+            }
+        }
+        if (_tooltipRevision != _audioPolicyRevision)
+        {
+            _tooltipRevision = _audioPolicyRevision;
+            if (_sharedMicTooltipOwner == SharedMicTooltipOwner.Microphone) ShowMicTooltip();
+            else if (_spkTooltip?.activeSelf == true) ShowSpeakerTooltip();
+        }
 #endif
     }
     internal static void ApplyMicState()
@@ -1395,17 +1330,14 @@ public static partial class VoiceChatHudState
         RefreshButtonVisuals();
 #if ANDROID
         ShowCompactStatus(AndroidTeamRadioChannelStatus(next));
-#endif
         var tooltipOwner = ResolveSharedMicTooltipRefreshOwner(
             _micTooltip?.activeSelf == true,
             _sharedMicTooltipOwner);
-#if ANDROID
         if (tooltipOwner == SharedMicTooltipOwner.Radio)
             ShowRadioTooltip();
-        else
-#endif
-        if (tooltipOwner == SharedMicTooltipOwner.Microphone)
+        else if (tooltipOwner == SharedMicTooltipOwner.Microphone)
             ShowMicTooltip();
+#endif
     }
 
     internal static SharedMicTooltipOwner ResolveSharedMicTooltipRefreshOwner(
@@ -1546,17 +1478,23 @@ public static partial class VoiceChatHudState
     public static void ApplyOverlayScale(float scale)
     {
         _overlayScale = Mathf.Clamp(scale, 0.75f, 3.0f);
+#if !ANDROID
         if (_micButtonObj != null)
             _micButtonObj.transform.localScale = Vector3.one * (_overlayScale * ButtonScale);
         if (_spkButtonObj != null)
             _spkButtonObj.transform.localScale = Vector3.one * (_overlayScale * ButtonScale);
-#if ANDROID
-        ApplyAndroidRadioOverlayScale();
 #endif
         PositionButtons();
     }
     private static void DestroyButtons()
     {
+        if (_quickActions != null)
+        {
+            _quickActions.Hide();
+            if (_quickActions.Root != null) Object.Destroy(_quickActions.Root.gameObject);
+            _quickActions = null;
+        }
+        _buttonLayout = default;
 #if ANDROID
         DestroyAndroidTouchControls();
 #endif
@@ -1576,6 +1514,9 @@ public static partial class VoiceChatHudState
         BestEffortDestroy(ref _spkTooltip);
         _sharedMicTooltipOwner = SharedMicTooltipOwner.None;
         _micTooltipTmp = null; _spkTooltipTmp = null;
+#if !ANDROID
+        _hoverBounds = default;
+#endif
         // Drop the cached child-component arrays so a re-created tooltip re-caches fresh references.
         _micTooltipRenderers = null; _spkTooltipRenderers = null;
         _micTooltipTmps = null; _spkTooltipTmps = null;
@@ -1679,6 +1620,9 @@ public static partial class VoiceChatHudState
         string transient = Time.unscaledTime < _compactStatusExpiry ? _compactStatusMessage : string.Empty;
         if (transient.Length == 0 && _compactStatusMessage.Length != 0)
             _compactStatusMessage = "";
+#if ANDROID
+        if (_androidHoldStatus.Length != 0) transient = _androidHoldStatus;
+#endif
 
         string warning = VoiceHudWarnings.BuildWarning();
         if (warning.Length == 0)
@@ -1738,7 +1682,11 @@ public static partial class VoiceChatHudState
         textGo.transform.SetParent(go.transform, false);
         textGo.transform.localPosition = Vector3.zero;
         tmp = textGo.AddComponent<TextMeshPro>();
+#if ANDROID
+        tmp.fontSize = 1.6f;
+#else
         tmp.fontSize = 1.15f;
+#endif
         tmp.fontStyle = FontStyles.Bold;
         tmp.color = Color.white;
         tmp.alignment = TextAlignmentOptions.Center;
@@ -1753,50 +1701,38 @@ public static partial class VoiceChatHudState
         return go;
     }
 
+    private static VoiceHudRect ControlViewportBounds(Camera cam)
+    {
+        if (!_voiceControlsHudEnabled) return default;
+        var group = _buttonLayout.Group;
+        var menu = _quickActions?.Popup ?? default;
+#if !ANDROID
+        if (!_compactMode) menu = _hoverBounds;
+#endif
+        if (menu.Width > 0f)
+        {
+            float x = Mathf.Min(group.X, menu.X), y = Mathf.Min(group.Y, menu.Y);
+            group = new VoiceHudRect(x, y, Mathf.Max(group.XMax, menu.XMax) - x, Mathf.Max(group.YMax, menu.YMax) - y);
+        }
+        var screen = cam.pixelRect;
+        if (screen.width <= 0f || screen.height <= 0f) return default;
+        return new VoiceHudRect((group.X - screen.x) / screen.width, (group.Y - screen.y) / screen.height,
+            group.Width / screen.width, group.Height / screen.height);
+    }
+
     private static void PositionCompactStatus()
     {
         if (_compactStatusObj == null) return;
         var cam = MainCamera();
         if (cam == null) return;
 
-        float minX = float.PositiveInfinity;
-        float maxX = float.NegativeInfinity;
-        float minY = float.PositiveInfinity;
-        float maxY = float.NegativeInfinity;
         VoiceHudRect safe = NormalizedSafeViewportRect(cam);
-        VoiceHudPoint fallbackAnchor = SafeViewportAnchor(safe, _btnX, _btnY);
-        var fallback = cam.ViewportToWorldPoint(
-            new Vector3(fallbackAnchor.X, fallbackAnchor.Y, ButtonViewportDepth));
-        IncludeProposedButtonViewportBounds(
-            cam,
-            _micButtonObj,
-            _micButtonSrs,
-            _micButtonObj != null ? _micButtonObj.transform.position : fallback,
-            ref minX,
-            ref maxX,
-            ref minY,
-            ref maxY);
-        IncludeProposedButtonViewportBounds(
-            cam,
-            _spkButtonObj,
-            _spkButtonSrs,
-            _spkButtonObj != null ? _spkButtonObj.transform.position : fallback,
-            ref minX,
-            ref maxX,
-            ref minY,
-            ref maxY);
-#if ANDROID
-        if (_radioTouchButtonObj != null && _radioTouchButtonObj.activeInHierarchy)
-            IncludeProposedButtonViewportBounds(
-                cam,
-                _radioTouchButtonObj,
-                _radioTouchButtonSrs,
-                _radioTouchButtonObj.transform.position,
-                ref minX,
-                ref maxX,
-                ref minY,
-                ref maxY);
-#endif
+        var bounds = ControlViewportBounds(cam);
+        if (bounds.Width <= 0f)
+        {
+            var anchor = SafeViewportAnchor(safe, _btnX, _btnY);
+            bounds = new VoiceHudRect(anchor.X, anchor.Y, 0f, 0f);
+        }
 
         float statusMinX;
         float statusMaxX;
@@ -1812,11 +1748,11 @@ public static partial class VoiceChatHudState
             statusMaxY = center.y + CompactStatusFallbackHalfHeightViewport;
         }
 
-        float alignX = (minX + maxX - statusMinX - statusMaxX) * 0.5f;
-        bool placeAbove = (minY + maxY) * 0.5f <= safe.CenterY;
+        float alignX = bounds.CenterX - (statusMinX + statusMaxX) * 0.5f;
+        bool placeAbove = bounds.CenterY <= safe.CenterY;
         float alignY = placeAbove
-            ? maxY + CompactStatusViewportGap - statusMinY
-            : minY - CompactStatusViewportGap - statusMaxY;
+            ? bounds.YMax + CompactStatusViewportGap - statusMinY
+            : bounds.YMin - CompactStatusViewportGap - statusMaxY;
 
         float shiftedMinX = statusMinX + alignX;
         float shiftedMaxX = statusMaxX + alignX;
@@ -1835,6 +1771,16 @@ public static partial class VoiceChatHudState
             paddingY);
         float clampX = clamp.X;
         float clampY = clamp.Y;
+        if (shiftedMinY + clampY < bounds.YMax && shiftedMaxY + clampY > bounds.YMin)
+        {
+            float width = statusMaxX - statusMinX;
+            float height = statusMaxY - statusMinY;
+            if (TryPlaceGhostListeningNotice(safe, width, height, bounds, default, out var free))
+            {
+                clampX = free.X - shiftedMinX;
+                clampY = free.Y - shiftedMinY;
+            }
+        }
 
         var origin = cam.ViewportToWorldPoint(new Vector3(0f, 0f, ButtonViewportDepth));
         var shifted = cam.ViewportToWorldPoint(
@@ -1930,14 +1876,24 @@ public static partial class VoiceChatHudState
         textGo.transform.SetParent(go.transform, false);
         textGo.transform.localPosition = new Vector3(0f, 0f, -80f);
         tmp = textGo.AddComponent<TextMeshPro>();
-        tmp.fontSize = 1.5f; tmp.color = Color.white;
-        tmp.alignment = TextAlignmentOptions.Center;
-        tmp.enableWordWrapping = false;
+        tmp.fontSize = 1.5f;
+        tmp.color = Color.white;
         tmp.sortingLayerID = SortingLayer.NameToID(VCSorting.Layer);
         tmp.sortingOrder = TooltipSortOrder;
+#if ANDROID
+        tmp.alignment = TextAlignmentOptions.Center;
+        tmp.enableWordWrapping = false;
         tmp.rectTransform.sizeDelta = new Vector2(2.4f, 1.8f);
-        // Sorting is stamped by the EnsureTooltips KeepTooltipOnTop calls immediately after creation,
-        // which also populate the per-tooltip component caches; no need to stamp the unparented local here.
+#else
+        tmp.alignment = TextAlignmentOptions.Left;
+        tmp.enableWordWrapping = true;
+        tmp.overflowMode = TextOverflowModes.Ellipsis;
+        var panel = go.AddComponent<SpriteRenderer>();
+        panel.sprite = VoiceUiKit.Rounded();
+        panel.drawMode = SpriteDrawMode.Sliced;
+        panel.color = new Color32(25, 25, 26, 232);
+        textGo.transform.localScale = Vector3.one * 4f;
+#endif
         go.SetActive(false);
         return go;
     }
@@ -1946,10 +1902,12 @@ public static partial class VoiceChatHudState
     {
         if (_micTooltip == null || _micTooltipTmp == null || _micButtonObj == null) return;
 
+        _spkTooltip?.SetActive(false);
         _sharedMicTooltipOwner = SharedMicTooltipOwner.Microphone;
 
         var tab = VoiceSettings.Instance;
         bool pushToTalkMode = tab?.MicMode.Value == VoiceMicMode.PushToTalk;
+#if ANDROID
         string status = TryGetLocalTransmitBlockReason(out string transmitBlockReason)
             ? transmitBlockReason
             : _speakerMuted ? "Deafened"
@@ -1959,8 +1917,6 @@ public static partial class VoiceChatHudState
             : pushToTalkMode ? "Push To Talk"
             : "Active";
         string channel = TeamRadioDisplayName(NormalizeTeamRadioState());
-
-#if ANDROID
         bool radioVisible = _radioTouchButtonObj?.activeInHierarchy == true;
         _micTooltipTmp.text =
             "<b>Microphone</b>\n" +
@@ -1971,17 +1927,54 @@ public static partial class VoiceChatHudState
                 pushToTalkMode,
                 radioVisible);
 #else
-        string muteKey = VoiceChatKeybinds.ToggleMute.Label;
-        string radioKey = VoiceChatKeybinds.TeamRadio.Label;
-        string cycleKey = VoiceChatKeybinds.CycleTeamRadioChannel.Label;
-        _micTooltipTmp.text =
-            "<b>Microphone</b>\n" +
-            $"Status: {status}\n" +
-            $"Team Radio Channel: {channel}\n" +
-            $"Volume: {(int)((tab?.MicVolume.Value ?? 1f) * 100f)}%\n" +
-            (pushToTalkMode
-                ? $"Push To Talk active  |  Team Radio: {radioKey} (hold)  |  Cycle: {cycleKey}"
-                : $"Mute: {muteKey}  |  Team Radio: {radioKey} (hold)  |  Cycle: {cycleKey}");
+        string title;
+        string action;
+        if (TryGetLocalTransmitBlockReason(out var reason))
+        {
+            title = "Mic blocked";
+            action = reason;
+        }
+        else if (_speakerMuted)
+        {
+            title = "Mic paused";
+            action = "Undeafen to use your mic";
+        }
+        else if (_pushToMuteHeld && !_micMuted)
+        {
+            title = "Mic muted";
+            action = "Release to unmute";
+        }
+        else if (IsInTeamRadioMode())
+        {
+            title = "Team radio";
+            action = TeamRadioDisplayName(NormalizeTeamRadioState());
+        }
+        else
+        {
+            var audience = CurrentGhostMicrophoneAudience();
+            if (pushToTalkMode)
+            {
+                title = _pushToTalkHeld ? "Mic on" : "Push to talk";
+                var key = VoiceChatKeybinds.PushToTalk;
+                action = key.Value == KeyCode.None ? "No key bound" :
+                    _pushToTalkHeld ? "Release to mute" : $"Hold {key.Label} to talk";
+            }
+            else
+            {
+                title = _micMuted ? "Mic muted" : "Mic on";
+                action = ClickHint(_micMuted ? "Click to unmute" : "Click to mute", VoiceChatKeybinds.ToggleMute);
+            }
+            if (audience == GhostMicrophoneAudience.GhostsOnly) title = "Mic on: ghosts only";
+            if (!_micMuted && CanUseTeamRadioInput() && NormalizeTeamRadioState() is { IsActive: true } radio)
+            {
+                var hold = VoiceChatKeybinds.TeamRadio;
+                var cycle = VoiceChatKeybinds.CycleTeamRadioChannel;
+                action += $"\nRadio: {TeamRadioDisplayName(radio)}";
+                if (hold.Value != KeyCode.None) action += $"   Hold {hold.Label}";
+                if (cycle.Value != KeyCode.None) action += $"   Cycle: {cycle.Label}";
+            }
+        }
+        _micTooltipTmp.text = TooltipText(title, tab?.MicVolume.Value ?? 1f, action);
 #endif
 
         PositionNear(_micTooltip, _micTooltipTmp, _micButtonObj);
@@ -1993,22 +1986,21 @@ public static partial class VoiceChatHudState
     {
         if (_spkTooltip == null || _spkTooltipTmp == null || _spkButtonObj == null) return;
 
-        string status = _speakerMuted ? "Deafened" : "Active";
+        _micTooltip?.SetActive(false);
+        _sharedMicTooltipOwner = SharedMicTooltipOwner.None;
+
         var tab = VoiceSettings.Instance;
 #if ANDROID
+        string status = _speakerMuted ? "Deafened" : "Active";
         _spkTooltipTmp.text =
             "<b>Deafen</b>\n" +
             $"Status: {status}\n" +
             $"Volume: {(int)((tab?.MasterVolume.Value ?? 0f) * 100f)}%\n" +
             AndroidVoiceUiPolicy.SpeakerTooltipAction;
 #else
-        string hotkey = VoiceChatKeybinds.ToggleSpeaker.Label;
-        _spkTooltipTmp.text =
-            "<b>Deafen</b>\n" +
-            $"Status: {status}\n" +
-            $"Volume: {(int)((tab?.MasterVolume.Value ?? 0f) * 100f)}%\n" +
-            $"Hotkey: {hotkey}\n" +
-            "Mutes playback and pauses microphone transmission.";
+        _spkTooltipTmp.text = TooltipText(_speakerMuted ? "Deafened" : "Audio on",
+            tab?.MasterVolume.Value ?? 1f,
+            ClickHint(_speakerMuted ? "Click to undeafen" : "Mute audio and mic", VoiceChatKeybinds.ToggleSpeaker));
 #endif
 
         PositionNear(_spkTooltip, _spkTooltipTmp, _spkButtonObj);
@@ -2021,11 +2013,23 @@ public static partial class VoiceChatHudState
         _micTooltip?.SetActive(false);
         _spkTooltip?.SetActive(false);
         _sharedMicTooltipOwner = SharedMicTooltipOwner.None;
+#if !ANDROID
+        _hoverBounds = default;
+#endif
     }
+
+#if !ANDROID
+    private static string ClickHint(string action, VoiceKeybind key)
+        => key.Value == KeyCode.None ? action : $"{action}   [{key.Label}]";
+
+    private static string TooltipText(string title, float volume, string action)
+        => $"<b>{title}</b>   <color=#D4D4D2>Vol. {(int)(volume * 100f)}%</color>\n<size=92%><color=#E2E2E0><noparse>{action}</noparse></color></size>";
+#endif
 
     private static void PositionNear(GameObject tooltip, TextMeshPro text, GameObject btn)
     {
         var p = btn.transform.position;
+#if ANDROID
         var cam = MainCamera();
         if (cam == null)
         {
@@ -2048,6 +2052,31 @@ public static partial class VoiceChatHudState
         float paddingX = Mathf.Min(TooltipViewportPadding, safe.Width * 0.25f);
         float paddingY = Mathf.Min(TooltipViewportPadding, safe.Height * 0.25f);
         ShiftTextIntoSafeViewport(cam, tooltip, text, safe, paddingX, paddingY);
+#else
+        var cam = MainCamera();
+        if (cam == null || _buttonLayout.Group.Width <= 0f) return;
+
+        var safe = _buttonLayout.Safe;
+        float pixelsPerUnit = Mathf.Min(safe.Width, safe.Height) / 7.5f;
+        float textScale = text.transform.localScale.x;
+        float worldHeight = pixelsPerUnit * 2f * cam.orthographicSize / textScale;
+        var parentScale = tooltip.transform.parent.lossyScale;
+        tooltip.transform.localScale = new Vector3(
+            worldHeight * cam.aspect / (cam.pixelWidth * parentScale.x),
+            worldHeight / (cam.pixelHeight * parentScale.y), 1f);
+        text.rectTransform.sizeDelta = new Vector2(
+            Mathf.Min(3.2f, safe.Width * 0.38f / pixelsPerUnit), safe.Height * 0.75f / pixelsPerUnit);
+        tooltip.SetActive(true);
+        text.ForceMeshUpdate(ignoreActiveState: true, forceTextReparsing: true);
+        var bounds = text.textBounds;
+        var size = new Vector2(bounds.size.x + 0.24f, bounds.size.y + 0.16f);
+        tooltip.GetComponent<SpriteRenderer>().size = size * textScale;
+        text.transform.localPosition = new Vector3(-bounds.center.x * textScale, -bounds.center.y * textScale, -1f);
+        var button = btn == _micButtonObj ? _buttonLayout.Mic : _buttonLayout.Speaker;
+        _hoverBounds = _buttonLayout.Tooltip(button, size.x * pixelsPerUnit, size.y * pixelsPerUnit);
+        var world = cam.ScreenToWorldPoint(new Vector3(_hoverBounds.CenterX, _hoverBounds.CenterY, ButtonViewportDepth));
+        tooltip.transform.position = new Vector3(world.x, world.y, p.z - 1f);
+#endif
     }
 
     private static void KeepTooltipOnTop(
@@ -2073,7 +2102,7 @@ public static partial class VoiceChatHudState
         {
             if (renderer == null) continue;
             renderer.sortingLayerName = VCSorting.Layer;
-            renderer.sortingOrder = TooltipSortOrder;
+            renderer.sortingOrder = renderer.gameObject == tooltip ? TooltipSortOrder - 1 : TooltipSortOrder;
         }
     }
 
@@ -2192,6 +2221,9 @@ public static partial class VoiceChatHudState
         var go = new GameObject("VCIcon");
         go.transform.SetParent(parent.transform, false);
         go.transform.localPosition = Vector3.zero;
+#if ANDROID
+        go.transform.localScale = Vector3.one * VoiceHudLayout.FaceScale;
+#endif
         go.layer = parent.layer;
         var sr = go.AddComponent<SpriteRenderer>();
         sr.sprite = LoadControlSprite(resource);
@@ -2222,6 +2254,13 @@ public static partial class VoiceChatHudState
         {
             if (sr == null) continue;
             sr.sortingLayerName = VCSorting.Layer;
+#if ANDROID
+            if (sr == _micPlate || sr == _speakerPlate || sr == _radioPlate)
+            {
+                sr.sortingOrder = ButtonSortOrder - 1;
+                continue;
+            }
+#endif
             sr.sortingOrder = ButtonSortOrder;
         }
     }
@@ -2235,62 +2274,13 @@ public static partial class VoiceChatHudState
 
         var source = LoadSprite(path, highQuality: true);
         if (source == null) return null!;
-        try
-        {
-            var texture = source.texture;
-            texture.filterMode = FilterMode.Trilinear;
+        var texture = source.texture;
+        texture.filterMode = FilterMode.Trilinear;
 #if !STARLIGHT
-            texture.mipMapBias = 0f;
+        texture.mipMapBias = 0f;
 #endif
-            var pixels = texture.GetPixels32();
-            int minX = texture.width;
-            int minY = texture.height;
-            int maxX = -1;
-            int maxY = -1;
-            for (int y = 0; y < texture.height; y++)
-            {
-                int row = y * texture.width;
-                for (int x = 0; x < texture.width; x++)
-                {
-                    if (pixels[row + x].a == 0) continue;
-                    minX = Math.Min(minX, x);
-                    minY = Math.Min(minY, y);
-                    maxX = Math.Max(maxX, x);
-                    maxY = Math.Max(maxY, y);
-                }
-            }
-
-            if (maxX < minX || maxY < minY)
-            {
-                _controlSpriteCache[path] = source;
-                return source;
-            }
-
-            // Keep one transparent texel for bilinear filtering, while excluding the large
-            // decorative canvas margins from the edge-clamping footprint.
-            minX = Math.Max(0, minX - 1);
-            minY = Math.Max(0, minY - 1);
-            maxX = Math.Min(texture.width - 1, maxX + 1);
-            maxY = Math.Min(texture.height - 1, maxY + 1);
-            float width = maxX - minX + 1;
-            float height = maxY - minY + 1;
-            var rect = new Rect(minX, minY, width, height);
-            var originalPivot = source.rect.position + source.pivot;
-            var pivot = new Vector2(
-                (originalPivot.x - minX) / width,
-                (originalPivot.y - minY) / height);
-            var tight = Sprite.Create(texture, rect, pivot, source.pixelsPerUnit);
-            tight.hideFlags |= HideFlags.HideAndDontSave | HideFlags.DontSaveInEditor;
-            _controlSpriteCache[path] = tight;
-            return tight;
-        }
-        catch
-        {
-            // A non-readable replacement texture is still usable; it simply retains its full
-            // sprite rectangle for clamping.
-            _controlSpriteCache[path] = source;
-            return source;
-        }
+        _controlSpriteCache[path] = source;
+        return source;
     }
 
     public static Sprite LoadSprite(string path, bool highQuality = false)

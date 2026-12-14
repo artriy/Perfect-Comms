@@ -11,7 +11,7 @@ namespace VoiceChatPlugin.VoiceChat;
 /// Revision-gated, staged first-run setup. Fresh installs and upgrades use the exact same clean
 /// recommended draft; only Finish applies it, while Use existing settings preserves local values.
 /// </summary>
-internal static class VoiceFirstRunSetup
+internal static partial class VoiceFirstRunSetup
 {
     private const int AudioPage = 0;
     private const int ControlsPage = 1;
@@ -19,19 +19,22 @@ internal static class VoiceFirstRunSetup
     private const int ReadyPage = 3;
     private const int PageCount = 4;
 
-    private const float PanelWidth = 1060f;
-    private const float PanelHeight = 760f;
+#if !ANDROID
+    private const float PanelWidth = 1304f;
+    private const float PanelHeight = 888f;
     private const float FooterHeight = 80f;
+    private const float SummaryHeight = 148f;
+#endif
+    private const float SavedWidth = 856f;
+    private const float SavedHeight = 488f;
     private const float ContentTopY = -96f;
-    private const float HudPreviewScale = 1.15f;
+    private const float HudPreviewScale = 1.22f;
     private const float ShellClipInset = 16f;
     private const float ContentSideInset = 12f;
 
     private static readonly Color32 SetupSurfaceRaised = VoiceUiKit.PanelInner;
-    private static readonly Color32 SetupSurfaceHover = VoiceUiKit.ControlHover;
     private static readonly Color32 SetupBorder = VoiceUiKit.Divider;
     private static readonly Color32 SetupTextSecondary = VoiceUiKit.TextMuted;
-    private static readonly Color32 SetupTextTertiary = VoiceUiKit.TextFaint;
     private static readonly Color32 SetupSuccess = new(77, 225, 141, 255);
     private static readonly Color32 SetupWarning = new(245, 184, 68, 255);
 
@@ -55,24 +58,28 @@ internal static class VoiceFirstRunSetup
     private static readonly List<VoiceUiKit.ActionButton> PromptButtons = new();
     private static readonly List<HudPresetCard> HudCards = new();
 
+    private static TextMeshProUGUI? _microphoneStatus;
     private static TextMeshProUGUI? _outputStatus;
+#if ANDROID
     private static TextMeshProUGUI? _micModeHelpText;
+#endif
     private static TextMeshProUGUI? _hudDescriptionText;
     private static VoiceUiKit.ActionButton? _micTestButton;
     private static VoiceUiKit.ActionButton? _speakerTestButton;
     private static TextMeshProUGUI? _finishError;
     private static TextMeshProUGUI? _promptMessage;
-    private static VoiceUiKit.Row? _pushToTalkRow;
-    private static CanvasGroup? _pushToTalkGroup;
     private static bool _builtHudSpeakingBarHidden;
     private static bool _returnToReview;
 
     private static int _page;
     private static int _inputLockedUntilFrame;
+#if !ANDROID
+    private static readonly List<CanvasGroup> DeviceGroups = new();
     private static int _micListVersion;
     private static int _speakerListVersion;
-    private static SpeakingBarPreviewSettings? _hoveredHudSettings;
     private static string? _hoveredHudDescription;
+#endif
+    private static SpeakingBarPreviewSettings? _hoveredHudSettings;
     private static string _verifiedMicrophoneDevice = string.Empty;
     private static string _verifiedSpeakerDevice = string.Empty;
     private static float _appear;
@@ -86,8 +93,9 @@ internal static class VoiceFirstRunSetup
     private static bool _automaticAttemptedThisSession;
 
     internal static bool IsOpen => _shown && _shell != null && _shell.Root != null;
+    private static float LayoutWidth => _completed ? SavedWidth : PanelWidth;
     private static float ContentWidth => Mathf.Max(1f,
-        (_shell?.PaneWidth ?? PanelWidth) - ShellClipInset - ContentSideInset * 2f);
+        (_shell?.PaneWidth ?? PanelWidth) - (PanelWidth - LayoutWidth) - ShellClipInset - ContentSideInset * 2f);
 
     internal static bool ShouldDeferMainMenuPopups
     {
@@ -183,10 +191,10 @@ internal static class VoiceFirstRunSetup
                 backdrop: true,
                 guided: true);
             var clipMin = _shell.PaneClip.offsetMin;
-            _shell.PaneClip.offsetMin = new Vector2(clipMin.x, FooterHeight + 20f);
+            _shell.PaneClip.offsetMin = new Vector2(clipMin.x, FooterHeight + 12f);
 #if STARLIGHT
             VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight setup: building audio page");
-#else
+#elif !ANDROID
             EnsureHudPreview();
 #endif
             BuildPage();
@@ -223,7 +231,8 @@ internal static class VoiceFirstRunSetup
         // confirmation owns input.
         _audioPreview?.Tick();
         ApplyPresentation();
-        if (_closePrompt == null) _shell.TickHeader();
+        bool inputReady = Time.frameCount > _inputLockedUntilFrame;
+        if (_closePrompt == null && inputReady) _shell.TickHeader();
         if (!_shown || _shell == null) return;
 
         if (_closePrompt != null)
@@ -235,16 +244,34 @@ internal static class VoiceFirstRunSetup
                 float promptScale = Mathf.Lerp(0.96f, 1f, Smooth(_promptAppear));
                 _closePromptCard.localScale = new Vector3(promptScale, promptScale, 1f);
             }
-            if (Input.GetKeyDown(KeyCode.Escape)) HideClosePrompt();
+            if (inputReady && (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.Return)
+                || Input.GetKeyDown(KeyCode.KeypadEnter)))
+                HideClosePrompt();
             TickButtons(PromptButtons, dt);
             TickHudPreview(dt, render: false);
             return;
         }
 
-        if (!VoiceUiKit.RebindRow.IsCapturing && Input.GetKeyDown(KeyCode.Escape))
+        if (inputReady && !VoiceUiKit.RebindRow.ShouldSuppressKeybinds)
         {
-            RequestClose();
-            return;
+            if (Input.GetKeyDown(KeyCode.Escape))
+            {
+                if (_returnToReview) GoTo(ReadyPage);
+                else RequestClose();
+                return;
+            }
+            if (!_completed && (_page > AudioPage || _returnToReview) && Input.GetKeyDown(KeyCode.Backspace))
+            {
+                GoTo(_returnToReview ? ReadyPage : _page - 1);
+                return;
+            }
+            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))
+            {
+                if (_completed) CloseInternal(destroy: true);
+                else if (_page == ReadyPage) FinishSetup();
+                else GoTo(_returnToReview ? ReadyPage : _page + 1);
+                return;
+            }
         }
 
         if (_pageGroup != null && _pageRoot != null)
@@ -254,7 +281,7 @@ internal static class VoiceFirstRunSetup
             _pageRoot.anchoredPosition = new Vector2((1f - eased) * 14f, 0f);
         }
 
-        if (VoiceUiKit.RebindRow.IsCapturing && Input.GetMouseButtonDown(0) &&
+        if (VoiceUiKit.RebindRow.IsCapturing && VoiceUiKit.PointerDown &&
             PointerOverAnyButton(Buttons))
             VoiceUiKit.RebindRow.CancelCaptureForExternalPointer();
 
@@ -263,8 +290,20 @@ internal static class VoiceFirstRunSetup
         TickButtons(Buttons, dt);
 
         if (_page == AudioPage) TickAudioPage(dt);
-        else if (_page == ControlsPage) TickControlsPage();
+#if ANDROID
+        else if (_page == ControlsPage && _micModeHelpText != null)
+            _micModeHelpText.text = AndroidVoiceUiPolicy.MicModeHelp(_draft?.MicMode == VoiceMicMode.PushToTalk);
+#endif
         else if (_page == HudPage) TickHudCards(dt);
+#if !ANDROID
+        else if (!_completed && _page == ReadyPage)
+        {
+            VoiceChatLocalSettings.MaybeRefreshDeviceLists(resolveSavedIndices: false);
+            if (_micListVersion != VoiceChatLocalSettings.MicDeviceListVersion ||
+                _speakerListVersion != VoiceChatLocalSettings.SpkDeviceListVersion)
+                BuildPage();
+        }
+#endif
 
         TickHudPreview(dt, render: _page == HudPage && !_completed);
     }
@@ -283,18 +322,23 @@ internal static class VoiceFirstRunSetup
         Rows.Clear();
         Buttons.Clear();
         HudCards.Clear();
+        _microphoneStatus = null;
         _outputStatus = null;
+#if ANDROID
         _micModeHelpText = null;
+#endif
         _hudDescriptionText = null;
         _micLevelMeter = null;
         _micTestButton = null;
         _speakerTestButton = null;
         _finishError = null;
-        _pushToTalkRow = null;
-        _pushToTalkGroup = null;
         _hoveredHudSettings = null;
+#if !ANDROID
+        DeviceGroups.Clear();
         _hoveredHudDescription = null;
+#endif
 
+        _shell.RootRect.sizeDelta = new Vector2(LayoutWidth, _completed ? SavedHeight : PanelHeight);
         if (_chromeRoot != null)
         {
             _chromeRoot.gameObject.SetActive(false);
@@ -319,11 +363,11 @@ internal static class VoiceFirstRunSetup
         _pageAppear = 0f;
         _inputLockedUntilFrame = Time.frameCount + 1;
 
-        BuildStepProgress();
         if (_completed)
             BuildCompletedPage();
         else
         {
+            BuildStepProgress();
             switch (_page)
             {
                 case AudioPage: BuildAudioPage(); break;
@@ -339,47 +383,43 @@ internal static class VoiceFirstRunSetup
     {
         if (_chromeRoot == null) return;
         var progress = VoiceUiKit.Rect("SetupProgress", _chromeRoot);
-        PlaceTopLeft(progress, PanelWidth - 348f, -20f, 240f, 60f);
-        AddText(progress, _completed ? "Setup saved" : StepNames[_page], 18f,
+        const float progressWidth = 284f, rightInset = 124f, labelSize = 26f, countSize = 22f;
+        const float labelHeight = 36f, trackTop = 42f, trackHeight = 5f;
+        PlaceTopLeft(progress, PanelWidth - progressWidth - rightInset, -24f, progressWidth, 48f);
+        AddText(progress, StepNames[_page], labelSize,
             VoiceUiKit.TextBright, TextAlignmentOptions.Left, FontStyles.Bold,
-            Vector2.zero, new Vector2(174f, 28f));
-        AddText(progress, $"{(_completed ? PageCount : _page + 1)} / {PageCount}", 14f,
+            Vector2.zero, new Vector2(progressWidth - 66f, labelHeight));
+        AddText(progress, $"{_page + 1} / {PageCount}", countSize,
             SetupTextSecondary, TextAlignmentOptions.Right, FontStyles.Normal,
-            new Vector2(176f, 0f), new Vector2(64f, 28f));
+            new Vector2(progressWidth - 64f, 0f), new Vector2(64f, labelHeight));
         const float gap = 6f;
-        float width = (240f - gap * (PageCount - 1)) / PageCount;
+        float width = (progressWidth - gap * (PageCount - 1)) / PageCount;
         for (int i = 0; i < PageCount; i++)
         {
-            var track = VoiceUiKit.Panel("StepTrack", progress, VoiceUiKit.TrackBg, rounded: false);
-            PlaceTopLeft(track.rectTransform, i * (width + gap), -40f, width, 3f);
-            if (!_completed && i > _page) continue;
-            var accent = VoiceUiKit.Panel("StepProgress", track.transform, VoiceUiKit.Accent, true, true);
-            accent.rectTransform.Anchor(Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f));
-            accent.rectTransform.offsetMin = Vector2.zero;
-            accent.rectTransform.offsetMax = Vector2.zero;
+            var color = i <= _page ? VoiceUiKit.Accent : VoiceUiKit.TrackBg;
+            var track = VoiceUiKit.Panel("StepTrack", progress, color, rounded: false);
+            PlaceTopLeft(track.rectTransform, i * (width + gap), -trackTop, width, trackHeight);
         }
     }
 
 
+#if !ANDROID
+    private static void AddDeviceRow(VoiceUiKit.StepperRow row)
+    {
+        AddRow(row).ShowDescription();
+        DeviceGroups.Add(row.Root.gameObject.AddComponent<CanvasGroup>());
+    }
+
     private static void BuildAudioPage()
     {
         if (_pageRoot == null || _shell == null || _draft == null) return;
-        BuildPageHeading("Let's get you heard.", "Choose your devices first. Nothing changes until the final save.");
+        BuildPageHeading("Choose your audio devices", "Tests are optional. Nothing changes until you save.");
         VoiceChatLocalSettings.MaybeRefreshDeviceLists(resolveSavedIndices: false);
         _micListVersion = VoiceChatLocalSettings.MicDeviceListVersion;
         _speakerListVersion = VoiceChatLocalSettings.SpkDeviceListVersion;
         _audioPreview ??= new FirstRunAudioPreview();
 
-        float channelWidth = (ContentWidth - 32f) * 0.5f;
-        var input = VoiceUiKit.Rect("InputChannel", _pageRoot);
-        PlaceTopLeft(input, 0f, ContentTopY, channelWidth, 196f);
-        var output = VoiceUiKit.Rect("OutputChannel", _pageRoot);
-        PlaceTopLeft(output, channelWidth + 32f, ContentTopY, channelWidth, 196f);
-        AddText(input, "Your voice", 13f, VoiceUiKit.TextFaint, TextAlignmentOptions.Left,
-            FontStyles.Bold, new Vector2(22f, 0f), new Vector2(channelWidth - 44f, 22f));
-        AddText(output, "Your lobby", 13f, VoiceUiKit.TextFaint, TextAlignmentOptions.Left,
-            FontStyles.Bold, new Vector2(22f, 0f), new Vector2(channelWidth - 44f, 22f));
-        AddRow(new VoiceUiKit.StepperRow(
+        AddDeviceRow(new VoiceUiKit.StepperRow(
                 DraftMicrophoneIndexForUi,
                 i =>
                 {
@@ -392,12 +432,11 @@ internal static class VoiceFirstRunSetup
                     _audioPreview?.InvalidateMicrophoneVerification();
                     _audioPreview?.RestartForDeviceChange(_draft);
                 },
-                DraftMicrophoneCountForUi, DraftMicrophoneNameForUi,
-                compactFullWidth: true)
-            .Build(input, "Microphone", channelWidth, -30f, 86f,
-                "The microphone Perfect Comms captures."));
-        _micTestButton = AddButton(input, "Test mic", 154f, 44f,
-            22f, -136f, VoiceUiKit.ButtonKind.Secondary,
+                DraftMicrophoneCountForUi, DraftMicrophoneNameForUi)
+            .Build(_pageRoot, "Microphone", ContentWidth, ContentTopY, 104f,
+                "Choose which mic picks up your voice."));
+        _micTestButton = AddButton(_pageRoot, "Test mic", 220f, 52f,
+            22f, -222f, VoiceUiKit.ButtonKind.Secondary,
             () =>
             {
                 if (_audioPreview == null || _draft == null) return;
@@ -405,11 +444,13 @@ internal static class VoiceFirstRunSetup
                 else _audioPreview.StartMicrophone(_draft);
             },
             () => _audioPreview?.IsSpeakerTestBusy != true);
-        _micLevelMeter = new VoiceUiKit.LiveLevelMeter(
-            input, "MicLiveLevel", channelWidth - 222f, 8f, hideWhenInactive: true);
-        PlaceTopLeft(_micLevelMeter.Root, 198f, -154f, channelWidth - 222f, 8f);
+        _micLevelMeter = new VoiceUiKit.LiveLevelMeter(_pageRoot, "MicLiveLevel", 252f, 14f);
+        PlaceTopLeft(_micLevelMeter.Root, 266f, -241f, 252f, 14f);
+        _microphoneStatus = AddText(_pageRoot, _audioPreview.MicrophoneStatus, 23f, SetupTextSecondary,
+            TextAlignmentOptions.Left, FontStyles.Normal, new Vector2(542f, -202f),
+            new Vector2(ContentWidth - 564f, 92f), wrap: true);
 #if WINDOWS
-        AddRow(new VoiceUiKit.StepperRow(
+        AddDeviceRow(new VoiceUiKit.StepperRow(
                 DraftSpeakerIndexForUi,
                 i =>
                 {
@@ -420,185 +461,143 @@ internal static class VoiceFirstRunSetup
                     _verifiedSpeakerDevice = string.Empty;
                     _audioPreview?.InvalidateOutputVerification();
                 },
-                DraftSpeakerCountForUi, DraftSpeakerNameForUi,
-                compactFullWidth: true)
-            .Build(output, "Headphones or speakers", channelWidth, -30f, 86f,
-                "Where you hear other players."));
+                DraftSpeakerCountForUi, DraftSpeakerNameForUi)
+            .Build(_pageRoot, "Speakers or headphones", ContentWidth, -308f, 104f,
+                "Choose where you hear other players."));
 #else
-        BuildInlineNotice(output, 22f, -30f, channelWidth - 44f, 86f,
-            "Output follows your current Android audio route.", VoiceUiKit.Accent);
+        AddText(_pageRoot, "Speakers or headphones", 29f, VoiceUiKit.TextBright, TextAlignmentOptions.Left,
+            FontStyles.Bold, new Vector2(22f, -308f), new Vector2(ContentWidth - 44f, 104f));
 #endif
-        _speakerTestButton = AddButton(output, "Test output", 154f, 44f,
-            22f, -136f, VoiceUiKit.ButtonKind.Secondary,
+        _speakerTestButton = AddButton(_pageRoot, "Test output", 220f, 52f,
+            22f, -434f, VoiceUiKit.ButtonKind.Secondary,
             () => _audioPreview?.PlayTestSound(_draft),
             () => _audioPreview is { IsSpeakerTestBusy: false, IsMicrophoneTestStarting: false });
-        _outputStatus = AddText(_pageRoot, "Mic and output tests are optional", 16f,
-            SetupTextSecondary, TextAlignmentOptions.Left, FontStyles.Normal,
-            new Vector2(22f, -302f), new Vector2(ContentWidth - 44f, 42f), wrap: true);
-        var divider = VoiceUiKit.Panel("AudioDivider", _pageRoot, VoiceUiKit.Divider, rounded: false);
-        PlaceTopLeft(divider.rectTransform, 22f, -356f, ContentWidth - 44f, 1f);
+        _outputStatus = AddText(_pageRoot, _audioPreview.OutputStatus, 23f, SetupTextSecondary,
+            TextAlignmentOptions.Left, FontStyles.Normal, new Vector2(266f, -414f),
+            new Vector2(ContentWidth - 288f, 92f), wrap: true);
         AddRow(new VoiceUiKit.SliderRow(
                 () => _draft.MasterVolume, v => _draft.MasterVolume = v,
-                0.1f, 2f, v => $"{Mathf.RoundToInt(v * 100f)}%", stacked: true)
-            .Build(_pageRoot, "Voice playback volume", ContentWidth, -374f, 76f,
-                "Overall volume for other players."));
-        AddText(_pageRoot, "Tests are optional. You can change these choices later.", 14f,
-            SetupTextTertiary, TextAlignmentOptions.Left, FontStyles.Normal,
-            new Vector2(22f, -476f), new Vector2(ContentWidth - 44f, 24f));
+                0.1f, 2f, v => $"{Mathf.RoundToInt(v * 100f)}%")
+            .Build(_pageRoot, "Playback volume", ContentWidth, -522f, 112f,
+                "Adjust the volume of voices and the test sound."))
+            .ShowDescription();
     }
 
     private static void BuildControlsPage()
     {
         if (_pageRoot == null || _draft == null) return;
-        BuildPageHeading("Your voice, your controls.", "Pick a talk mode, then put the essentials within reach.");
-        string microphoneModeHelp =
-#if ANDROID
-            "Open Mic uses voice activation. Push To Talk sends only while you hold the microphone button.";
+#if WINDOWS
+        BuildPageHeading("Choose how you talk", "Select a shortcut, then press a key or combination. Backspace clears it.");
 #else
-            "Open Mic uses voice activation. Push To Talk only sends while its key is held.";
+        BuildPageHeading("Choose how you talk", "Set your mic mode and how you join each voice room.");
 #endif
-        AddRow(new VoiceUiKit.MicModeRow(
-                () => _draft.MicMode, mode => _draft.MicMode = mode)
-            .Build(_pageRoot, ContentWidth, ContentTopY, 64f, microphoneModeHelp));
-        _micModeHelpText = AddText(_pageRoot, "", 15f, SetupTextSecondary,
-            TextAlignmentOptions.Left, FontStyles.Normal,
-            new Vector2(22f, -164f), new Vector2(ContentWidth - 44f, 42f), wrap: true);
-        AddText(_pageRoot, "Joining & shortcuts", 13f, SetupTextSecondary,
+        AddRow(new VoiceUiKit.MicModeRow(() => _draft.MicMode, mode => _draft.MicMode = mode)
+            .Build(_pageRoot, ContentWidth, ContentTopY, 112f,
+                "Open Mic detects speech. Click the mic to mute. For Push to Talk, hold your shortcut."))
+            .ShowDescription();
+
+        float width = (ContentWidth - 24f) * 0.5f;
+        var startup = VoiceUiKit.Rect("Startup", _pageRoot);
+        PlaceTopLeft(startup, 0f, -218f, width, 438f);
+        AddText(startup, "Voice room defaults", 26f, VoiceUiKit.TextBright,
             TextAlignmentOptions.Left, FontStyles.Bold,
-            new Vector2(22f, -214f), new Vector2(ContentWidth - 44f, 22f));
-#if WINDOWS
-        float startupWidth = (ContentWidth - 32f) / 3f;
-#else
-        float startupWidth = (ContentWidth - 16f) * 0.5f;
-#endif
-        var muted = VoiceUiKit.Rect("StartMuted", _pageRoot);
-        PlaceTopLeft(muted, 0f, -238f, startupWidth, 58f);
+            new Vector2(22f, 0f), new Vector2(width - 44f, 44f));
         AddRow(new VoiceUiKit.ToggleRow(() => _draft.StartMuted, value => _draft.StartMuted = value)
-            .Build(muted, "Start muted", startupWidth, 0f, 58f,
-                "Join each voice room with your microphone muted.", stacked: true));
-        var deafened = VoiceUiKit.Rect("StartDeafened", _pageRoot);
-        PlaceTopLeft(deafened, startupWidth + 16f, -238f, startupWidth, 58f);
+            .Build(startup, "Start muted", width, -48f, 126f,
+                "Join muted in Open Mic mode."))
+            .ShowDescription();
         AddRow(new VoiceUiKit.ToggleRow(() => _draft.StartDeafened, value => _draft.StartDeafened = value)
-            .Build(deafened, "Start deafened", startupWidth, 0f, 58f,
-                "Join with playback muted and microphone transmission paused until you undeafen.", stacked: true));
+            .Build(startup, "Start deafened", width, -174f, 126f,
+                "Join with playback and your mic off. Click the speaker to undeafen."))
+            .ShowDescription("Join with playback and mic off.");
 #if WINDOWS
-        var chat = VoiceUiKit.Rect("ChatShortcuts", _pageRoot);
-        PlaceTopLeft(chat, (startupWidth + 16f) * 2f, -238f, startupWidth, 58f);
         AddRow(new VoiceUiKit.ToggleRow(
                 () => _draft.AllowKeybindsWhileChatOpen, value => _draft.AllowKeybindsWhileChatOpen = value)
-            .Build(chat, "Shortcuts in chat", startupWidth, 0f, 58f,
-                "Keeps shortcuts active while typing. Printable keys can also type into chat.", stacked: true));
-        AddText(_pageRoot, "Your shortcuts", 13f, SetupTextSecondary,
+            .Build(startup, "Shortcuts in chat", width, -300f, 126f,
+                "Keep shortcuts active while typing. Printable keys can also type into chat."))
+            .ShowDescription("Use voice shortcuts while typing in chat.");
+
+        var shortcuts = VoiceUiKit.Rect("Shortcuts", _pageRoot);
+        PlaceTopLeft(shortcuts, width + 24f, -218f, width, 438f);
+        AddText(shortcuts, "Keyboard shortcuts", 26f, VoiceUiKit.TextBright,
             TextAlignmentOptions.Left, FontStyles.Bold,
-            new Vector2(22f, -318f), new Vector2(ContentWidth - 44f, 22f));
-        float width = (ContentWidth - 32f) * 0.5f;
-        var left = VoiceUiKit.Rect("PrimaryShortcuts", _pageRoot);
-        PlaceTopLeft(left, 0f, -344f, width, 162f);
-        var right = VoiceUiKit.Rect("OtherShortcuts", _pageRoot);
-        PlaceTopLeft(right, width + 32f, -344f, width, 162f);
-        AddBindingRow(left, width, 0f, "Mute mic",
-            () => _draft.ToggleMute, value => _draft.ToggleMute = value, "Toggle microphone transmission.");
-        AddBindingRow(left, width, -54f, "Hold to mute",
+            new Vector2(22f, 0f), new Vector2(width - 44f, 44f));
+        AddBindingRow(shortcuts, width, -48f, "Mute mic",
+            () => _draft.ToggleMute, value => _draft.ToggleMute = value, "Toggle mute in Open Mic mode.");
+        AddBindingRow(shortcuts, width, -126f, "Hold to mute",
             () => _draft.PushToMute, value => _draft.PushToMute = value, "Mute only while held.");
-        _pushToTalkRow = AddBindingRow(left, width, -108f, "Push to talk",
-            () => _draft.PushToTalk, value => _draft.PushToTalk = value, "Required in Push To Talk mode.");
-        _pushToTalkGroup = _pushToTalkRow.Root.gameObject.AddComponent<CanvasGroup>();
-        AddBindingRow(right, width, 0f, "Deafen",
-            () => _draft.ToggleSpeaker, value => _draft.ToggleSpeaker = value, "Toggle playback and microphone pause.");
-        AddBindingRow(right, width, -54f, "Open voice menu",
-            () => _draft.OpenVoiceSettings, value => _draft.OpenVoiceSettings = value, null);
-        AddText(right, "Select a shortcut, then press a key or chord.", 14f, SetupTextTertiary,
-            TextAlignmentOptions.Left, FontStyles.Normal,
-            new Vector2(22f, -112f), new Vector2(width - 44f, 42f), wrap: true);
-#else
-        AddText(_pageRoot, "In-game touch controls", 13f, SetupTextSecondary,
-            TextAlignmentOptions.Left, FontStyles.Bold,
-            new Vector2(22f, -318f), new Vector2(ContentWidth - 44f, 22f));
-        float width = (ContentWidth - 32f) / 3f;
-        BuildTouchGuide(0f, width, VoiceUiBranding.Logo(), "Microphone", AndroidVoiceUiPolicy.MicrophoneControlHelp);
-        BuildTouchGuide(width + 16f, width, VoiceUiBranding.CategoryIcon(VoiceSettingsCategory.Audio),
-            "Team Radio", AndroidVoiceUiPolicy.TeamRadioControlHelp);
-        BuildTouchGuide((width + 16f) * 2f, width, VoiceUiBranding.CategoryIcon(VoiceSettingsCategory.Devices),
-            "Deafen", "Tap the speaker button to mute playback and pause microphone transmission.");
+        AddBindingRow(shortcuts, width, -204f, "Push to talk",
+            () => _draft.PushToTalk, value => _draft.PushToTalk = value, "Required in Push to Talk mode.");
+        AddBindingRow(shortcuts, width, -282f, "Deafen",
+            () => _draft.ToggleSpeaker, value => _draft.ToggleSpeaker = value, "Pause playback and your mic.");
+        AddBindingRow(shortcuts, width, -360f, "Open voice menu",
+            () => _draft.OpenVoiceSettings, value => _draft.OpenVoiceSettings = value, "Open your voice settings.");
 #endif
-        TickControlsPage();
     }
 
     private static void BuildHudPage()
     {
         if (_pageRoot == null || _draft == null) return;
-        _hudDescriptionText = BuildPageHeading("Make it yours.", "Preview a layout, then choose what's visible in game.");
-        EnsureHudPreview();
         _builtHudSpeakingBarHidden = _draft.HideSpeakingBar;
-        float previewWidth = SpeakingBarLivePreview.EmbeddedCardSize.x * HudPreviewScale;
-        float pickerX = 22f + previewWidth + 32f;
-        float pickerWidth = ContentWidth - pickerX - 22f;
-        var picker = VoiceUiKit.Rect("LayoutChoices", _pageRoot);
-        PlaceTopLeft(picker, pickerX, ContentTopY, pickerWidth, 302f);
-        picker.gameObject.AddComponent<CanvasGroup>().alpha = _draft.HideSpeakingBar ? 0.38f : 1f;
-        AddText(picker, "Layouts", 13f, SetupTextSecondary, TextAlignmentOptions.Left, FontStyles.Bold,
-            Vector2.zero, new Vector2(pickerWidth, 24f));
-        Buttons.Add(new VoiceUiKit.ActionButton(picker, "Use existing layout", 200f, 32f,
-            pickerWidth - 200f, 4f,
-            _draft.OriginalHudSelected && _draft.SelectedHudPreset < 0
-                ? VoiceUiKit.ButtonKind.Secondary
-                : VoiceUiKit.ButtonKind.Ghost,
-            () =>
-            {
-                _draft.SelectOriginalHud();
-                BuildPage();
-            }, () => !_draft.HideSpeakingBar));
-        float cardWidth = (pickerWidth - 12f) * 0.5f;
-        for (int i = 0; i < FirstRunHudPresets.All.Count; i++)
-        {
-            var preset = FirstRunHudPresets.All[i];
-            var card = new HudPresetCard(i, preset.Name, preset.Description,
-                FirstRunHudPresets.Apply(_draft.Hud, preset));
-            card.Build(picker, i % 2 * (cardWidth + 12f), -44f - i / 2 * 52f,
-                cardWidth, 44f);
-            HudCards.Add(card);
-        }
         if (_draft.HideSpeakingBar)
         {
-            var placeholder = VoiceUiKit.Panel("HiddenSpeakingBar", _pageRoot, SetupSurfaceRaised);
-            PlaceTopLeft(placeholder.rectTransform, 22f, ContentTopY,
-                previewWidth, SpeakingBarLivePreview.EmbeddedCardSize.y * HudPreviewScale);
-            AddText(placeholder.transform, "Speaking bar hidden", 24f, VoiceUiKit.TextBright,
+            BuildPageHeading("In-game display", "Turn on Speaking bar below to choose and preview a layout.");
+            AddText(_pageRoot, "Speaking bar hidden", 30f, VoiceUiKit.TextBright,
                 TextAlignmentOptions.Center, FontStyles.Bold,
-                new Vector2(24f, -100f), new Vector2(previewWidth - 48f, 38f));
-            AddText(placeholder.transform, "Enable it below to preview layouts.", 16f, SetupTextSecondary,
-                TextAlignmentOptions.Center, FontStyles.Normal,
-                new Vector2(24f, -146f), new Vector2(previewWidth - 48f, 28f));
+                new Vector2(22f, -238f), new Vector2(ContentWidth - 44f, 46f));
+        }
+        else
+        {
+            EnsureHudPreview();
+            _hudDescriptionText = BuildPageHeading("Speaking bar layout", _draft.SelectedHudDescription(), 260f);
+            AddButton(_pageRoot, "Use existing layout", 244f, 52f, ContentWidth - 266f, -14f,
+                VoiceUiKit.ButtonKind.Secondary, () =>
+                {
+                    _draft.SelectOriginalHud();
+                    BuildPage();
+                });
+            float pickerX = 22f + SpeakingBarLivePreview.EmbeddedCardSize.x * HudPreviewScale + 32f;
+            float cardWidth = (ContentWidth - pickerX - 34f) * 0.5f;
+            for (int i = 0; i < FirstRunHudPresets.All.Count; i++)
+            {
+                var preset = FirstRunHudPresets.All[i];
+                var card = new HudPresetCard(i, preset);
+                card.Build(_pageRoot, pickerX + i % 2 * (cardWidth + 12f),
+                    ContentTopY - i / 2 * 66f, cardWidth, 56f);
+                HudCards.Add(card);
+            }
         }
         float width = (ContentWidth - 32f) * 0.5f;
         var left = VoiceUiKit.Rect("LeftHudVisibility", _pageRoot);
-        PlaceTopLeft(left, 0f, -416f, width, 108f);
+        PlaceTopLeft(left, 0f, -428f, width, 232f);
         var right = VoiceUiKit.Rect("RightHudVisibility", _pageRoot);
-        PlaceTopLeft(right, width + 32f, -416f, width, 108f);
+        PlaceTopLeft(right, width + 32f, -428f, width, 232f);
         AddRow(new VoiceUiKit.ToggleRow(
                 () => !_draft.HideVoiceControls, value => _draft.HideVoiceControls = !value)
-            .Build(left, "Voice controls", width, 0f, 54f,
-                "Microphone, deafen, and radio buttons. Keyboard shortcuts remain available."))
-            .ShowDescription("Microphone, speaker and radio buttons.");
+            .Build(left, "Voice controls", width, 0f, 116f,
+                "Click the mic to mute Open Mic or the speaker to deafen. Shortcuts still work when buttons are hidden."))
+            .ShowDescription("Mic and speaker buttons.");
         AddRow(new VoiceUiKit.ToggleRow(
                 () => !_draft.HideSpeakingBar, value => _draft.HideSpeakingBar = !value)
-            .Build(left, "Speaking bar", width, -54f, 54f, "Show speaking players and their avatars."))
-            .ShowDescription("The player list shown while talking.");
+            .Build(left, "Speaking bar", width, -116f, 116f, "Show speaking players and their avatars."))
+            .ShowDescription("Show who is speaking.");
         AddRow(new VoiceUiKit.ToggleRow(
                 () => !_draft.HideMeetingOverlay, value => _draft.HideMeetingOverlay = !value)
-            .Build(right, "Meeting glow", width, 0f, 54f, "Speaking glow around meeting cards."))
-            .ShowDescription("Show who is talking in meetings.");
+            .Build(right, "Meeting glow", width, 0f, 116f, "Highlight speakers in meetings."))
+            .ShowDescription();
         AddRow(new VoiceUiKit.ToggleRow(
                 () => !_draft.HideConnectionStatus, value => _draft.HideConnectionStatus = !value)
-            .Build(right, "Connection status", width, -54f, 54f, "Lobby connection progress and retry messages."))
-            .ShowDescription("Connection progress and retry messages.");
+            .Build(right, "Connection status", width, -116f, 116f, "Lobby connection progress and retry messages."))
+            .ShowDescription("Connection and retry messages.");
         if (_hudPreviewHost != null) _hudPreviewHost.SetAsLastSibling();
     }
 
     private static void BuildReadyPage()
     {
         if (_pageRoot == null || _shell == null || _draft == null) return;
-        BuildPageHeading("Review and save", "Check the essentials, then apply everything together.");
+        _micListVersion = VoiceChatLocalSettings.MicDeviceListVersion;
+        _speakerListVersion = VoiceChatLocalSettings.SpkDeviceListVersion;
+        BuildPageHeading("Review and save", "Select Edit to change your choices before saving.");
 
         BuildSummaryRow(ContentTopY, VoiceSettingsCategory.Devices, "Audio", new[]
         {
@@ -610,32 +609,25 @@ internal static class VoiceFirstRunSetup
 #endif
             $"Playback volume: {Mathf.RoundToInt(_draft.MasterVolume * 100f)}%",
             AudioVerificationSummary(),
-        }, () => GoTo(AudioPage));
+        }, () => EditPage(AudioPage));
 
         string talkMode = _draft.MicMode == VoiceMicMode.OpenMic ? "Open Mic" : "Push to Talk";
-        BuildSummaryRow(ContentTopY - 116f, VoiceSettingsCategory.Keybinds, "Controls", new[]
+        BuildSummaryRow(ContentTopY - SummaryHeight, VoiceSettingsCategory.Keybinds, "Controls", new[]
         {
             "Mode: " + talkMode,
-#if ANDROID
-            _draft.MicMode == VoiceMicMode.PushToTalk
-                ? "PTT: hold the microphone button"
-                : "Mic button: tap to mute",
-            "Radio (when available): tap to change channel / hold to talk",
-#else
             _draft.MicMode == VoiceMicMode.PushToTalk
                 ? "PTT: " + _draft.PushToTalk.Label
                 : "Mute toggle: " + _draft.ToggleMute.Label,
             $"Push to Mute: {_draft.PushToMute.Label} / Menu: {_draft.OpenVoiceSettings.Label}",
-#endif
             $"Start muted: {YesNo(_draft.StartMuted)} / Start deafened: {YesNo(_draft.StartDeafened)}",
-        }, () => GoTo(ControlsPage));
+        }, () => EditPage(ControlsPage));
 
         string hudName = _draft.HideSpeakingBar
             ? "Speaking bar hidden"
             : _draft.SelectedHudPreset >= 0
                 ? FirstRunHudPresets.All[_draft.SelectedHudPreset].Name
                 : "Custom layout";
-        BuildSummaryRow(ContentTopY - 232f, VoiceSettingsCategory.Hud, "HUD", new[]
+        BuildSummaryRow(ContentTopY - SummaryHeight * 2f, VoiceSettingsCategory.Hud, "HUD", new[]
         {
             hudName,
             $"Controls {ShownHidden(_draft.HideVoiceControls)} / Connection {ShownHidden(_draft.HideConnectionStatus)}",
@@ -645,68 +637,77 @@ internal static class VoiceFirstRunSetup
             _draft.HideSpeakingBar
                 ? "Layout can be restored from HUD settings"
                 : $"Scale {Mathf.RoundToInt(_draft.Hud.Scale * 100f)}% / Backdrop {(_draft.Hud.Backdrop ? "on" : "off")}",
-        }, () => GoTo(HudPage));
+        }, () => EditPage(HudPage));
 
         string? issue = SetupValidationIssue();
-        Color32 noticeColor = issue == null ? SetupSuccess : SetupWarning;
-        var notice = BuildInlineNotice(_pageRoot, 22f, -466f, ContentWidth - 44f, 60f,
-            issue ?? "Save these choices on this device. You can adjust them later in Settings.",
-            noticeColor);
-        _finishError = notice.GetComponentInChildren<TextMeshProUGUI>();
+        _finishError = AddText(_pageRoot,
+            issue ?? "Save these choices on this device. You can change them later in Settings.",
+            23f, issue == null ? SetupTextSecondary : SetupWarning, TextAlignmentOptions.Left,
+            FontStyles.Normal, new Vector2(22f, ContentTopY - SummaryHeight * 3f - 12f),
+            new Vector2(ContentWidth - 44f, 86f), wrap: true);
     }
+#endif
 
     private static void BuildCompletedPage()
     {
-        if (_pageRoot == null) return;
-        float center = ContentWidth * 0.5f;
-        BuildCheckBadge(_pageRoot, new Vector2(center - 34f, -92f), 68f, VoiceUiKit.Accent);
-        AddText(_pageRoot, "Your setup is saved.", 34f, VoiceUiKit.TextBright,
+        if (_pageRoot == null || _shell == null) return;
+        float centerY = -_shell.PaneClip.rect.height * 0.5f;
+        AddText(_pageRoot, "Setup saved", 42f, VoiceUiKit.TextBright,
             TextAlignmentOptions.Center, FontStyles.Bold,
-            new Vector2(22f, -190f), new Vector2(ContentWidth - 44f, 52f));
-        AddText(_pageRoot, "Join a lobby to start using Perfect Comms.", 18f, SetupTextSecondary,
+            new Vector2(22f, centerY + 84f), new Vector2(ContentWidth - 44f, 58f));
+        AddText(_pageRoot, "Find Voice settings in the Options menu.", 25f, SetupTextSecondary,
             TextAlignmentOptions.Center, FontStyles.Normal,
-            new Vector2(100f, -254f), new Vector2(ContentWidth - 200f, 32f));
-        AddText(_pageRoot, "Audio, controls and HUD saved on this device.", 15f, SetupTextTertiary,
+            new Vector2(22f, centerY + 8f), new Vector2(ContentWidth - 44f, 38f));
+        AddText(_pageRoot, "Join a lobby to start using Perfect Comms.", 25f, SetupTextSecondary,
             TextAlignmentOptions.Center, FontStyles.Normal,
-            new Vector2(100f, -310f), new Vector2(ContentWidth - 200f, 30f));
+            new Vector2(22f, centerY - 36f), new Vector2(ContentWidth - 44f, 38f));
     }
 
     private static void BuildFooter()
     {
         if (_chromeRoot == null) return;
-        var footer = VoiceUiKit.Panel("SetupFooter", _chromeRoot, VoiceUiKit.RailSurface, rounded: false);
+        var footer = VoiceUiKit.Panel("SetupFooter", _chromeRoot, VoiceUiKit.PanelInner, rounded: false);
         footer.rectTransform.Anchor(Vector2.zero, new Vector2(1f, 0f), new Vector2(0.5f, 0f));
         footer.rectTransform.sizeDelta = new Vector2(-2f, FooterHeight);
         footer.rectTransform.anchoredPosition = new Vector2(0f, 1f);
         var divider = VoiceUiKit.Panel("FooterDivider", footer.transform, VoiceUiKit.Divider, rounded: false);
-        PlaceTopLeft(divider.rectTransform, 0f, 0f, PanelWidth, 1f);
-        float nextX = PanelWidth - 210f;
+        PlaceTopLeft(divider.rectTransform, 28f, 0f, LayoutWidth - 56f, 1f);
+#if ANDROID
+        const float sideWidth = 204f, backWidth = 148f, nextWidth = 228f, buttonHeight = 72f;
+#else
+        const float sideWidth = 172f, backWidth = 124f, nextWidth = 204f, buttonHeight = 52f;
+#endif
+        float nextX = LayoutWidth - nextWidth - 28f;
+        const float y = (buttonHeight - FooterHeight) * 0.5f;
         if (_completed)
         {
-            AddButton(footer.rectTransform, "Advanced settings", 210f, 48f,
-                28f, -16f, VoiceUiKit.ButtonKind.Secondary, () =>
+            AddButton(footer.rectTransform, "Voice settings", sideWidth + 28f, buttonHeight,
+                28f, y, VoiceUiKit.ButtonKind.Secondary, () =>
                 {
                     CloseInternal(destroy: true);
                     VoiceSettingsPanel.ShowDeferred();
                 });
-            AddButton(footer.rectTransform, "Done", 182f, 48f,
-                nextX, -16f, VoiceUiKit.ButtonKind.Primary, () => CloseInternal(destroy: true));
+            AddButton(footer.rectTransform, "Done", nextWidth, buttonHeight,
+                nextX, y, VoiceUiKit.ButtonKind.Primary, () => CloseInternal(destroy: true));
             return;
         }
-        AddButton(footer.rectTransform, "Use existing settings", 210f, 48f,
-            28f, -16f, VoiceUiKit.ButtonKind.Ghost, UseExistingSettings);
+        AddButton(footer.rectTransform, "Leave setup", sideWidth, buttonHeight,
+            28f, y, VoiceUiKit.ButtonKind.Secondary, RequestClose);
         if (_page > AudioPage && !_returnToReview)
-            AddButton(footer.rectTransform, "Back", 108f, 48f,
-                nextX - 124f, -16f, VoiceUiKit.ButtonKind.Secondary, () => GoTo(_page - 1));
+            AddButton(footer.rectTransform, "Back", backWidth, buttonHeight,
+                nextX - backWidth - 16f, y, VoiceUiKit.ButtonKind.Secondary, () => GoTo(_page - 1));
         if (_returnToReview)
-            AddButton(footer.rectTransform, "Back to review", 182f, 48f,
-                nextX, -16f, VoiceUiKit.ButtonKind.Primary, () => GoTo(ReadyPage));
+            AddButton(footer.rectTransform, "Back to review", nextWidth, buttonHeight,
+                nextX, y, VoiceUiKit.ButtonKind.Primary, () => GoTo(ReadyPage));
         else if (_page < ReadyPage)
-            AddButton(footer.rectTransform, "Continue", 182f, 48f,
-                nextX, -16f, VoiceUiKit.ButtonKind.Primary, () => GoTo(_page + 1));
+            AddButton(footer.rectTransform, "Continue", nextWidth, buttonHeight,
+                nextX, y, VoiceUiKit.ButtonKind.Primary, () => GoTo(_page + 1));
         else
-            AddButton(footer.rectTransform, "Save & finish", 182f, 48f,
-                nextX, -16f, VoiceUiKit.ButtonKind.Primary, FinishSetup, () => SetupValidationIssue() == null);
+        {
+            bool valid = SetupValidationIssue() == null;
+            AddButton(footer.rectTransform, "Save & finish", nextWidth, buttonHeight,
+                nextX, y, VoiceUiKit.ButtonKind.Primary, FinishSetup, () => valid && VoiceSettings.Instance != null);
+        }
     }
 
     private static void UseExistingSettings()
@@ -727,9 +728,15 @@ internal static class VoiceFirstRunSetup
             {
                 _promptMessage.color = VoiceUiKit.Danger;
                 _promptMessage.text =
-                    "Existing settings were not changed, but the setup choice could not be saved. Please try again.";
+                    "Could not save your setup choice. Existing settings are unchanged. Try again.";
             }
         }
+    }
+
+    private static void EditPage(int page)
+    {
+        _returnToReview = true;
+        GoTo(page);
     }
 
     private static void GoTo(int page)
@@ -737,7 +744,6 @@ internal static class VoiceFirstRunSetup
         page = Mathf.Clamp(page, AudioPage, ReadyPage);
         if (page == _page) return;
         if (page == ReadyPage) _returnToReview = false;
-        else if (_page == ReadyPage) _returnToReview = true;
         if (_page == AudioPage)
         {
             CaptureAudioCheckResults();
@@ -777,7 +783,10 @@ internal static class VoiceFirstRunSetup
             VoiceChatPlugin.VoiceChatPluginMain.Logger.LogError(
                 "[PC-SETUP] Could not save setup: " + ex);
             if (_finishError != null)
+            {
+                _finishError.color = VoiceUiKit.Danger;
                 _finishError.text = "Could not save your setup. Your previous settings are still active. Try again.";
+            }
         }
     }
 
@@ -813,34 +822,43 @@ internal static class VoiceFirstRunSetup
 
         var card = VoiceUiKit.Panel("PromptCard", _closePrompt, SetupSurfaceRaised, rounded: true);
         card.rectTransform.Anchor(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
-        card.rectTransform.sizeDelta = new Vector2(620f, 292f);
+#if ANDROID
+        const float width = 704f, buttonHeight = 72f;
+#else
+        const float width = 656f, buttonHeight = 52f;
+#endif
+        const float titleSize = 34f, messageSize = 24f, hintSize = 22f;
+        const float titleHeight = 48f, messageHeight = 94f, hintHeight = 32f;
+        const float buttonWidth = (width - 72f) * 0.5f;
+        const float buttonY = -226f;
+        const float height = -buttonY + buttonHeight + 24f;
+        card.rectTransform.sizeDelta = new Vector2(width, height);
         card.rectTransform.anchoredPosition = Vector2.zero;
         _closePromptCard = card.rectTransform;
         AddPanelBorder(card.rectTransform, SetupBorder);
-        var spectrum = VoiceUiKit.SpectrumImage("PromptSpectrum", card.rectTransform);
-        PlaceTopLeft(spectrum.rectTransform, 24f, 0f, 572f, 2f);
 
-        AddText(card.rectTransform, "Leave setup?", 28f,
+        AddText(card.rectTransform, "Leave setup?", titleSize,
             VoiceUiKit.TextBright, TextAlignmentOptions.Left, FontStyles.Bold,
-            new Vector2(28f, -24f), new Vector2(564f, 42f));
+            new Vector2(28f, -18f), new Vector2(width - 56f, titleHeight));
         _promptMessage = AddText(card.rectTransform,
-            "Your changes haven't been saved. Keep setting up, or keep your current settings.",
-            18f, SetupTextSecondary, TextAlignmentOptions.Left, FontStyles.Normal,
-            new Vector2(28f, -82f), new Vector2(564f, 64f), wrap: true);
-        AddText(card.rectTransform, "You can run setup again from Settings.", 14f,
-            SetupTextTertiary, TextAlignmentOptions.Left, FontStyles.Normal,
-            new Vector2(28f, -160f), new Vector2(564f, 28f));
+            "Using existing settings discards the changes you made in setup.",
+            messageSize, SetupTextSecondary, TextAlignmentOptions.Left, FontStyles.Normal,
+            new Vector2(28f, -70f), new Vector2(width - 56f, messageHeight), wrap: true);
+        AddText(card.rectTransform, "You can run setup again from Settings.", hintSize,
+            SetupTextSecondary, TextAlignmentOptions.Left, FontStyles.Normal,
+            new Vector2(28f, -78f - messageHeight), new Vector2(width - 56f, hintHeight));
         PromptButtons.Clear();
-        PromptButtons.Add(new VoiceUiKit.ActionButton(card.rectTransform, "Use existing settings", 230f, 48f,
-            28f, -216f, VoiceUiKit.ButtonKind.Secondary, UseExistingSettings));
-        PromptButtons.Add(new VoiceUiKit.ActionButton(card.rectTransform, "Continue setup", 230f, 48f,
-            362f, -216f, VoiceUiKit.ButtonKind.Primary, HideClosePrompt));
+        PromptButtons.Add(new VoiceUiKit.ActionButton(card.rectTransform, "Use existing settings", buttonWidth, buttonHeight,
+            28f, buttonY, VoiceUiKit.ButtonKind.Secondary, UseExistingSettings));
+        PromptButtons.Add(new VoiceUiKit.ActionButton(card.rectTransform, "Continue setup", buttonWidth, buttonHeight,
+            width - buttonWidth - 28f, buttonY, VoiceUiKit.ButtonKind.Primary, HideClosePrompt));
         VoiceUiKit.SwallowClick();
         _inputLockedUntilFrame = Time.frameCount + 1;
     }
 
     private static void HideClosePrompt()
     {
+        VoiceUiKit.SwallowClick();
         if (_closePrompt != null) Object.Destroy(_closePrompt.gameObject);
         _closePrompt = null;
         _closePromptCard = null;
@@ -872,6 +890,9 @@ internal static class VoiceFirstRunSetup
         _closePromptGroup = null;
         _promptMessage = null;
         _draft = null;
+#if !ANDROID
+        DeviceGroups.Clear();
+#endif
         Rows.Clear();
         Buttons.Clear();
         PromptButtons.Clear();
@@ -882,7 +903,9 @@ internal static class VoiceFirstRunSetup
     private static void TickAudioPage(float dt)
     {
         if (_draft == null || _audioPreview == null) return;
+#if !ANDROID
         VoiceChatLocalSettings.MaybeRefreshDeviceLists(resolveSavedIndices: false);
+#endif
         _audioPreview.RefreshMicrophoneSettings(_draft);
         _micLevelMeter?.SetLevel(_audioPreview.LiveLevel, _audioPreview.IsListening);
         _micLevelMeter?.Tick(dt, _audioPreview.IsMicrophoneTestActive);
@@ -896,13 +919,20 @@ internal static class VoiceFirstRunSetup
             _outputTestCompleted = true;
             _verifiedSpeakerDevice = _draft.SpeakerDevice;
         }
+        if (_microphoneStatus != null)
+        {
+            string status = _audioPreview.MicrophoneStatus;
+            _microphoneStatus.text = status;
+            _microphoneStatus.color = _audioPreview.IsListening && _audioPreview.MicrophoneSignalDetected &&
+                _micLevelMeter?.DisplayLevel > 0.01f ? SetupSuccess : SetupTextSecondary;
+#if ANDROID
+            if (status == MicrophonePermission.DeniedMessage) _microphoneStatus.color = SetupWarning;
+#endif
+        }
         if (_outputStatus != null)
         {
-            _outputStatus.text = _audioPreview.Status;
-            _outputStatus.color = _audioPreview.MicrophoneSignalDetected ||
-                                  _audioPreview.OutputTestCompleted
-                ? SetupSuccess
-                : SetupTextSecondary;
+            _outputStatus.text = _audioPreview.OutputStatus;
+            _outputStatus.color = _audioPreview.OutputTestCompleted ? SetupSuccess : SetupTextSecondary;
         }
         _micTestButton?.SetText(_audioPreview.IsMicrophoneTestStarting
             ? "Cancel mic start"
@@ -911,6 +941,9 @@ internal static class VoiceFirstRunSetup
             ? "Playing..."
             : _audioPreview.IsPreparingTone ? "Opening output..." : "Test output");
 
+#if !ANDROID
+        for (int i = 0; i < DeviceGroups.Count; i++)
+            DeviceGroups[i].alpha = _audioPreview.IsSpeakerTestBusy ? 0.6f : 1f;
         if (_audioPreview.ConsumeUiRefresh() ||
             (!VoiceUiKit.RebindRow.IsCapturing &&
              (_micListVersion != VoiceChatLocalSettings.MicDeviceListVersion ||
@@ -918,29 +951,7 @@ internal static class VoiceFirstRunSetup
         {
             BuildPage();
         }
-    }
-
-    private static void TickControlsPage()
-    {
-        if (_draft == null) return;
-        bool pushToTalk = _draft.MicMode == VoiceMicMode.PushToTalk;
-        if (_micModeHelpText != null)
-        {
-#if ANDROID
-            _micModeHelpText.text = AndroidVoiceUiPolicy.MicModeHelp(pushToTalk);
-#else
-            _micModeHelpText.text = pushToTalk
-                ? "Voice is sent only while your\nPush to Talk shortcut is held."
-                : "Voice activation sends speech\nautomatically when you talk.";
 #endif
-            _micModeHelpText.color = SetupTextSecondary;
-        }
-        if (_pushToTalkRow != null)
-            _pushToTalkRow.Title.color = pushToTalk ? VoiceUiKit.TextPrimary : SetupTextTertiary;
-        if (_pushToTalkGroup != null)
-            _pushToTalkGroup.alpha = Mathf.MoveTowards(
-                _pushToTalkGroup.alpha, pushToTalk ? 1f : 0.52f,
-                Mathf.Max(0f, Time.unscaledDeltaTime) * 5f);
     }
 
     private static void TickHudCards(float dt)
@@ -950,14 +961,12 @@ internal static class VoiceFirstRunSetup
             BuildPage();
             return;
         }
+#if ANDROID
+        for (int i = 0; i < HudCards.Count; i++) HudCards[i].Tick(dt);
+#else
         _hoveredHudSettings = null;
         _hoveredHudDescription = null;
-        if (_draft?.HideSpeakingBar == true)
-        {
-            if (_hudDescriptionText != null)
-                _hudDescriptionText.text = "Enable the speaking bar below to choose and preview a layout.";
-            return;
-        }
+        if (_draft?.HideSpeakingBar == true) return;
         for (int i = 0; i < HudCards.Count; i++) HudCards[i].Tick(dt);
         if (_hudDescriptionText != null)
         {
@@ -966,6 +975,7 @@ internal static class VoiceFirstRunSetup
                 ? VoiceUiKit.TextPrimary
                 : SetupTextSecondary;
         }
+#endif
     }
 
     private static void EnsureHudPreview()
@@ -1025,11 +1035,15 @@ internal static class VoiceFirstRunSetup
     private static void ApplyPresentation()
     {
         if (_shell == null) return;
+#if ANDROID
+        float maxScale = VoiceUiKit.MobileFit(PanelWidth, PanelHeight);
+#else
         Rect canvas = VoiceUiKit.CanvasRect.rect;
         float availableW = canvas.width > 1f ? canvas.width : 1920f;
         float availableH = canvas.height > 1f ? canvas.height : 1080f;
         float maxScale = Mathf.Min(1f,
             Mathf.Min(availableW / (PanelWidth + 64f), availableH / (PanelHeight + 64f)));
+#endif
         float scale = maxScale * Mathf.Lerp(0.96f, 1f, Smooth(_appear));
         _shell.RootRect.localScale = new Vector3(scale, scale, 1f);
         _shell.Group.alpha = Smooth(_appear);
@@ -1039,14 +1053,18 @@ internal static class VoiceFirstRunSetup
     private static void HandleRows()
     {
         if (Time.frameCount <= _inputLockedUntilFrame) return;
-        if (!Input.GetMouseButton(0))
+        if (!VoiceUiKit.PointerHeld)
         {
             for (int i = 0; i < Rows.Count; i++) Rows[i].OnMouseUp();
             return;
         }
-        if (Input.GetMouseButtonDown(0))
+        if (VoiceUiKit.RowDown)
         {
-            for (int i = 0; i < Rows.Count; i++) Rows[i].OnMouseDown();
+            for (int i = 0; i < Rows.Count; i++)
+            {
+                if (Rows[i] is VoiceUiKit.StepperRow && _audioPreview?.IsSpeakerTestBusy == true) continue;
+                Rows[i].OnMouseDown();
+            }
         }
         else
         {
@@ -1091,16 +1109,13 @@ internal static class VoiceFirstRunSetup
         }
     }
 
-    private static TextMeshProUGUI? BuildPageHeading(string title, string subtitle)
+    private static TextMeshProUGUI BuildPageHeading(string title, string subtitle, float reservedWidth = 0f)
     {
-        if (_pageRoot == null || _shell == null) return null;
-        var heading = AddText(_pageRoot, title, 31f, VoiceUiKit.TextBright,
-            TextAlignmentOptions.Left, FontStyles.Bold,
-            new Vector2(22f, 0f), new Vector2(ContentWidth - 44f, 46f));
-        heading.characterSpacing = 0f;
-        return AddText(_pageRoot, subtitle, 16f, SetupTextSecondary,
-            TextAlignmentOptions.Left, FontStyles.Normal,
-            new Vector2(22f, -52f), new Vector2(ContentWidth - 44f, 28f));
+        float width = ContentWidth - 44f - reservedWidth;
+        AddText(_pageRoot!, title, 36f, VoiceUiKit.TextBright, TextAlignmentOptions.Left,
+            FontStyles.Bold, new Vector2(22f, 0f), new Vector2(width, 50f));
+        return AddText(_pageRoot!, subtitle, 23f, SetupTextSecondary, TextAlignmentOptions.Left,
+            FontStyles.Normal, new Vector2(22f, -52f), new Vector2(width, 36f));
     }
 
     private static void AddPanelBorder(RectTransform panel, Color32 color)
@@ -1111,61 +1126,8 @@ internal static class VoiceFirstRunSetup
         outline.useGraphicAlpha = true;
     }
 
-    private static RectTransform BuildInlineNotice(
-        RectTransform parent, float x, float y, float width, float height,
-        string text, Color32 accent)
-    {
-        var notice = VoiceUiKit.Panel("InlineNotice", parent,
-            new Color32(accent.r, accent.g, accent.b, 18), rounded: true, soft: true);
-        PlaceTopLeft(notice.rectTransform, x, y, width, height);
-        var bar = VoiceUiKit.Panel("NoticeBar", notice.rectTransform, accent, rounded: true, soft: true);
-        bar.rectTransform.Anchor(new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f));
-        bar.rectTransform.sizeDelta = new Vector2(4f, -18f);
-        bar.rectTransform.anchoredPosition = new Vector2(8f, 0f);
-        AddText(notice.rectTransform, text, 17f, SetupTextSecondary,
-            TextAlignmentOptions.Left, FontStyles.Normal,
-            new Vector2(22f, -8f), new Vector2(width - 36f, height - 16f), wrap: true);
-        return notice.rectTransform;
-    }
-
-#if ANDROID
-    private static void BuildTouchGuide(float x, float width, Sprite sprite, string title, string description)
-    {
-        if (_pageRoot == null) return;
-        var guide = VoiceUiKit.Rect("TouchGuide", _pageRoot);
-        PlaceTopLeft(guide, x, -348f, width, 172f);
-        var icon = VoiceUiKit.Rect("ControlIcon", guide).gameObject.AddComponent<Image>();
-        icon.sprite = sprite;
-        icon.preserveAspect = true;
-        icon.raycastTarget = false;
-        PlaceTopLeft(icon.rectTransform, 22f, 0f, 28f, 28f);
-        AddText(guide, title, 18f, VoiceUiKit.TextBright, TextAlignmentOptions.Left, FontStyles.Bold,
-            new Vector2(60f, 0f), new Vector2(width - 82f, 28f));
-        AddText(guide, description, 15f, SetupTextSecondary, TextAlignmentOptions.TopLeft, FontStyles.Normal,
-            new Vector2(22f, -42f), new Vector2(width - 44f, 126f), wrap: true);
-    }
-#endif
-
-    private static RectTransform BuildCheckBadge(
-        RectTransform parent, Vector2 topLeft, float size, Color32 color)
-    {
-        var badge = VoiceUiKit.Panel("CheckBadge", parent, color, rounded: true, soft: true);
-        PlaceTopLeft(badge.rectTransform, topLeft.x, topLeft.y, size, size);
-        Color32 checkColor = VoiceUiKit.PanelOuter;
-        var shortBar = VoiceUiKit.Panel("CheckShort", badge.rectTransform, checkColor, true, true);
-        shortBar.rectTransform.Anchor(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
-        shortBar.rectTransform.sizeDelta = new Vector2(size * 0.26f, Mathf.Max(3f, size * 0.07f));
-        shortBar.rectTransform.anchoredPosition = new Vector2(-size * 0.11f, size * -0.02f);
-        shortBar.rectTransform.localRotation = Quaternion.Euler(0f, 0f, -43f);
-        var longBar = VoiceUiKit.Panel("CheckLong", badge.rectTransform, checkColor, true, true);
-        longBar.rectTransform.Anchor(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
-        longBar.rectTransform.sizeDelta = new Vector2(size * 0.46f, Mathf.Max(3f, size * 0.07f));
-        longBar.rectTransform.anchoredPosition = new Vector2(size * 0.09f, size * -0.05f);
-        longBar.rectTransform.localRotation = Quaternion.Euler(0f, 0f, 46f);
-        return badge.rectTransform;
-    }
-
-    private static VoiceUiKit.Row AddBindingRow(
+#if !ANDROID
+    private static void AddBindingRow(
         RectTransform parent,
         float width,
         float y,
@@ -1174,13 +1136,14 @@ internal static class VoiceFirstRunSetup
         Action<FirstRunSetupBinding> set,
         string? help)
     {
-        return AddRow(new VoiceUiKit.RebindRow(
+        AddRow(new VoiceUiKit.RebindRow(
                 () => get().Key,
                 (key, modifier, match) => set(new FirstRunSetupBinding(key, modifier, match)),
                 () => set(new FirstRunSetupBinding(KeyCode.None, KeyCode.None, VoiceModifierMatch.Exact)),
                 () => get().Modifier,
                 () => get().ModifierMatch)
-            .Build(parent, label, width, y, 54f, help));
+            .Build(parent, label, width, y, 78f, help))
+            .ShowDescription();
     }
 
     private static void BuildSummaryRow(
@@ -1188,30 +1151,32 @@ internal static class VoiceFirstRunSetup
     {
         if (_pageRoot == null) return;
         var row = VoiceUiKit.Rect("Review" + title, _pageRoot);
-        PlaceTopLeft(row, 0f, y, ContentWidth, 108f);
+        PlaceTopLeft(row, 0f, y, ContentWidth, SummaryHeight);
         var icon = VoiceUiKit.Rect("ReviewIcon", row).gameObject.AddComponent<Image>();
         icon.sprite = VoiceUiBranding.CategoryIcon(category);
         icon.preserveAspect = true;
         icon.raycastTarget = false;
-        PlaceTopLeft(icon.rectTransform, 22f, -6f, 34f, 34f);
-        AddText(row, title, 20f, VoiceUiKit.TextBright, TextAlignmentOptions.Left, FontStyles.Bold,
-            new Vector2(80f, 0f), new Vector2(ContentWidth - 210f, 32f));
-        AddButton(row, "Edit", 76f, 44f, ContentWidth - 98f, 0f, VoiceUiKit.ButtonKind.Ghost, edit);
-        float width = (ContentWidth - 118f) * 0.5f;
+        PlaceTopLeft(icon.rectTransform, 22f, -14f, 36f, 36f);
+        AddText(row, title, 28f, VoiceUiKit.TextBright, TextAlignmentOptions.Left, FontStyles.Bold,
+            new Vector2(74f, -10f), new Vector2(ContentWidth - 246f, 44f));
+        AddButton(row, "Edit", 112f, 52f, ContentWidth - 134f, -48f, VoiceUiKit.ButtonKind.Secondary, edit);
+        float width = (ContentWidth - 256f) * 0.5f;
         for (int i = 0; i < lines.Count && i < 4; i++)
         {
-            var line = AddText(row, lines[i], 16f, SetupTextSecondary, TextAlignmentOptions.Left,
-                FontStyles.Normal, new Vector2(80f + i / 2 * (width + 16f), -38f - i % 2 * 28f),
-                new Vector2(width, 26f));
+            var line = AddText(row, lines[i], 23f, SetupTextSecondary, TextAlignmentOptions.Left,
+                FontStyles.Normal, new Vector2(74f + i / 2 * (width + 24f), -54f - i % 2 * 38f),
+                new Vector2(width, 36f));
+            line.richText = false;
             line.enableAutoSizing = true;
-            line.fontSizeMax = 16f;
-            line.fontSizeMin = 13f;
+            line.fontSizeMax = 23f;
+            line.fontSizeMin = 19f;
         }
         var divider = VoiceUiKit.Panel("ReviewDivider", row, VoiceUiKit.Divider, rounded: false);
-        PlaceTopLeft(divider.rectTransform, 22f, -108f, ContentWidth - 44f, 1f);
+        PlaceTopLeft(divider.rectTransform, 22f, 1f - SummaryHeight, ContentWidth - 44f, 1f);
     }
 
 
+#endif
     private static VoiceUiKit.Row AddRow(VoiceUiKit.Row row)
     {
         Rows.Add(row);
@@ -1259,6 +1224,7 @@ internal static class VoiceFirstRunSetup
         rt.anchoredPosition = new Vector2(x, y);
     }
 
+#if !ANDROID
     private static string DeviceName(IReadOnlyList<string> names, int index)
         => names.Count == 0
             ? "No devices found"
@@ -1310,6 +1276,7 @@ internal static class VoiceFirstRunSetup
         return value.Length <= 30 ? value : value.Substring(0, 27) + "...";
     }
 
+#endif
     private static bool OutputVerifiedForCurrentDraft
         => _draft != null && _outputTestCompleted &&
            string.Equals(_verifiedSpeakerDevice, _draft.SpeakerDevice,
@@ -1332,6 +1299,7 @@ internal static class VoiceFirstRunSetup
     private static string YesNo(bool value) => value ? "Yes" : "No";
     private static string ShownHidden(bool hidden) => hidden ? "hidden" : "shown";
 
+#if !ANDROID
     private static string FriendlyPosition(SpeakingBarPosition position) => position switch
     {
         SpeakingBarPosition.TopLeft => "Top left",
@@ -1357,12 +1325,15 @@ internal static class VoiceFirstRunSetup
         return _draft.SelectedHudDescription();
     }
 
+#endif
     private static string? SetupValidationIssue()
     {
         if (_draft == null) return "Setup is still loading.";
+#if !ANDROID
         if (_draft.MicrophoneSelectionChanged &&
             !string.IsNullOrEmpty(_draft.MicrophoneDevice) && _draft.MicrophoneIndex() < 0)
             return "The selected microphone is no longer available. Return to Audio and choose another device or Default.";
+#endif
 #if WINDOWS
         if (_draft.SpeakerSelectionChanged &&
             !string.IsNullOrEmpty(_draft.SpeakerDevice) && _draft.SpeakerIndex() < 0)
@@ -1413,61 +1384,39 @@ internal static class VoiceFirstRunSetup
         private readonly int _index;
         private readonly string _name;
         private readonly string _description;
+#if !ANDROID
         private readonly SpeakingBarPreviewSettings _previewSettings;
+#endif
         private RectTransform _root = null!;
-        private RectTransform _visual = null!;
         private Image _surface = null!;
-        private Image _border = null!;
         private TextMeshProUGUI _title = null!;
-        private RectTransform _check = null!;
         private float _hover;
-        private float _selected;
 
-        internal HudPresetCard(
-            int index,
-            string name,
-            string description,
-            SpeakingBarPreviewSettings previewSettings)
+        internal HudPresetCard(int index, FirstRunHudPreset preset)
         {
             _index = index;
-            _name = name;
-            _description = description;
-            _previewSettings = previewSettings;
+            _name = preset.Name;
+            _description = preset.Description;
+#if !ANDROID
+            _previewSettings = FirstRunHudPresets.Apply(_draft!.Hud, preset);
+#endif
         }
 
         internal void Build(
             RectTransform parent, float x, float y, float width, float height)
         {
-            _root = VoiceUiKit.Rect("HudPresetHit", parent);
+            bool selected = _draft?.SelectedHudPreset == _index;
+            _surface = VoiceUiKit.Panel("HudPreset", parent,
+                selected ? VoiceUiKit.SegmentSelected : VoiceUiKit.ControlBg).Round(VoiceUiKit.RadiusControl);
+            _root = _surface.rectTransform;
             PlaceTopLeft(_root, x, y, width, height);
-            _border = _root.gameObject.AddComponent<Image>();
-            _border.sprite = VoiceUiKit.Rounded();
-            _border.type = Image.Type.Sliced;
-            _border.Round(VoiceUiKit.RadiusControl);
-            _border.color = SetupBorder;
-            _border.raycastTarget = false;
-
-            _visual = VoiceUiKit.Rect("HudPresetVisual", _root);
-            _visual.Anchor(Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f));
-            _visual.offsetMin = new Vector2(1.5f, 1.5f);
-            _visual.offsetMax = new Vector2(-1.5f, -1.5f);
-            _surface = _visual.gameObject.AddComponent<Image>();
-            _surface.sprite = VoiceUiKit.Rounded();
-            _surface.type = Image.Type.Sliced;
-            _surface.Round(VoiceUiKit.RadiusControl);
-            _surface.color = SetupSurfaceRaised;
-            _surface.raycastTarget = false;
-
-            _title = AddText(_visual, _name, 18f, VoiceUiKit.TextPrimary,
+            _title = AddText(_root, _name, 24f,
+                selected ? VoiceUiKit.OnAccent : VoiceUiKit.TextPrimary,
                 TextAlignmentOptions.Center, FontStyles.Bold,
-                new Vector2(10f, -(height - 24f) * 0.5f),
-                new Vector2(width - 48f, 24f));
+                new Vector2(8f, 0f), new Vector2(width - 16f, height));
             _title.enableAutoSizing = true;
-            _title.fontSizeMax = 18f;
-            _title.fontSizeMin = 15f;
-            _check = BuildCheckBadge(_visual,
-                new Vector2(width - 26f, -(height - 18f) * 0.5f), 18f, VoiceUiKit.Accent);
-            _check.gameObject.SetActive(_draft != null && _draft.SelectedHudPreset == _index);
+            _title.fontSizeMax = 24f;
+            _title.fontSizeMin = 21f;
         }
 
         internal void Tick(float dt)
@@ -1475,34 +1424,27 @@ internal static class VoiceFirstRunSetup
             if (_draft == null || _root == null || _draft.HideSpeakingBar) return;
             bool over = VoiceUiKit.Contains(_root);
             bool selected = _draft.SelectedHudPreset == _index;
+#if !ANDROID
             if (over)
             {
                 _hoveredHudSettings = _previewSettings;
                 _hoveredHudDescription = _description;
-                VoiceUiKit.RequestTooltip(_name, _description, plainTextDescription: true);
             }
-            if (over && Time.frameCount > _inputLockedUntilFrame && Input.GetMouseButtonDown(0))
+#endif
+            if (over && Time.frameCount > _inputLockedUntilFrame && VoiceUiKit.PointerDown)
             {
                 _draft.SelectHudPreset(_index);
+#if ANDROID
+                if (_hudDescriptionText != null) _hudDescriptionText.text = _description;
+#endif
                 selected = true;
                 VoiceUiKit.SwallowClick();
             }
 
             _hover = Mathf.MoveTowards(_hover, over ? 1f : 0f, dt * 10f);
-            _selected = Mathf.MoveTowards(_selected, selected ? 1f : 0f, dt * 8f);
-            _check.gameObject.SetActive(selected);
-            _visual.anchoredPosition = new Vector2(0f, _hover * 1.5f);
-            _surface.color = VoiceUiKit.Lerp(
-                SetupSurfaceRaised,
-                VoiceUiKit.Lerp(SetupSurfaceHover,
-                    VoiceUiKit.Lerp(SetupSurfaceRaised, VoiceUiKit.Accent, 0.12f), _selected),
-                Mathf.Max(_hover, _selected));
-            _border.color = VoiceUiKit.Lerp(
-                SetupBorder,
-                VoiceUiKit.Lerp(VoiceUiKit.ControlHover, VoiceUiKit.Accent, _selected),
-                Mathf.Max(_hover, _selected));
-            _title.color = VoiceUiKit.Lerp(VoiceUiKit.TextPrimary, VoiceUiKit.TextBright,
-                Mathf.Max(_hover, _selected));
+            _surface.color = selected ? VoiceUiKit.SegmentSelected
+                : VoiceUiKit.Lerp(VoiceUiKit.ControlBg, VoiceUiKit.ControlHover, _hover);
+            _title.color = selected ? VoiceUiKit.OnAccent : VoiceUiKit.TextPrimary;
         }
 
     }

@@ -45,11 +45,13 @@ public static class VoiceHostMenuEntry
         if (_chip.Built) return;
         _chip.Build("Lobby-wide · Perfect Comms", "Host voice settings",
             new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
-            new Vector2(0f, -48f),
+            new Vector2(0f, -24f),
             HostSettingsPanel.Show,
             static () => _hostMenu != null && _hostMenu.gameObject != null && _hostMenu.gameObject.activeInHierarchy,
             HostGate);
     }
+
+    internal static bool MenuOpen => _chip.Visible;
 
     public static bool CursorOverChip => _chip.CursorOver;
 

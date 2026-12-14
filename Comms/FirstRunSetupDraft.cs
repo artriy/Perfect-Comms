@@ -53,7 +53,7 @@ internal static class FirstRunHudPresets
             new("Top Left", "A familiar corner layout with vertical flow",
                 SpeakingBarPosition.TopLeft, SpeakingBarSideLayout.Wrapped,
                 SpeakingBarNamePosition.Auto, 0.90f, true),
-            new("Top Right", "Corner layout beside the voice controls",
+            new("Top Right", "A vertical stack in the top right corner",
                 SpeakingBarPosition.TopRight, SpeakingBarSideLayout.Wrapped,
                 SpeakingBarNamePosition.Auto, 0.90f, true),
             new("Left Stack", "A wrapped side stack that keeps the center clear",

@@ -6,28 +6,31 @@ using Xunit;
 public sealed class SpeakingBarLivePreviewWorkspacePolicyTests
 {
     [Fact]
-    public void FullHdKeepsNormalScaleAndCentersTheCombinedWorkspace()
+    public void SpaciousCanvasKeepsNormalScaleAndCentersTheCombinedWorkspace()
     {
-        var workspace = SpeakingBarLivePreviewWorkspacePolicy.Compute(1920f, 1080f);
+        var workspace = SpeakingBarLivePreviewWorkspacePolicy.Compute(2560f, 1440f);
 
         Assert.Equal(SpeakingBarLivePreviewWorkspacePolicy.NormalScale, workspace.Scale, 4);
         AssertWorkspaceIsCentered(workspace);
-        AssertWorkspaceFits(workspace, 1920f, 1080f);
+        AssertWorkspaceFits(workspace, 2560f, 1440f);
     }
 
-    [Fact]
-    public void NarrowCanvasShrinksToFitItsSafeHorizontalBounds()
+    [Theory]
+    [InlineData(1920f, 1080f)]
+    [InlineData(1366f, 768f)]
+    [InlineData(1280f, 720f)]
+    public void NarrowCanvasShrinksToFitItsSafeHorizontalBounds(float width, float height)
     {
-        var workspace = SpeakingBarLivePreviewWorkspacePolicy.Compute(1280f, 720f);
+        var workspace = SpeakingBarLivePreviewWorkspacePolicy.Compute(width, height);
         float expectedScale =
-            (1280f - SpeakingBarLivePreviewWorkspacePolicy.SafeMargin * 2f) /
+            (width - SpeakingBarLivePreviewWorkspacePolicy.SafeMargin * 2f) /
             (SpeakingBarLivePreviewWorkspacePolicy.SettingsWidth +
              SpeakingBarLivePreviewWorkspacePolicy.Gap +
              SpeakingBarLivePreviewWorkspacePolicy.PreviewWidth);
 
         Assert.Equal(expectedScale, workspace.Scale, 4);
         AssertWorkspaceIsCentered(workspace);
-        AssertWorkspaceFits(workspace, 1280f, 720f);
+        AssertWorkspaceFits(workspace, width, height);
     }
 
     [Fact]

@@ -1,15 +1,11 @@
 using System;
-#if !STARLIGHT
 using System.IO;
 using System.Reflection;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
-#endif
 using TMPro;
 using UnityEngine;
-#if !STARLIGHT
 using UnityEngine.TextCore;
 using UnityEngine.TextCore.LowLevel;
-#endif
 using Object = UnityEngine.Object;
 
 namespace VoiceChatPlugin.VoiceChat;
@@ -21,10 +17,8 @@ internal static class VoiceUiBranding
     private static readonly Sprite?[] CategorySprites = new Sprite?[5];
     private static Sprite? _logo;
     private static Sprite? _chevron;
-#if !STARLIGHT
     private static TMP_FontAsset? _font;
     private static bool _fontFailed;
-#endif
     private static Sprite? _blankSprite;
 
     internal static Sprite Logo() => _logo ??= LoadSprite("VoiceChatPlugin.Resources.miclogo.png");
@@ -38,7 +32,6 @@ internal static class VoiceUiBranding
         return CategorySprites[index] ??= LoadSprite(ResourcePrefix + category + ".png");
     }
 
-#if !STARLIGHT
     internal static TMP_FontAsset? Font(TMP_FontAsset? fallbackFont)
     {
         if (_fontFailed) return fallbackFont;
@@ -57,7 +50,6 @@ internal static class VoiceUiBranding
             _font.fallbackFontAssetTable.Add(fallbackFont);
         return _font;
     }
-#endif
 
     // Missing art degrades to a transparent sprite: a null sprite would draw a white box on every caller's Image.
     private static Sprite LoadSprite(string resourceName)
@@ -87,7 +79,6 @@ internal static class VoiceUiBranding
         return _blankSprite;
     }
 
-#if !STARLIGHT
     private static TMP_FontAsset CreateFont(TMP_FontAsset fallbackFont)
     {
         using var stream = OpenResource(ResourcePrefix + "SpaceGroteskSdf.bytes");
@@ -198,5 +189,4 @@ internal static class VoiceUiBranding
     private static Stream OpenResource(string resourceName) =>
         Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName)
         ?? throw new FileNotFoundException("Missing voice settings resource: " + resourceName);
-#endif
 }

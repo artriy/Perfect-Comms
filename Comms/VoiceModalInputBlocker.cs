@@ -15,29 +15,31 @@ public static class VoiceModalInputBlocker
 #endif
         ;
 
+    private static bool PointerBlocked => Blocked || VoiceChatHudState.QuickActionsOwnPointer;
+
     [HarmonyPatch(typeof(PassiveButton), nameof(PassiveButton.ReceiveClickDown))]
     [HarmonyPrefix]
-    static bool PerfectComms_BlockClickDown() => !Blocked;
+    static bool PerfectComms_BlockClickDown() => !PointerBlocked;
 
     [HarmonyPatch(typeof(PassiveButton), nameof(PassiveButton.ReceiveClickUp))]
     [HarmonyPrefix]
-    static bool PerfectComms_BlockClickUp() => !Blocked;
+    static bool PerfectComms_BlockClickUp() => !PointerBlocked;
 
     [HarmonyPatch(typeof(PassiveButton), nameof(PassiveButton.ReceiveRepeatDown))]
     [HarmonyPrefix]
-    static bool PerfectComms_BlockRepeatDown() => !Blocked;
+    static bool PerfectComms_BlockRepeatDown() => !PointerBlocked;
 
     [HarmonyPatch(typeof(PassiveButton), nameof(PassiveButton.ReceiveClickDownGraphic))]
     [HarmonyPrefix]
-    static bool PerfectComms_BlockClickDownGraphic() => !Blocked;
+    static bool PerfectComms_BlockClickDownGraphic() => !PointerBlocked;
 
     [HarmonyPatch(typeof(PassiveButton), nameof(PassiveButton.ReceiveMouseOver))]
     [HarmonyPrefix]
-    static bool PerfectComms_BlockMouseOver() => !Blocked;
+    static bool PerfectComms_BlockMouseOver() => !PointerBlocked;
 
     [HarmonyPatch(typeof(SlideBar), nameof(SlideBar.ReceiveClickDrag))]
     [HarmonyPrefix]
-    static bool PerfectComms_BlockSlideDrag() => !Blocked;
+    static bool PerfectComms_BlockSlideDrag() => !PointerBlocked;
 
     [HarmonyPatch(typeof(SlideBar), nameof(SlideBar.ControllerIncrease))]
     [HarmonyPrefix]
@@ -49,7 +51,7 @@ public static class VoiceModalInputBlocker
 
     [HarmonyPatch(typeof(PassiveButtonManager), nameof(PassiveButtonManager.Update))]
     [HarmonyPrefix]
-    static bool PerfectComms_BlockPbmUpdate() => !Blocked;
+    static bool PerfectComms_BlockPbmUpdate() => !PointerBlocked;
 
     [HarmonyPatch(typeof(ControllerManager), nameof(ControllerManager.Update))]
     [HarmonyPrefix]
@@ -57,5 +59,5 @@ public static class VoiceModalInputBlocker
 
     [HarmonyPatch(typeof(UnityEngine.EventSystems.EventSystem), "Update")]
     [HarmonyPrefix]
-    static bool PerfectComms_BlockEventSystem() => !Blocked;
+    static bool PerfectComms_BlockEventSystem() => !PointerBlocked;
 }

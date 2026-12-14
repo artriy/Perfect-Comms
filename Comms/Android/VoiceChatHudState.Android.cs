@@ -1,4 +1,5 @@
 #if ANDROID
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using TMPro;
 using UnityEngine;
 
@@ -15,6 +16,16 @@ public static partial class VoiceChatHudState
     private static SpriteRenderer? _radioTouchIconSr;
     private static SpriteRenderer[]? _radioTouchButtonSrs;
     private static TextMeshPro? _radioTouchLabelTmp;
+    internal const string AndroidRadioSprite = "VoiceChatPlugin.Resources.Radio.png";
+    private const float TouchSurfaceSize = 0.60f;
+    private static Color IdlePlate => new(0.09f, 0.09f, 0.09f, _buttonOpacity);
+    private static SpriteRenderer? _micPlate;
+    private static SpriteRenderer? _speakerPlate;
+    private static SpriteRenderer? _radioPlate;
+    private static string _androidHoldStatus = "";
+    private static string _heldChannel = "";
+    internal static bool AndroidRadioVisible => _radioTouchButtonObj != null && _radioTouchButtonObj.activeSelf;
+    internal static VoiceHudRect AndroidPreviewSafePixels => VoiceHudLayout.SafePixels(MainCamera());
     private static int _micTouchFingerId = -1;
     private static int _radioTouchFingerId = -1;
     private static float _radioTouchStartTime;
@@ -35,12 +46,13 @@ public static partial class VoiceChatHudState
             root,
             "radio-touch",
             "VC_RadioTouchButton",
-            "VoiceChatPlugin.Resources.MicOn.png",
+            AndroidRadioSprite,
             AndroidRadioButtonClickNoOp,
             ShowRadioTooltip,
             hideTooltipOnMouseOut: true,
             out var button,
             out var icon,
+            out _radioPlate,
             out var renderers);
         _radioTouchButtonObj = obj;
         _radioTouchButton = button;
@@ -86,33 +98,58 @@ public static partial class VoiceChatHudState
         && !transmitBlocked
         && !blockedByPhasePolicy;
 
-    private static void RefreshAndroidRadioTouchButtonVisuals()
+    private static SpriteRenderer CreateAndroidTouchSurface(GameObject root, PassiveButton button)
     {
-        if (_radioTouchButtonObj == null) return;
+        foreach (var inherited in root.GetComponentsInChildren<Collider2D>(true))
+            if (inherited != null) inherited.enabled = false;
+        var hit = root.AddComponent<BoxCollider2D>();
+        hit.size = Vector2.one * TouchSurfaceSize;
+        button.Colliders = new Il2CppReferenceArray<Collider2D>(new Collider2D[] { hit });
 
-        var sr = ResolveIconSr(_radioTouchButtonObj, ref _radioTouchIconSr);
-        var radioColor = IsInTeamRadioMode()
-            ? new Color(1f, 0.55f, 0.1f)
-            : CanUseTeamRadioInput()
-                ? new Color(1f, 0.78f, 0.22f)
-                : new Color(0.55f, 0.45f, 0.3f);
-        if (sr != null)
+        var plate = new GameObject("TouchSurface");
+        plate.layer = root.layer;
+        plate.transform.SetParent(root.transform, false);
+        plate.transform.localScale = Vector3.one * (TouchSurfaceSize * VoiceHudLayout.FaceScale);
+        var renderer = plate.AddComponent<SpriteRenderer>();
+        renderer.sprite = VoiceUiKit.Rounded(soft: true);
+        renderer.color = IdlePlate;
+        return renderer;
+    }
+
+    private static void RefreshAndroidControlFeedback(bool talking)
+    {
+        if (_micPlate != null) _micPlate.color = talking ? (Color)VoiceUiKit.AccentMiddle : IdlePlate;
+        if (_speakerPlate != null) _speakerPlate.color = _speakerMuted ? (Color)VoiceUiKit.DangerDim : IdlePlate;
+
+        bool transmitting = IsInTeamRadioMode();
+        var state = transmitting || AndroidRadioVisible ? NormalizeTeamRadioState() : VoiceRadioState.None;
+        if (transmitting)
         {
-            sr.sprite = Sprites.MicOn;
-            sr.color = radioColor;
+            string channel = TeamRadioDisplayName(state);
+            if (_heldChannel != channel)
+            {
+                _heldChannel = channel;
+                _androidHoldStatus = $"Radio held: {channel}";
+            }
         }
+        else
+        {
+            _heldChannel = "";
+            _androidHoldStatus = talking ? "Mic held" : "";
+        }
+        if (!AndroidRadioVisible) return;
 
+        Color radioColor = transmitting ? Color.white
+            : CanUseTeamRadioInput() ? new Color(1f, 0.81f, 0.32f) : new Color(0.62f, 0.56f, 0.48f);
+        if (_radioPlate != null)
+            _radioPlate.color = transmitting ? new Color(0.94f, 0.42f, 0.08f)
+                : _radioTouchFingerId >= 0 ? new Color(0.47f, 0.26f, 0.07f) : IdlePlate;
+        if (_radioTouchIconSr != null) _radioTouchIconSr.color = radioColor;
         if (_radioTouchLabelTmp == null) return;
-        string badge = AndroidTeamRadioChannelBadge(NormalizeTeamRadioState());
+        string badge = AndroidTeamRadioChannelBadge(state);
         if (_radioTouchLabelTmp.text != badge)
             _radioTouchLabelTmp.text = badge;
         _radioTouchLabelTmp.color = radioColor;
-    }
-
-    private static void ApplyAndroidRadioOverlayScale()
-    {
-        if (_radioTouchButtonObj != null)
-            _radioTouchButtonObj.transform.localScale = Vector3.one * (_overlayScale * ButtonScale);
     }
 
     private static void DestroyAndroidTouchControls()
@@ -128,32 +165,33 @@ public static partial class VoiceChatHudState
         _radioTouchIconSr = null;
         _radioTouchButtonSrs = null;
         _radioTouchLabelTmp = null;
+        _micPlate = _speakerPlate = _radioPlate = null;
+        _heldChannel = _androidHoldStatus = "";
         ResetAndroidTouchState();
     }
 
-    private static void ClampVoiceButtonViewportPositions(
-        Camera cam,
-        ref Vector3 micPos,
-        ref Vector3 spkPos,
-        ref Vector3 radioPos)
+    private static void PositionAndroidButtons(Camera camera, GameObject mic, GameObject speaker)
     {
-        float minX = float.PositiveInfinity;
-        float maxX = float.NegativeInfinity;
-        float minY = float.PositiveInfinity;
-        float maxY = float.NegativeInfinity;
-        IncludeProposedButtonViewportBounds(
-            cam, _micButtonObj, _micButtonSrs, micPos, ref minX, ref maxX, ref minY, ref maxY);
-        IncludeProposedButtonViewportBounds(
-            cam, _spkButtonObj, _spkButtonSrs, spkPos, ref minX, ref maxX, ref minY, ref maxY);
-        if (_radioTouchButtonObj != null && _radioTouchButtonObj.activeSelf)
-            IncludeProposedButtonViewportBounds(
-                cam, _radioTouchButtonObj, _radioTouchButtonSrs, radioPos,
-                ref minX, ref maxX, ref minY, ref maxY);
+        if (!mic.activeSelf && !speaker.activeSelf && !AndroidRadioVisible) return;
+        float size = _buttonLayout.Anchor.Width;
+        var origin = camera.ScreenToWorldPoint(new Vector3(0f, 0f, ButtonViewportDepth));
+        var extent = camera.ScreenToWorldPoint(new Vector3(size, size, ButtonViewportDepth)) - origin;
+        var parent = mic.transform.parent;
+        var parentScale = parent != null ? parent.lossyScale : Vector3.one;
+        var scale = new Vector3(
+            Mathf.Abs(extent.x) / (TouchSurfaceSize * Mathf.Max(0.0001f, Mathf.Abs(parentScale.x))),
+            Mathf.Abs(extent.y) / (TouchSurfaceSize * Mathf.Max(0.0001f, Mathf.Abs(parentScale.y))), 1f);
+        if (mic.activeSelf) Place(mic.transform, _buttonLayout.Mic);
+        if (speaker.activeSelf) Place(speaker.transform, _buttonLayout.Speaker);
+        if (_radioTouchButtonObj != null && AndroidRadioVisible)
+            Place(_radioTouchButtonObj.transform, _buttonLayout.Radio);
 
-        var delta = ButtonGroupClampDelta(cam, minX, maxX, minY, maxY);
-        micPos += delta;
-        spkPos += delta;
-        radioPos += delta;
+        void Place(Transform button, VoiceHudRect target)
+        {
+            var world = camera.ScreenToWorldPoint(new Vector3(target.CenterX, target.CenterY, ButtonViewportDepth));
+            button.position = new Vector3(world.x, world.y, -100f);
+            button.localScale = scale;
+        }
     }
 
     private static void AndroidMicButtonClick()
@@ -186,19 +224,26 @@ public static partial class VoiceChatHudState
     private static void CreateRadioTouchLabel(GameObject button)
     {
         var labelObject = new GameObject("RadioLabel");
-        labelObject.transform.SetParent(button.transform, false);
-        labelObject.transform.localPosition = new Vector3(0.28f, -0.28f, -1f);
         labelObject.layer = button.layer;
         var label = labelObject.AddComponent<TextMeshPro>();
+        labelObject.transform.SetParent(button.transform, false);
+        labelObject.transform.localPosition = new Vector3(0.116f, -0.072f, -1f);
         label.text = "R";
-        label.fontSize = 2f;
+        label.fontSize = 1.65f;
+        label.enableAutoSizing = true;
+        label.fontSizeMax = 1.65f;
+        label.fontSizeMin = 0.8f;
+        label.overflowMode = TextOverflowModes.Ellipsis;
+        label.richText = false;
+        label.outlineWidth = 0.22f;
+        label.outlineColor = new Color32(9, 11, 18, 255);
         label.fontStyle = FontStyles.Bold;
         label.color = new Color(1f, 0.88f, 0.28f);
         label.alignment = TextAlignmentOptions.Center;
         label.enableWordWrapping = false;
         label.sortingLayerID = SortingLayer.NameToID(VCSorting.Layer);
         label.sortingOrder = ButtonSortOrder + 1;
-        label.rectTransform.sizeDelta = new Vector2(0.65f, 0.65f);
+        label.rectTransform.sizeDelta = new Vector2(0.18f, 0.24f);
         _radioTouchLabelTmp = label;
     }
 
@@ -211,7 +256,9 @@ public static partial class VoiceChatHudState
         };
 
     internal static string AndroidTeamRadioChannelBadge(VoiceRadioState state)
-        => TeamRadioBadge(state);
+        => state.Channel == VoiceTeamRadioChannel.External
+            ? TeamRadioBadge(state)
+            : AndroidTeamRadioChannelBadge(state.Channel);
 
     internal static string AndroidTeamRadioChannelStatus(VoiceTeamRadioChannel channel)
     {
@@ -234,7 +281,7 @@ public static partial class VoiceChatHudState
 
     private static void UpdateAndroidTouchInput()
     {
-        if (VoiceChatPatches.ShouldSuppressVoiceInput())
+        if (VoiceUiKit.BlockGameInput || VoiceChatPatches.ShouldSuppressVoiceInput())
         {
             ReleaseAndroidTouchInput();
             return;
@@ -264,7 +311,7 @@ public static partial class VoiceChatHudState
         {
             var touch = Input.GetTouch(i);
             if (touch.phase != TouchPhase.Began || touch.fingerId == _radioTouchFingerId) continue;
-            if (!TouchHitsButton(touch.position, _micButtonObj)) continue;
+            if (!VoiceHudLayout.Contains(_buttonLayout.Mic, touch.position.x, touch.position.y)) continue;
 
             _micTouchFingerId = touch.fingerId;
             _touchPushToTalkHeld = true;
@@ -293,7 +340,8 @@ public static partial class VoiceChatHudState
 
             if (tracked.phase is TouchPhase.Ended or TouchPhase.Canceled)
             {
-                bool cycle = !_radioTouchTransmitStarted && tracked.phase == TouchPhase.Ended;
+                bool cycle = AndroidShouldCycleRadio(tracked.phase, _radioTouchTransmitStarted,
+                    Time.unscaledTime - _radioTouchStartTime);
                 ReleaseAndroidRadioTouch();
                 if (cycle && CanUseTeamRadioInput()) CycleTeamRadioChannel();
                 return;
@@ -313,7 +361,7 @@ public static partial class VoiceChatHudState
         {
             var touch = Input.GetTouch(i);
             if (touch.phase != TouchPhase.Began || touch.fingerId == _micTouchFingerId) continue;
-            if (!TouchHitsButton(touch.position, _radioTouchButtonObj)) continue;
+            if (!VoiceHudLayout.Contains(_buttonLayout.Radio, touch.position.x, touch.position.y)) continue;
 
             _radioTouchFingerId = touch.fingerId;
             _radioTouchStartTime = Time.unscaledTime;
@@ -335,23 +383,8 @@ public static partial class VoiceChatHudState
         return false;
     }
 
-    private static bool TouchHitsButton(Vector2 screenPosition, GameObject button)
-    {
-        var cam = MainCamera();
-        if (cam == null) return false;
-        var world = cam.ScreenToWorldPoint(new Vector3(screenPosition.x, screenPosition.y, ButtonViewportDepth));
-        var renderers = button.GetComponentsInChildren<SpriteRenderer>(true);
-        foreach (var renderer in renderers)
-        {
-            if (renderer == null || renderer.sprite == null) continue;
-            var bounds = renderer.bounds;
-            float padding = Mathf.Max(bounds.size.x, bounds.size.y) * 0.30f;
-            if (world.x >= bounds.min.x - padding && world.x <= bounds.max.x + padding
-                && world.y >= bounds.min.y - padding && world.y <= bounds.max.y + padding)
-                return true;
-        }
-        return false;
-    }
+    internal static bool AndroidShouldCycleRadio(TouchPhase phase, bool started, float seconds)
+        => phase == TouchPhase.Ended && !started && seconds < RadioTouchHoldThresholdSeconds;
 
     private static void ReleaseAndroidPushToTalkTouch()
     {

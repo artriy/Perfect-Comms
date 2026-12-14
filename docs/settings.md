@@ -14,11 +14,11 @@ A new install opens [first-time setup](/guide#first-time-setup); rerun it from *
 
 | Setting | Default | What it controls |
 | :--- | :---: | :--- |
+| **Mic Mode** | Open&nbsp;Mic | **Open Mic** (voice activation) or **Push To Talk**. |
 | **Mic Volume** | 100% | How loudly your mic is sent; does not affect speech detection. |
 | **Mic Sensitivity** | 1.00 | How easily quiet speech is detected; higher picks up quieter audio. |
 | **Speaker Volume** | 100% | Overall Perfect Comms voice volume you hear. |
 | **Meeting Spatial Audio** | Low | Off, Low, or Full stereo spread for Meeting and End Game voices; Team Radio stays centered. |
-| **Mic Mode** | Open&nbsp;Mic | **Open Mic** (voice activation) or **Push To Talk**. |
 | **Noise Gate** | Off | Removes residual room noise between phrases; off preserves the quietest speech and word endings. |
 | **Noise Suppression** | On | Reduces steady background noise in outgoing audio. |
 | **Stronger Noise Suppression** | Off | Removes more noise when Noise Suppression is on. Quiet speech may sound less natural. |
@@ -34,15 +34,15 @@ A new install opens [first-time setup](/guide#first-time-setup); rerun it from *
 
 Ranges: Mic and Speaker Volume 10% to 200%, Mic Sensitivity 0.25 to 2.00, Voice Falloff Softness 0% to 100%.
 
-The OBS rows sit in a **Streaming** group shown only on native Windows (hidden on Android, Wine, and Proton). While OBS Recording Integration is on, a status panel below it shows the recording state.
+The OBS settings appear at the bottom of **Audio** on native Windows only. While OBS Recording Integration is on, **OBS recording status** shows the recording state.
 
 ## Devices tab
 
 ![The Devices tab of Perfect Comms voice settings](../assets/readme/tab-devices.png)
 
-- **Microphone** and **Speaker** (desktop only) select devices; **Default** follows the system device. Android playback follows the current audio route.
-- A saved device stays listed, with its full name, while temporarily unavailable.
-- **Hear Your Microphone** plays your mic through your output so you hear how you sound. Use headphones to avoid feedback.
+- On desktop, **Microphone** and **Speaker** select devices. **Default** follows the system device. A saved device stays listed while temporarily unavailable.
+- On Android, the system chooses both devices.
+- Under **Microphone test**, select **Start test** to hear yourself. Use headphones to avoid feedback.
 - **Delayed Playback** adds a one-second delay to that test so you can speak, then listen. It is off each time Voice settings opens, and the test stops when you leave the tab or close settings.
 
 ## Keybinds tab (desktop)
@@ -74,7 +74,7 @@ Android uses touch controls instead (see [Android touch controls](/settings#andr
 
 ### Chat behavior
 
-**Allow Keybinds While Chat Is Open** (default Off) allows every shortcut while typing. With it off, only the bindings selected in **Chat Keybinds > Choose Chat Keybinds** work in chat; by default that is Mute and Deafen.
+**Allow all shortcuts in chat** (default Off) allows every shortcut while typing. With it off, only the bindings selected in **Chat shortcuts > Choose shortcuts** work in chat; by default that is Mute and Deafen.
 
 New bindings to <kbd>Right Alt</kbd>, <kbd>Right Ctrl</kbd>, or MB4 to MB7 start allowed in chat; other keys start blocked. Rebinding recalculates this, and you can override it. An allowed printable key both triggers its action and types into chat.
 
@@ -95,50 +95,56 @@ Releasing restores both groups to 100%. Holding both bindings is neutral.
 
 | Setting | Default | What it controls |
 | :--- | :---: | :--- |
-| **Disable Voice Controls HUD** | Off | Hides the mic, deafen, and Android Team Radio buttons; keybinds still work. |
-| **Controls Layout** | Vertical | Vertical or horizontal button layout. |
-| **Button Position X / Y** | 99% / 10% | Screen position of the voice controls. |
-| **Button Scale** | 1.30 | Button size, 0.75 to 3.00. |
-| **Mute / Deafen Status Reminder** | On | Small persistent reminder while muted or deafened. |
-| **Voice Connection Status** | On | Shows lobby connection progress and retry status in any phase; device warnings still show when off. |
+| **Voice controls** | On | Shows the mic, deafen, and Android Team Radio buttons. Keep them on to use Push to Talk or Team Radio by touch. Desktop shortcuts work even when the buttons are hidden. |
+| **Compact mode** | Off | Tap the floating microphone for quick actions. Drag it to move the group. Release to save. |
+| **Button position X / Y** | PC: 99% / 10%<br>Android: 5% / 64% | Measured from the bottom left. On Android, choose **Move controls**, drag or tap in the preview, then **Save position**. You can place voice controls over game buttons. |
+| **Button opacity** | 75% | Adjust idle controls from 25% to 100%. |
+| **Button scale** | 1.30 | Button size, 0.75 to 3.00. |
+| **Controls layout** | Vertical | Arrange the buttons vertically or horizontally. Hidden in desktop compact mode. |
+| **Mute and deafen reminder** | On | Small persistent reminder while muted or deafened. |
+| **Connection status** | On | Shows lobby connection progress and retry status in any phase; device warnings still show when off. |
 
 ### Speaking bar
 
 | Setting | Default | What it controls |
 | :--- | :---: | :--- |
-| **Disable Speaking Bar** | Off | Hides the speaking bar and its settings. |
+| **Speaking bar** | On | Shows the speaking bar and its layout settings. |
 | **Show All Players** | Off | Keeps a slot for every connected player, not only current speakers. |
 | **Live Preview** | Off | Shows a 15-player preview while you edit; turns off when you close settings, leave the HUD tab, or restart. |
 | **Speaking Bar Position** | Top Middle | Top Left, Top Middle, Top Right, Bottom Left, Bottom Middle, Bottom Right, Middle Left, or Middle Right; manual layout overrides it. |
 | **Side Layout** | Single Lane | Left and Right presets without manual layout: one lane or **Wrapped** columns. Top/Bottom Middle always wrap. Guided setup picks Wrapped. |
-| **Speaking Bar Name Position** | Auto | Auto, Bottom, Top, Left, or Right. |
+| **Name position** | Auto | Auto, Bottom, Top, Left, or Right. |
 | **Speaking Bar Scale** | 100% | Icon and name size, 50% to 225%. |
 | **Speaking Bar Backdrop** | On | Translucent backdrop behind the bar. |
-| **Speaking Bar Manual Layout** | Off | Replaces the preset with the manual controls below. |
+| **Manual layout** | Off | Replaces the preset with the manual controls below. |
 
 Manual layout adds **Speaking Bar Layout** (Vertical or Horizontal, default Horizontal), **Avatar Facing** (Right or Left, default Right), and **Speaking Bar X / Y** (0% to 100%, default 50% / 85%).
 
 ### Meeting overlay
 
-**Meeting Speaking Overlay** (default On) glows the real speaker's meeting card. Task-phase disguises, concealment, and blindness do not affect it once the meeting reveals identities; compatible mods can still hide or reattribute it.
+**Meeting glow** (default On) highlights the real speaker's meeting card. Task-phase disguises, concealment, and blindness do not affect it once the meeting reveals identities; compatible mods can still hide or reattribute it.
 
 ## Advanced tab
 
 ![The Advanced tab of Perfect Comms voice settings](../assets/readme/tab-advanced.png)
 
 - **First-Time Setup > Run setup again** reopens guided setup. Settings change only if you finish with changes; **Use existing settings** keeps everything and marks setup complete.
-- **Show Fake 15 Players** fills the speaking bar with a test roster. Hidden while the bar is disabled; resets off each launch.
+- **Show 15 sample players** fills the speaking bar with a test roster. Hidden while the bar is disabled; resets off each launch.
 - **Diagnostics** writes detailed voice and mic-calibration logs. Resets off each launch; leave it off unless investigating a problem.
 
 ## Player volume mixer
 
-Press <kbd>Shift</kbd>+<kbd>B</kbd> to open **Player Volumes**: a saved slider per player (0% to 200%), a reset-to-100% action, and a live speaking meter. Only affects what you hear.
+Press <kbd>Shift</kbd>+<kbd>B</kbd> on desktop, tap **Audio > Open mixer** in an Android voice session, or choose **Player volumes** from the compact menu. Each player has a saved slider (0% to 200%), a reset arrow and a live speaking meter. Only affects what you hear. On desktop, use the arrow keys to select a player and adjust their volume. <kbd>Backspace</kbd> resets the selected player to 100%.
 
 ## Android touch controls
 
-Android Voice settings has Audio, Devices, HUD, and Advanced tabs, and uses on-screen buttons:
+Switch between **Audio**, **Devices**, **HUD**, and **Advanced** at the top of Voice settings. Swipe up or down to scroll, drag sideways to adjust a slider, and tap **?** for details. Each tab remembers its scroll position until you close the menu.
+
+**Advanced > Menu size** changes the voice menus without resizing the in-game buttons. Choose **Compact**, **Standard** (default), or **Large**. Use **HUD > Button scale** for the in-game controls:
 
 - **Open Mic:** tap the mic button to mute or unmute.
 - **Push To Talk:** hold the mic button to speak.
 - **Team Radio** (when available): tap to change channel, hold to transmit.
 - Tap the speaker button to deafen or undeafen.
+
+With **HUD > Compact mode** on, tap the floating icon to mute or unmute an open mic, deafen or undeafen, adjust player volumes, or open voice settings. Tap outside to close. Push to Talk and Team Radio keep their own hold buttons so dragging the icon never transmits.

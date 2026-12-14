@@ -107,7 +107,7 @@ These are two examples of mods that add role-specific voice rules through the [P
 
 ## Connection status messages
 
-Shown above the voice controls when **HUD > Voice Connection Status** is on ([HUD tab](/settings#hud-tab)). The trailing dots animate.
+Shown above the voice controls when **HUD > Connection status** is on ([HUD tab](/settings#hud-tab)). The trailing dots animate.
 
 | Message | Meaning |
 | :--- | :--- |

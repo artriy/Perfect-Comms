@@ -29,28 +29,31 @@ public static partial class VoiceChatHudState
         return pushToTalkBlocked ? GhostMicrophoneAudience.PushToTalk : GhostMicrophoneAudience.GhostsOnly;
     }
 
-    private static string GhostListeningMicrophoneStatus()
+    private static GhostMicrophoneAudience CurrentGhostMicrophoneAudience()
     {
         var phase = VoiceSceneState.ResolvePhase();
         var local = PlayerControl.LocalPlayer;
-        if (local == null || local.Data == null) return string.Empty;
+        if (local == null || local.Data == null) return GhostMicrophoneAudience.None;
         VoiceRoleMuteState.GetVoiceLifeState(local, phase, out bool dead, out bool spectator);
         bool ghostOnly = VoiceGhostListeningPolicy.IsGhostOnlySpeaker(
             VoiceRoomSettingsState.Current, phase, dead, spectator, local.Data.Role?.IsImpostor == true);
-        if (!ghostOnly) return string.Empty;
+        if (!ghostOnly) return GhostMicrophoneAudience.None;
         return ResolveGhostMicrophoneAudience(
             ghostOnly,
             TryGetLocalTransmitBlockReason(out _),
             IsManualMuteActive(),
             _speakerMuted,
             VoiceSettings.Instance?.MicMode.Value == VoiceMicMode.PushToTalk && !_pushToTalkHeld,
-            IsInTeamRadioMode()) switch
+            IsInTeamRadioMode());
+    }
+
+    private static string GhostListeningMicrophoneStatus()
+        => CurrentGhostMicrophoneAudience() switch
         {
             GhostMicrophoneAudience.PushToTalk => "Push To Talk",
             GhostMicrophoneAudience.GhostsOnly => "Ghosts only",
             _ => string.Empty,
         };
-    }
 
     private static void UpdateGhostListeningNotice(HudManager? hud)
     {
@@ -94,18 +97,7 @@ public static partial class VoiceChatHudState
         if (TryGetTextViewportBounds(cam, _ghostListeningNoticeText,
                 out float minX, out float maxX, out float minY, out float maxY))
         {
-            float controlMinX = float.PositiveInfinity, controlMaxX = float.NegativeInfinity;
-            float controlMinY = float.PositiveInfinity, controlMaxY = float.NegativeInfinity;
-            IncludeGhostListeningControlBounds(cam, _micButtonObj, _micButtonSrs,
-                ref controlMinX, ref controlMaxX, ref controlMinY, ref controlMaxY);
-            IncludeGhostListeningControlBounds(cam, _spkButtonObj, _spkButtonSrs,
-                ref controlMinX, ref controlMaxX, ref controlMinY, ref controlMaxY);
-#if ANDROID
-            IncludeGhostListeningControlBounds(cam, _radioTouchButtonObj, _radioTouchButtonSrs,
-                ref controlMinX, ref controlMaxX, ref controlMinY, ref controlMaxY);
-#endif
-            VoiceHudRect controls = float.IsInfinity(controlMinX) ? default :
-                new VoiceHudRect(controlMinX, controlMinY, controlMaxX - controlMinX, controlMaxY - controlMinY);
+            var controls = ControlViewportBounds(cam);
             VoiceHudRect status = default;
             if (_compactStatusObj != null && _compactStatusObj.activeInHierarchy &&
                 TryGetTextViewportBounds(cam, _compactStatusTmp,
@@ -165,15 +157,6 @@ public static partial class VoiceChatHudState
         => obstruction.Width > 0f && obstruction.Height > 0f &&
            notice.XMin < obstruction.XMax + gap && notice.XMax > obstruction.XMin - gap &&
            notice.YMin < obstruction.YMax + gap && notice.YMax > obstruction.YMin - gap;
-
-    private static void IncludeGhostListeningControlBounds(
-        Camera cam, GameObject? control, SpriteRenderer[]? renderers,
-        ref float minX, ref float maxX, ref float minY, ref float maxY)
-    {
-        if (control == null || !control.activeInHierarchy) return;
-        IncludeProposedButtonViewportBounds(cam, control, renderers, control.transform.position,
-            ref minX, ref maxX, ref minY, ref maxY);
-    }
 
     private static void ShiftGhostListeningNotice(Camera cam, float x, float y)
     {

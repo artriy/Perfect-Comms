@@ -80,24 +80,24 @@ const ticks = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
       </div>
       <div class="pc-row">
         <div>
-          <div class="pc-name">Voice Occlusion</div>
-          <div class="pc-hint">What walls do to voices while Walls Block Audio is on. Default Vision Only.</div>
+          <div class="pc-name">Walls block audio</div>
+          <div class="pc-hint">Apply the wall effect to nearby voices. Default On.</div>
         </div>
-        <PanelSelector v-model="settings.occlusion" class="control wide" :options="OCCLUSION_OPTIONS" label="Voice Occlusion" />
+        <PanelToggle v-model="settings.wallsBlock" label="Walls block audio" />
       </div>
       <div class="pc-row">
         <div>
-          <div class="pc-name">Walls Block Audio</div>
-          <div class="pc-hint">Map walls obstruct voice using Voice Occlusion. Default On.</div>
+          <div class="pc-name">Wall effect</div>
+          <div class="pc-hint">What you hear through walls and doors. Default Vision Only.</div>
         </div>
-        <PanelToggle v-model="settings.wallsBlock" label="Walls Block Audio" />
+        <PanelSelector v-model="settings.occlusion" class="control wide" :options="OCCLUSION_OPTIONS" label="Wall effect" />
       </div>
       <div class="pc-row">
         <div>
-          <div class="pc-name">Hear People in Vision Only</div>
+          <div class="pc-name">Visible players only</div>
           <div class="pc-hint">Hear only players inside your vision. Default On.</div>
         </div>
-        <PanelToggle v-model="settings.onlyInSight" label="Hear People in Vision Only" />
+        <PanelToggle v-model="settings.onlyInSight" label="Visible players only" />
       </div>
     </div>
 

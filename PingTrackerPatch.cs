@@ -2003,26 +2003,25 @@ public static class PingTrackerPatch
         _slotOrder.Clear();
     }
 
-    [HarmonyPatch(typeof(HudManager), nameof(HudManager.Start))]
-    private static class HudStartPatch
+    private static HudManager? _currentHud;
+
+    internal static bool HudReady(HudManager hud) => hud != null && hud == _currentHud;
+
+    internal static void ObserveHud(HudManager hud)
     {
-        private static void Postfix()
-        {
-            DestroySpeakingBarSlots();
-            _activeSpeakerIds.Clear();
-            _activeSpeakerLevels.Clear();
-            _fadedSlotIds.Clear();
-            _playerLookup.Clear();
-            ResetPublicDeathState();
-            VoiceOverlayState.InvalidateCache();
-            VoiceIdentityPrivacyRuntime.Reset();
-            VoiceVolumeMenu.ForceClose();
-            CrewmateAvatarRenderer.ClearCache();
-            _layoutDirty = false;
-            _sortingDirty = false;
-            if (_barRoot != null) { Object.Destroy(_barRoot); _barRoot = null; _barSortingGroup = null; _backdropSR = null; }
-            _barAspect = null;
-        }
+        if (hud == null || hud == _currentHud) return;
+        ClearSpeakingBar();
+        _activeSpeakerNames.Clear();
+        _playerLookup.Clear();
+        VoiceVolumeMenu.ForceClose();
+        CrewmateAvatarRenderer.ClearCache();
+        _sortingDirty = false;
+        if (_barRoot != null) Object.Destroy(_barRoot);
+        _barRoot = null;
+        _barSortingGroup = null;
+        _backdropSR = null;
+        _barAspect = null;
+        _currentHud = hud;
     }
 
     private static void ApplyTopSorting(GameObject go)

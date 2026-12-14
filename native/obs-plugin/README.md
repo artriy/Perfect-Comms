@@ -6,7 +6,7 @@ Optional Windows x64 plugin for native Windows Perfect Comms and official 64-bit
 
 1. Install the matching desktop `PerfectComms.dll` in Among Us as usual. Close OBS, then extract `PerfectComms-OBS-win-x64.zip` into your OBS installation folder, alongside its existing `bin`, `data`, and `obs-plugins` folders. Merge the folders and restart OBS. Do not install this ZIP into BepInEx.
 2. Check the layout: `obs-plugins/64bit/perfect-comms-obs.dll`. The ZIP also includes this README, `GPL-2.0.txt`, `LGPL-2.1.txt`, and `LICENSE-NOTICE.txt`. It contains no OBS runtime or automatic installer.
-3. In Perfect Comms **Voice Settings > Audio > Streaming**, enable **OBS Recording Integration**, then join voice. Set **Separate Voice Files** to **Per player** (default) or **Alive / dead**. Mode changes apply to the next recording.
+3. In Perfect Comms **Voice Settings > Audio**, enable **OBS Recording Integration**, then join voice. Set **Separate Voice Files** to **Per player** (default) or **Alive / dead**. Mode changes apply to the next recording.
 4. In OBS Sources, add **Perfect Comms** once and reuse it through **Add Existing** across scenes. Duplicate new instances stay silent. Keep **Advanced Audio Properties > Sync Offset** at **0 ms**; offset changes are rejected.
 5. Avoid capturing voice chat twice. Turn **OBS Compatibility Mode** off in Perfect Comms and remove any Application Audio Capture of **Perfect Comms Audio**; the **Perfect Comms** source replaces it. Capture game sound with an **Application Audio Capture** of **Among Us** instead of **Desktop Audio**, because Desktop Audio also contains voice chat. A typical setup has three audio sources: **Perfect Comms** (voice chat), **Among Us** (game sound), and your microphone.
 6. Select Advanced output mode in OBS **Settings > Output**, enable the recording audio tracks you need, and assign sources in **Advanced Audio Properties**. For example: track 1 combined mix, track 2 game, track 3 your microphone, track 4 the combined Perfect Comms source. The separate WAVs do not consume OBS's six available tracks.
@@ -25,7 +25,7 @@ Stems follow permitted incoming voice, local deafen and Speaker Volume, player/g
 
 ## Status and troubleshooting
 
-Perfect Comms **Audio > Streaming** shows Off, Waiting for OBS, Connected, Recording, Paused, or Recording error. **Open Guide** opens the [player setup guide](https://github.com/artriy/Perfect-Comms/wiki/Players#obs-recording-integration). OBS source Properties shows status and output folder; click **Refresh connection and recording status** to update it.
+Perfect Comms **Audio > OBS recording status** shows Off, Waiting for OBS, Connected, Recording, Paused, or Recording error. **Open Guide** opens the [player setup guide](https://github.com/artriy/Perfect-Comms/wiki/Players#obs-recording-integration). OBS source Properties shows status and output folder; click **Refresh connection and recording status** to update it.
 
 - Missing source: check that `obs-plugins/64bit/perfect-comms-obs.dll` is inside your OBS installation folder, restart 64-bit OBS, and inspect the OBS log for load errors.
 - Waiting for OBS: join voice with the integration enabled, add the source, and run OBS and Among Us as the same Windows user.

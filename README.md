@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/voice-settings-demo.webp" alt="Perfect Comms voice settings recorded in game: dragging Mic Volume, turning on Noise Gate, scrolling, and switching tabs" width="860">
+  <img src="assets/readme/voice-settings-demo.webp" alt="Perfect Comms desktop menu previews: audio, devices, keybinds, HUD and advanced settings" width="860">
 </p>
 
 ## Features
@@ -89,12 +89,13 @@ Android support is the single managed `PerfectCommsStarlight.dll` tester build. 
 - **Push To Talk:** hold the microphone button while speaking.
 - **Team Radio:** tap its button to change channel, hold it to transmit.
 - **Deafen:** tap the speaker button. Deafening mutes playback and pauses your microphone.
+- **Compact mode:** turn it on in **Voice settings > HUD**. Drag the floating mic to move it, or tap for voice actions, player volumes and settings. Push To Talk and Team Radio keep separate hold buttons.
 
 </details>
 
 ## Settings
 
-Click a tab to see that screen exactly as it looks in game.
+Expand a tab to preview the desktop settings.
 
 <details name="settings-tab" open>
 <summary><b>Audio</b> &nbsp;·&nbsp; Tune your microphone and what you hear.</summary>

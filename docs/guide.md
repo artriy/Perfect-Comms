@@ -15,16 +15,20 @@ A new installation opens the guided setup automatically. Nothing is saved until 
 
 | Step | What you choose |
 | :--- | :--- |
-| **Audio** | Microphone and output, levels, Open Mic or Push To Talk. |
-| **Controls** | Voice controls; on desktop, whether keybinds stay active while chat is open. |
-| **HUD** | Voice controls, connection status, speaking bar, meeting overlay, speaking-bar layout with live preview. |
+| **Audio** | Test your microphone and output and adjust playback volume. Android uses the system audio route. On desktop you can also choose devices. |
+| **Controls** | Choose Open Mic or Push To Talk and whether to start muted or deafened. On desktop, set keybinds and whether they stay active while chat is open. |
+| **HUD** | Voice controls, connection status, speaking bar, meeting overlay, and speaking-bar layout. On Android, use **HUD > Live Preview** in Voice settings to preview your layout after setup. |
 | **Review** | Check and save everything together. |
 
 Run it again from **Voice settings > Advanced > First-Time Setup > Run setup again**.
 
+Choose **Leave setup** to keep your existing settings or continue editing. On **Review**, use **Edit** to change a step before saving.
+
 ## Everyday controls
 
 Open **Voice settings** from the Options menu or with <kbd>F10</kbd> on desktop; hosts open **Host voice settings** with <kbd>F11</kbd> or the **Lobby-wide · Perfect Comms** chip at the lobby game-settings console. Every local setting, desktop keybind, chat behavior, and Android touch control is listed in **[Voice settings and controls](/settings)**.
+
+For one movable button on Android or desktop, turn on **Voice settings > HUD > Compact mode**. Drag the microphone to place it. Tap or click it for mute, deafen, player volumes and voice settings. Tap outside to close. In Push to Talk mode, hold your mic button or key instead of toggling mute.
 
 ## During a match
 
@@ -51,7 +55,7 @@ The speaking bar shows active speakers only or reserves a slot for every connect
 
 ### Voice lobbies
 
-The voice lobby browser button in the main menu opens **Voice lobbies**, which lists up to 100 public voice-enabled lobbies. Hosts list their lobby with **Public Voice Lobby** in the Lobby tab of Host voice settings; this affects discovery only, not the match rules.
+Select **Prox Lobbies** on the main menu to open **Voice lobbies**, which lists up to 100 public voice-enabled lobbies. Hosts list their lobby with **Public Voice Lobby** in the Lobby tab of Host voice settings; this affects discovery only, not the match rules.
 
 Each row shows title, host, region, language, code, lobby or in-game status and duration, and player count. The button reads **Join** or the reason you cannot join: **Full**, **In game**, **Wrong version**, **No code**, **No region**, or **Unavailable**. **Refresh** reloads the list. **Wrong version** compares only the voice protocol; see [Compatibility](/compatibility#voice-lobbies-and-wrong-version).
 

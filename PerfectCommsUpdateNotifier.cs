@@ -13,8 +13,20 @@ namespace VoiceChatPlugin;
 
 internal static class PerfectCommsUpdateNotifier
 {
-    private const float PanelWidth = 420f;
-    private const float PanelHeight = 160f;
+#if ANDROID
+    private const float PanelWidth = 508f;
+    private const float TitleSize = 28f;
+    private const float ButtonHeight = 76f;
+    private const float DownloadWidth = 244f;
+#else
+    private const float PanelWidth = 456f;
+    private const float TitleSize = 26f;
+    private const float ButtonHeight = 52f;
+    private const float DownloadWidth = 216f;
+#endif
+    private const float Pad = 18f;
+    private const float DownloadX = PanelWidth - Pad - DownloadWidth;
+    private const float DismissWidth = DownloadX - 14f - Pad;
 
     private static GameObject? _root;
     private static RectTransform? _rootRect;
@@ -54,7 +66,7 @@ internal static class PerfectCommsUpdateNotifier
     internal static void Update(MainMenuManager menu)
     {
         TickUi();
-        if (VoiceFirstRunSetup.ShouldDeferMainMenuPopups || VoiceUiKit.AnyPanelOpen) return;
+        if (ShouldDefer || VoiceUiKit.BlockGameInput) return;
         if (_root != null) return;
         if (_shownLoadId == _mainMenuLoadId) return;
         PerfectCommsUpdateInfo? info;
@@ -130,6 +142,17 @@ internal static class PerfectCommsUpdateNotifier
         _appear = 0f;
     }
 
+    private static bool ShouldDefer
+    {
+        get
+        {
+#if WINDOWS
+            if (VoiceHelperBlockedNotice.Root != null) return true;
+#endif
+            return VoiceFirstRunSetup.ShouldDeferMainMenuPopups || VoiceUiKit.AnyPanelOpen;
+        }
+    }
+
     private static bool ShouldShow(PerfectCommsUpdateInfo? info)
     {
         if (info == null || !info.Enabled) return false;
@@ -147,7 +170,6 @@ internal static class PerfectCommsUpdateNotifier
         _owner = menu;
         _rootRect = VoiceUiKit.Rect("PerfectComms_UpdateNotification", VoiceUiKit.Canvas.transform);
         _rootRect.Anchor(new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(1f, 0f));
-        _rootRect.sizeDelta = new Vector2(PanelWidth, PanelHeight);
         _root = _rootRect.gameObject;
         _group = _root.AddComponent<CanvasGroup>();
         _appear = 0f;
@@ -162,47 +184,50 @@ internal static class PerfectCommsUpdateNotifier
         surface.rectTransform.Anchor(Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f));
         surface.rectTransform.offsetMin = Vector2.one;
         surface.rectTransform.offsetMax = -Vector2.one;
-        var mark = VoiceUiKit.SpectrumImage("Spectrum", _rootRect);
-        mark.rectTransform.Anchor(new Vector2(0f, 1f), Vector2.one, new Vector2(0.5f, 1f));
-        mark.rectTransform.sizeDelta = new Vector2(-32f, 2f);
 
         var logo = VoiceUiKit.Rect("Logo", _rootRect).gameObject.AddComponent<UnityEngine.UI.Image>();
         logo.sprite = VoiceUiBranding.Logo();
         logo.preserveAspect = true;
         logo.raycastTarget = false;
         logo.rectTransform.Anchor(new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
-        logo.rectTransform.sizeDelta = new Vector2(28f, 40f);
-        logo.rectTransform.anchoredPosition = new Vector2(20f, -22f);
+        logo.rectTransform.sizeDelta = new Vector2(44f, 44f);
+        logo.rectTransform.anchoredPosition = new Vector2(Pad, -18f);
+        const float textLeft = Pad + 56f;
+        const float textWidth = PanelWidth - textLeft - Pad;
         var title = VoiceUiKit.Text("Title", _rootRect,
             string.IsNullOrWhiteSpace(info.Title) ? "Update available" : info.Title.Trim(),
-            18f, VoiceUiKit.TextBright, TextAlignmentOptions.Left, FontStyles.Bold);
+            TitleSize, VoiceUiKit.TextBright, TextAlignmentOptions.Left, FontStyles.Bold);
         title.richText = false;
-        title.enableAutoSizing = true;
-        title.fontSizeMax = 18f;
-        title.fontSizeMin = 14f;
+        title.enableWordWrapping = true;
         title.overflowMode = TextOverflowModes.Ellipsis;
         title.rectTransform.Anchor(new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
-        title.rectTransform.sizeDelta = new Vector2(328f, 30f);
-        title.rectTransform.anchoredPosition = new Vector2(68f, -20f);
+        float titleHeight = Mathf.Clamp(Mathf.Ceil(title.GetPreferredValues(title.text, textWidth, 0f).y), 40f, 80f);
+        title.rectTransform.sizeDelta = new Vector2(textWidth, titleHeight);
+        title.rectTransform.anchoredPosition = new Vector2(textLeft, -14f);
+        string releaseUrl = info.ReleaseUrl;
+        bool hasRelease = !string.IsNullOrWhiteSpace(releaseUrl);
         var version = VoiceUiKit.Text("Version", _rootRect,
-            string.IsNullOrWhiteSpace(info.LatestVersion) ? "View the latest release."
-                : "Available version " + info.LatestVersion.Trim(),
-            14f, VoiceUiKit.TextMuted, TextAlignmentOptions.Left);
+            !string.IsNullOrWhiteSpace(info.LatestVersion) ? "Version " + info.LatestVersion.Trim()
+                : hasRelease ? "View the latest release." : "Release link unavailable.",
+            23f, VoiceUiKit.TextMuted, TextAlignmentOptions.Left);
         version.richText = false;
         version.overflowMode = TextOverflowModes.Ellipsis;
         version.rectTransform.Anchor(new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
-        version.rectTransform.sizeDelta = new Vector2(328f, 24f);
-        version.rectTransform.anchoredPosition = new Vector2(68f, -54f);
+        version.rectTransform.sizeDelta = new Vector2(textWidth, 34f);
+        version.rectTransform.anchoredPosition = new Vector2(textLeft, -14f - titleHeight);
+        float buttonY = -64f - titleHeight;
+        _rootRect.sizeDelta = new Vector2(PanelWidth, -buttonY + ButtonHeight + Pad);
 
-        string releaseUrl = info.ReleaseUrl;
-        _downloadButton = new VoiceUiKit.ActionButton(_rootRect, "View release", 156f, 40f,
-            20f, -104f, VoiceUiKit.ButtonKind.Primary, () =>
-            {
-                if (!string.IsNullOrWhiteSpace(releaseUrl)) Application.OpenURL(releaseUrl);
-                Clear();
-            }, () => !string.IsNullOrWhiteSpace(releaseUrl));
-        _dismissButton = new VoiceUiKit.ActionButton(_rootRect, "Dismiss", 108f, 40f,
-            190f, -104f, VoiceUiKit.ButtonKind.Ghost, Clear);
+        _dismissButton = new VoiceUiKit.ActionButton(_rootRect, "Dismiss", hasRelease ? DismissWidth : DownloadWidth,
+            ButtonHeight, hasRelease ? Pad : DownloadX, buttonY,
+            hasRelease ? VoiceUiKit.ButtonKind.Secondary : VoiceUiKit.ButtonKind.Primary, Clear);
+        if (hasRelease)
+            _downloadButton = new VoiceUiKit.ActionButton(_rootRect, "View release", DownloadWidth, ButtonHeight,
+                DownloadX, buttonY, VoiceUiKit.ButtonKind.Primary, () =>
+                {
+                    Application.OpenURL(releaseUrl);
+                    Clear();
+                });
         ApplyPresentation();
         VoiceDiagnostics.DebugInfo($"[VC] Showing update notification: {info.Title}");
     }
@@ -217,14 +242,14 @@ internal static class PerfectCommsUpdateNotifier
             Clear();
             return;
         }
-        bool visible = _owner.gameObject.activeInHierarchy &&
-            !VoiceFirstRunSetup.ShouldDeferMainMenuPopups && !VoiceUiKit.AnyPanelOpen;
+        bool visible = _owner.gameObject.activeInHierarchy && !ShouldDefer;
         if (_root.activeSelf != visible) _root.SetActive(visible);
         if (!visible) return;
         _appear = Mathf.MoveTowards(_appear, 1f, Time.unscaledDeltaTime / 0.18f);
         ApplyPresentation();
-        _downloadButton?.Tick(Time.unscaledDeltaTime, _appear >= 1f);
-        _dismissButton?.Tick(Time.unscaledDeltaTime, _appear >= 1f);
+        bool input = _appear >= 1f && !VoiceUiKit.BlockGameInput;
+        _downloadButton?.Tick(Time.unscaledDeltaTime, input);
+        _dismissButton?.Tick(Time.unscaledDeltaTime, input);
     }
 
     private static void ApplyPresentation()
@@ -241,7 +266,7 @@ internal static class PerfectCommsUpdateNotifier
                 canvas.yMin + screenSafe.yMax / Screen.height * canvas.height);
         float fit = Mathf.Min(1f,
             Mathf.Min(Mathf.Max(0f, safe.width - 48f) / PanelWidth,
-                Mathf.Max(0f, safe.height - 48f) / PanelHeight));
+                Mathf.Max(0f, safe.height - 48f) / _rootRect.sizeDelta.y));
         float eased = 1f - Mathf.Pow(1f - _appear, 3f);
         float scale = fit * Mathf.Lerp(0.98f, 1f, eased);
         _rootRect.localScale = new Vector3(scale, scale, 1f);

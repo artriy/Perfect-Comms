@@ -739,5 +739,5 @@ html[data-invite] .tonight:not(.mounted) {
 
 .vp-doc img[src*='/tab-'] {
   width: 100%;
-  aspect-ratio: 59 / 40;
+  aspect-ratio: auto 23 / 13;
 }

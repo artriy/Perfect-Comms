@@ -17,12 +17,12 @@ internal static class VoiceHelperBlockedNotice
     internal const string GuideUrl =
         "https://artriy.github.io/Perfect-Comms/troubleshooting#antivirus-blocks-voice-chat";
 
-    private const float PanelWidth = 600f;
+    private const float PanelWidth = 844f;
     private const float Pad = 24f;
-    private const float StepTextLeft = 60f;
+    private const float StepTextLeft = 80f;
     private const float StepTextWidth = PanelWidth - StepTextLeft - Pad;
-    private const float StepGap = 12f;
-    private const string MutedHex = "#A6ACC3";
+    private const float StepGap = 16f;
+    private const float ButtonHeight = 52f;
 
     private static GameObject? _root;
     private static RectTransform? _rootRect;
@@ -87,10 +87,12 @@ internal static class VoiceHelperBlockedNotice
             return;
         }
 
-        bool phaseAllowed = CanShowInCurrentPhase;
+        var phase = VoiceSceneState.ResolvePhase();
+        bool phaseAllowed = phase == VoiceGamePhase.Lobby ||
+            (phase == VoiceGamePhase.Menu && !VoiceFirstRunSetup.ShouldDeferMainMenuPopups);
         if (_root == null)
         {
-            if (phaseAllowed && !VoiceUiKit.AnyPanelOpen &&
+            if (phaseAllowed && !VoiceUiKit.BlockGameInput &&
                 _autoShownEpisode != VoiceHelperBlockState.Episode)
                 Show();
             if (_root == null) return;
@@ -106,7 +108,14 @@ internal static class VoiceHelperBlockedNotice
         if (!visible) return;
         _appear = Mathf.MoveTowards(_appear, 1f, Time.unscaledDeltaTime / 0.18f);
         ApplyPresentation();
-        bool input = _appear >= 1f;
+        bool input = _appear >= 1f && !VoiceUiKit.BlockGameInput;
+        if (input && Input.GetKeyDown(KeyCode.Escape))
+        {
+            VoiceUiKit.SwallowClick();
+            Clear();
+            return;
+        }
+        _retryButton?.SetText(CanRetry ? "Retry" : "Wait...");
         _openFolderButton?.Tick(Time.unscaledDeltaTime, input);
         _retryButton?.Tick(Time.unscaledDeltaTime, input);
         _guideButton?.Tick(Time.unscaledDeltaTime, input);
@@ -187,79 +196,67 @@ internal static class VoiceHelperBlockedNotice
         surface.rectTransform.Anchor(Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f));
         surface.rectTransform.offsetMin = Vector2.one;
         surface.rectTransform.offsetMax = -Vector2.one;
-        var mark = VoiceUiKit.SpectrumImage("Spectrum", _rootRect);
-        mark.rectTransform.Anchor(new Vector2(0f, 1f), Vector2.one, new Vector2(0.5f, 1f));
-        mark.rectTransform.sizeDelta = new Vector2(-32f, 2f);
 
         var logo = VoiceUiKit.Rect("Logo", _rootRect).gameObject.AddComponent<UnityEngine.UI.Image>();
         logo.sprite = VoiceUiBranding.Logo();
         logo.preserveAspect = true;
         logo.raycastTarget = false;
-        TopLeft(logo.rectTransform, 20f, -24f, 28f, 40f);
+        TopLeft(logo.rectTransform, Pad, -20f, 44f, 44f);
 
-        const float badgeWidth = 82f;
-        const float headerTextWidth = PanelWidth - 62f - Pad - badgeWidth - 12f;
         var title = VoiceUiKit.Text("Title", _rootRect,
             VoiceConnectionStatusPolicy.HelperBlockedTitle(kind),
-            20f, VoiceUiKit.TextBright, TextAlignmentOptions.Left, FontStyles.Bold);
+            30f, VoiceUiKit.TextBright, TextAlignmentOptions.Left, FontStyles.Bold);
         title.richText = false;
-        title.enableAutoSizing = true;
-        title.fontSizeMax = 20f;
-        title.fontSizeMin = 15f;
-        title.overflowMode = TextOverflowModes.Ellipsis;
-        TopLeft(title.rectTransform, 62f, -20f, headerTextWidth, 28f);
+        TopLeft(title.rectTransform, StepTextLeft, -20f, StepTextWidth - 150f, 44f);
+        var status = VoiceUiKit.Text("Status", _rootRect, "Voice off", 23f,
+            VoiceUiKit.Danger, TextAlignmentOptions.Right, FontStyles.Bold);
+        TopLeft(status.rectTransform, PanelWidth - Pad - 140f, -20f, 140f, 44f);
 
         var subtitle = Wrapped("Subtitle", confirmed
                 ? "Your antivirus removed or blocked the Perfect Comms audio helper."
                 : "The Perfect Comms audio helper keeps stopping before voice can start.",
-            14f, VoiceUiKit.TextMuted, headerTextWidth);
-        float subtitleHeight = Preferred(subtitle, headerTextWidth);
-        TopLeft(subtitle.rectTransform, 62f, -50f, headerTextWidth, subtitleHeight);
+            23f, VoiceUiKit.TextMuted, StepTextWidth);
+        float subtitleHeight = Preferred(subtitle, StepTextWidth);
+        TopLeft(subtitle.rectTransform, StepTextLeft, -68f, StepTextWidth, subtitleHeight);
 
-        var badge = VoiceUiKit.Panel("Badge", _rootRect, VoiceUiKit.DangerDim, true, true);
-        TopLeft(badge.rectTransform, PanelWidth - Pad - badgeWidth, -26f, badgeWidth, 26f);
-        var badgeLabel = VoiceUiKit.Text("BadgeLabel", badge.rectTransform, "Voice off", 12f,
-            VoiceUiKit.Danger, TextAlignmentOptions.Center, FontStyles.Bold);
-        badgeLabel.richText = false;
-        badgeLabel.rectTransform.Anchor(Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f));
-        badgeLabel.rectTransform.offsetMin = Vector2.zero;
-        badgeLabel.rectTransform.offsetMax = Vector2.zero;
-
-        float y = -Mathf.Max(74f, 50f + subtitleHeight) - 18f;
-        y = Step(1, y,
+        float y = -84f - subtitleHeight;
+        var divider = VoiceUiKit.Panel("Divider", _rootRect, VoiceUiKit.Divider, false);
+        TopLeft(divider.rectTransform, Pad, y, PanelWidth - Pad * 2f, 1f);
+        y = Step(1, y - 18f,
             "Open <b>Windows Security</b> > Virus & threat protection > <b>Protection history</b>, " +
             "then restore or allow <b>PerfectCommsAudio.exe</b>. " +
-            $"<color={MutedHex}>Other antivirus: check its quarantine.</color>");
+            "If you use another antivirus, check its quarantine.");
 
-        y = Step(2, y, "Add this folder as an antivirus exclusion:") + StepGap - 8f;
-        const float folderButtonWidth = 120f;
-        const float fieldHeight = 36f;
-        float fieldWidth = StepTextWidth - folderButtonWidth - 10f;
-        var field = VoiceUiKit.Panel("FolderField", _rootRect, VoiceUiKit.SegmentWell).Round(VoiceUiKit.RadiusField);
-        TopLeft(field.rectTransform, StepTextLeft, y, fieldWidth, fieldHeight);
-        var folder = VoiceUiKit.Text("FolderPath", field.rectTransform, cacheRoot, 13f,
-            VoiceUiKit.TextMuted, TextAlignmentOptions.Left);
+        y = Step(2, y, "Add this folder as an antivirus exclusion:") + StepGap - 10f;
+        const float folderButtonWidth = 156f;
+        const float fieldWidth = StepTextWidth - folderButtonWidth - 16f;
+        const float pathWidth = fieldWidth - 32f;
+        var field = VoiceUiKit.Panel("FolderField", _rootRect, VoiceUiKit.ControlBg).Round(VoiceUiKit.RadiusField);
+        var folder = VoiceUiKit.Text("FolderPath", field.rectTransform,
+            string.IsNullOrWhiteSpace(cacheRoot) ? "Folder unavailable" : cacheRoot, 21f,
+            VoiceUiKit.TextPrimary, TextAlignmentOptions.Left);
         folder.richText = false;
-        folder.overflowMode = TextOverflowModes.Ellipsis;
-        folder.rectTransform.Anchor(Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f));
-        folder.rectTransform.offsetMin = new Vector2(12f, 0f);
-        folder.rectTransform.offsetMax = new Vector2(-12f, 0f);
-        _openFolderButton = new VoiceUiKit.ActionButton(_rootRect, "Open folder", folderButtonWidth, 34f,
-            StepTextLeft + fieldWidth + 10f, y - 1f, VoiceUiKit.ButtonKind.Secondary, OpenHelperFolder,
-            () => !string.IsNullOrWhiteSpace(VoiceHelperBlockState.CacheRoot), maxLabelSize: 15f);
-        y -= fieldHeight + StepGap + 4f;
+        folder.enableWordWrapping = true;
+        float fieldHeight = Mathf.Max(ButtonHeight, Preferred(folder, pathWidth) + 20f);
+        TopLeft(field.rectTransform, StepTextLeft, y, fieldWidth, fieldHeight);
+        TopLeft(folder.rectTransform, 16f, 0f, pathWidth, fieldHeight);
+        _openFolderButton = new VoiceUiKit.ActionButton(_rootRect, "Open folder", folderButtonWidth, ButtonHeight,
+            PanelWidth - Pad - folderButtonWidth, y - (fieldHeight - ButtonHeight) * 0.5f,
+            VoiceUiKit.ButtonKind.Secondary, OpenHelperFolder,
+            () => !string.IsNullOrWhiteSpace(VoiceHelperBlockState.CacheRoot));
+        y -= fieldHeight + StepGap;
 
         y = Step(3, y, "Press <b>Retry</b>. Voice starts as soon as the helper runs.");
 
-        float buttonsY = y - 6f;
-        _retryButton = new VoiceUiKit.ActionButton(_rootRect, "Retry", 96f, 40f,
-            Pad, buttonsY, VoiceUiKit.ButtonKind.Primary, Retry, () => CanRetry);
-        _guideButton = new VoiceUiKit.ActionButton(_rootRect, "Open guide", 132f, 40f,
-            Pad + 96f + 10f, buttonsY, VoiceUiKit.ButtonKind.Secondary, OpenGuide);
-        _closeButton = new VoiceUiKit.ActionButton(_rootRect, "Close", 92f, 40f,
-            PanelWidth - Pad - 92f, buttonsY, VoiceUiKit.ButtonKind.Secondary, Clear);
+        float buttonsY = y - 8f;
+        _guideButton = new VoiceUiKit.ActionButton(_rootRect, "Open guide", 156f, ButtonHeight,
+            Pad, buttonsY, VoiceUiKit.ButtonKind.Secondary, OpenGuide);
+        _closeButton = new VoiceUiKit.ActionButton(_rootRect, "Close", 120f, ButtonHeight,
+            PanelWidth - Pad - 264f, buttonsY, VoiceUiKit.ButtonKind.Secondary, Clear);
+        _retryButton = new VoiceUiKit.ActionButton(_rootRect, "Retry", 128f, ButtonHeight,
+            PanelWidth - Pad - 128f, buttonsY, VoiceUiKit.ButtonKind.Primary, Retry, () => CanRetry);
 
-        _panelHeight = -(buttonsY - 40f) + 20f;
+        _panelHeight = -buttonsY + ButtonHeight + Pad;
         _rootRect.sizeDelta = new Vector2(PanelWidth, _panelHeight);
         ApplyPresentation();
         VoiceUiKit.RaiseAbove(_rootRect);
@@ -270,18 +267,12 @@ internal static class VoiceHelperBlockedNotice
 
     private static float Step(int number, float y, string richText)
     {
-        var circle = VoiceUiKit.Panel("StepNumber" + number, _rootRect!, VoiceUiKit.ControlBg, true, true);
-        TopLeft(circle.rectTransform, Pad, y - 1f, 24f, 24f);
-        var digit = VoiceUiKit.Text("Digit", circle.rectTransform, number.ToString(), 13f,
-            VoiceUiKit.Accent, TextAlignmentOptions.Center, FontStyles.Bold);
-        digit.richText = false;
-        digit.rectTransform.Anchor(Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f));
-        digit.rectTransform.offsetMin = Vector2.zero;
-        digit.rectTransform.offsetMax = Vector2.zero;
+        var digit = VoiceUiKit.Text("StepNumber" + number, _rootRect!, number + ".", 23f,
+            VoiceUiKit.TextMuted, TextAlignmentOptions.TopLeft, FontStyles.Bold);
+        TopLeft(digit.rectTransform, Pad, y, StepTextLeft - Pad, 36f);
 
-        var text = Wrapped("StepText" + number, richText, 15f, VoiceUiKit.TextPrimary, StepTextWidth);
-        text.richText = true;
-        float height = Mathf.Max(24f, Preferred(text, StepTextWidth));
+        var text = Wrapped("StepText" + number, richText, 23f, VoiceUiKit.TextPrimary, StepTextWidth);
+        float height = Preferred(text, StepTextWidth);
         TopLeft(text.rectTransform, StepTextLeft, y, StepTextWidth, height);
         return y - height - StepGap;
     }
@@ -333,11 +324,10 @@ internal static class VoiceHelperBlockedNotice
 /// <summary>Voice Settings row shown at the top of every tab while the helper is blocked.</summary>
 internal sealed class HelperBlockedBannerRow : VoiceUiKit.Row
 {
-    internal const float RowHeight = 80f;
-    private const float CardHeight = 72f;
-    private const float RetryWidth = 80f;
-    private const float HowToFixWidth = 112f;
-    private const float ButtonHeight = 34f;
+    internal const float RowHeight = 124f;
+    private const float RetryWidth = 104f;
+    private const float HowToFixWidth = 144f;
+    private const float ButtonHeight = 52f;
 
     private VoiceUiKit.ActionButton _howToFix = null!;
     private VoiceUiKit.ActionButton _retry = null!;
@@ -347,43 +337,27 @@ internal sealed class HelperBlockedBannerRow : VoiceUiKit.Row
         var kind = VoiceHelperBlockState.Kind;
         BuildBase(pane, VoiceConnectionStatusPolicy.HelperBlockedTitle(kind), width, y, RowHeight);
 
-        var card = VoiceUiKit.Panel("BannerBorder", Root, VoiceUiKit.Divider);
-        card.rectTransform.Anchor(new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f));
-        card.rectTransform.sizeDelta = new Vector2(0f, CardHeight);
-        card.rectTransform.anchoredPosition = Vector2.zero;
-        card.rectTransform.SetAsFirstSibling();
-        var fill = VoiceUiKit.Panel("Fill", card.transform, VoiceUiKit.PanelInner);
-        fill.rectTransform.Anchor(Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f));
-        fill.rectTransform.offsetMin = Vector2.one;
-        fill.rectTransform.offsetMax = -Vector2.one;
-
-        var dot = VoiceUiKit.Panel("Dot", Root, VoiceUiKit.Danger, true, true);
-        dot.rectTransform.Anchor(new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0.5f, 0.5f));
-        dot.rectTransform.sizeDelta = new Vector2(8f, 8f);
-        dot.rectTransform.anchoredPosition = new Vector2(EdgePad + 4f, -CardHeight * 0.5f);
-
-        float textLeft = EdgePad + 20f;
-        float textWidth = Mathf.Max(80f, width - textLeft - EdgePad - HowToFixWidth - RetryWidth - 24f);
-        Title.fontSize = 16f;
-        Title.fontSizeMax = 16f;
-        Title.fontSizeMin = 13f;
+        float textWidth = width - 2f * EdgePad - HowToFixWidth - RetryWidth - 36f;
+        Title.fontSize = 28f;
+        Title.fontSizeMax = 28f;
+        Title.fontSizeMin = 23f;
         Title.fontStyle = FontStyles.Bold;
-        Title.color = VoiceUiKit.TextBright;
+        Title.color = VoiceUiKit.Danger;
         Title.richText = false;
         Title.rectTransform.Anchor(new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
-        Title.rectTransform.sizeDelta = new Vector2(textWidth, 22f);
-        Title.rectTransform.anchoredPosition = new Vector2(textLeft, -14f);
+        Title.rectTransform.sizeDelta = new Vector2(textWidth, 38f);
+        Title.rectTransform.anchoredPosition = new Vector2(EdgePad, -12f);
 
         var detail = VoiceUiKit.Text("BannerDetail", Root,
             "Restore or allow PerfectCommsAudio.exe in your antivirus, then press Retry.",
-            13f, VoiceUiKit.TextMuted, TextAlignmentOptions.Left);
+            22f, VoiceUiKit.TextMuted, TextAlignmentOptions.TopLeft);
         detail.richText = false;
-        detail.overflowMode = TextOverflowModes.Ellipsis;
+        detail.enableWordWrapping = true;
         detail.rectTransform.Anchor(new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
-        detail.rectTransform.sizeDelta = new Vector2(textWidth, 20f);
-        detail.rectTransform.anchoredPosition = new Vector2(textLeft, -38f);
+        detail.rectTransform.sizeDelta = new Vector2(textWidth, 62f);
+        detail.rectTransform.anchoredPosition = new Vector2(EdgePad, -52f);
 
-        float buttonY = -(CardHeight - ButtonHeight) * 0.5f;
+        float buttonY = -(RowHeight - ButtonHeight) * 0.5f;
         float retryX = width - EdgePad - RetryWidth;
         _retry = new VoiceUiKit.ActionButton(Root, "Retry", RetryWidth, ButtonHeight,
             retryX, buttonY, VoiceUiKit.ButtonKind.Primary, VoiceHelperBlockedNotice.Retry,
@@ -426,6 +400,7 @@ internal sealed class HelperBlockedBannerRow : VoiceUiKit.Row
             var title = VoiceConnectionStatusPolicy.HelperBlockedTitle(kind);
             if (Title.text != title) Title.text = title;
         }
+        _retry.SetText(VoiceHelperBlockedNotice.CanRetry ? "Retry" : "Wait...");
         _howToFix.Tick(dt, allowInput: false);
         _retry.Tick(dt, allowInput: false);
     }
