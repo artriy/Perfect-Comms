@@ -396,6 +396,7 @@ function sanitizeLobby(body, id) {
 		stateChangedAt: 0,
 		modVersion: clean(body.modVersion, MAX_MOD_VERSION, "unknown"),
 		protocolVersion: clampInt(body.protocolVersion, 1, 999999, 1),
+		requirePerfectComms: body.requirePerfectComms !== false,
 		updatedAt: 0,
 		expiresAt: 0,
 	};

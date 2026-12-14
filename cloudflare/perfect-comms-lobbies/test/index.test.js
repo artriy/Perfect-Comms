@@ -173,6 +173,7 @@ test("host publish broadcasts an owned, sanitized live listing", async () => {
 		stateChangedAt: upserts[0].lobby.stateChangedAt,
 		modVersion: "4.1.7",
 		protocolVersion: 5,
+		requirePerfectComms: true,
 		updatedAt: upserts[0].lobby.updatedAt,
 		expiresAt: upserts[0].lobby.expiresAt,
 	});
@@ -211,6 +212,18 @@ test("host update preserves state age and broadcasts changed players immediately
 
 	assert.equal(second.players, 3);
 	assert.equal(second.stateChangedAt, first.stateChangedAt);
+});
+
+test("mode-only changes reach browsers without treating malformed settings as optional", async () => {
+	const host = new FakeSocket("host");
+	const browser = new FakeSocket("browser");
+	const hub = new LobbyHub(new FakeContext([host, browser]), {});
+	for (const value of [false, "false", false, true]) {
+		await hub.webSocketMessage(host, publish({ requirePerfectComms: value }));
+		const listing = messages(browser, "upsert").at(-1).lobby;
+		assert.equal(listing.requirePerfectComms, value !== false);
+		assert.equal(listing.players, 4);
+	}
 });
 
 test("state transition resets stateChangedAt", async () => {

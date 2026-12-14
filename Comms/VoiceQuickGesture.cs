@@ -10,6 +10,7 @@ internal enum VoiceQuickAction
     Mute,
     Deafen,
     Mixer,
+    Membership,
     Settings
 }
 
@@ -24,21 +25,27 @@ internal struct VoiceQuickGesture
     private VoiceHudPoint _offset;
     private bool _moved;
 
-    internal VoiceQuickAction Hit(in VoiceHudLayout layout, bool pushToTalk, float x, float y)
+    internal static int RowCount(bool mediaEnabled, bool pushToTalk)
+    {
+        var first = !mediaEnabled ? VoiceQuickAction.Membership
+            : pushToTalk ? VoiceQuickAction.Deafen : VoiceQuickAction.Mute;
+        return VoiceQuickAction.Settings - first + 1;
+    }
+
+    internal VoiceQuickAction Hit(in VoiceHudLayout layout, int count, float x, float y)
     {
         if (VoiceHudLayout.Contains(layout.Launcher, x, y)) return VoiceQuickAction.Launcher;
         if (!Expanded) return VoiceQuickAction.None;
-        var popup = layout.QuickActions(pushToTalk);
+        var popup = layout.QuickActions(count);
         if (!VoiceHudLayout.Contains(popup, x, y)) return VoiceQuickAction.None;
-        int count = pushToTalk ? 3 : 4;
         int row = Math.Min(count - 1, (int)((y - popup.Y) * count / popup.Height));
         return VoiceQuickAction.Settings - row;
     }
 
-    internal void Begin(in VoiceHudLayout layout, bool pushToTalk, int finger, float x, float y)
+    internal void Begin(in VoiceHudLayout layout, int count, int finger, float x, float y)
     {
         if (Pressed != VoiceQuickAction.None) return;
-        Pressed = Hit(layout, pushToTalk, x, y);
+        Pressed = Hit(layout, count, x, y);
         if (Pressed == VoiceQuickAction.None)
         {
             Expanded = false;
@@ -62,12 +69,12 @@ internal struct VoiceQuickGesture
         Position = VoiceHudLayout.Drag(layout.DragRange, x, y, _offset);
     }
 
-    internal VoiceQuickAction End(in VoiceHudLayout layout, bool pushToTalk, float x, float y)
+    internal VoiceQuickAction End(in VoiceHudLayout layout, int count, float x, float y)
     {
         Move(layout, x, y);
         var action = Pressed;
         if (Dragging) action = VoiceQuickAction.Move;
-        else if (_moved || Hit(layout, pushToTalk, x, y) != action) action = VoiceQuickAction.None;
+        else if (_moved || Hit(layout, count, x, y) != action) action = VoiceQuickAction.None;
         if (action != VoiceQuickAction.None)
             Expanded = action == VoiceQuickAction.Launcher && !Expanded;
         Pressed = VoiceQuickAction.None;

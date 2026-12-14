@@ -45,6 +45,7 @@ public sealed class VoiceLobbyLiveProtocolTests
             State = "Lobby",
             ModVersion = "4.1.7",
             ProtocolVersion = 5,
+            RequirePerfectComms = false,
         });
 
         using var json = JsonDocument.Parse(payload);
@@ -56,6 +57,7 @@ public sealed class VoiceLobbyLiveProtocolTests
         Assert.Equal("owner-token-at-least-16-characters", lobby.GetProperty("ownerToken").GetString());
         Assert.Equal("North America", lobby.GetProperty("region").GetString());
         Assert.Equal("Lobby", lobby.GetProperty("state").GetString());
+        Assert.False(lobby.GetProperty("requirePerfectComms").GetBoolean());
         Assert.False(lobby.TryGetProperty("ttlSeconds", out _));
     }
 
@@ -93,6 +95,7 @@ public sealed class VoiceLobbyLiveProtocolTests
         Assert.Equal(VoiceLobbyLiveProtocol.WireVersion, envelope.Wire);
         var listing = Assert.Single(envelope.Lobbies!);
         Assert.Equal("Modded EU (MEU)", listing.Region);
+        Assert.True(listing.RequirePerfectComms);
         Assert.Equal("InGame", listing.State);
         Assert.Equal(123, listing.StateChangedAt);
     }

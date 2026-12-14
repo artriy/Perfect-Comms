@@ -28,7 +28,9 @@ Choose **Leave setup** to keep your existing settings or continue editing. On **
 
 Open **Voice settings** from the Options menu or with <kbd>F10</kbd> on desktop; hosts open **Host voice settings** with <kbd>F11</kbd> or the **Lobby-wide · Perfect Comms** chip at the lobby game-settings console. Every local setting, desktop keybind, chat behavior, and Android touch control is listed in **[Voice settings and controls](/settings)**.
 
-For one movable button on Android or desktop, turn on **Voice settings > HUD > Compact mode**. Drag the microphone to place it. Tap or click it for mute, deafen, player volumes and voice settings. Tap outside to close. In Push to Talk mode, hold your mic button or key instead of toggling mute.
+Use **Voice settings > Audio** to join or leave voice without leaving the game. Turn off **Auto-join voice** if you prefer to start with text chat.
+
+For one movable button on Android or desktop, turn on **Voice settings > HUD > Compact mode**. Drag the microphone to place it. Tap or click for voice actions, including joining or leaving voice. Tap outside to close. In Push to Talk mode, hold your mic button or key instead of toggling mute.
 
 ## During a match
 
@@ -57,6 +59,6 @@ The speaking bar shows active speakers only or reserves a slot for every connect
 
 Select **Prox Lobbies** on the main menu to open **Voice lobbies**, which lists up to 100 public voice-enabled lobbies. Hosts list their lobby with **Public Voice Lobby** in the Lobby tab of Host voice settings; this affects discovery only, not the match rules.
 
-Each row shows title, host, region, language, code, lobby or in-game status and duration, and player count. The button reads **Join** or the reason you cannot join: **Full**, **In game**, **Wrong version**, **No code**, **No region**, or **Unavailable**. **Refresh** reloads the list. **Wrong version** compares only the voice protocol; see [Compatibility](/compatibility#voice-lobbies-and-wrong-version).
+Each row shows the total game population, not just the voice participants. **Mod optional** means players without Perfect Comms can join. The button reads **Join** or the reason you cannot join: **Full**, **In game**, **Wrong version**, **No code**, **No region**, or **Unavailable**. **Refresh** reloads the list. See [Compatibility](/compatibility#voice-lobbies-and-wrong-version).
 
 **Edit lobby info** sets the lobby title (40 characters) and language (16 characters). **Save** applies; **Cancel** or closing discards. They appear publicly only when you host with **Public Voice Lobby** on. On desktop, <kbd>Tab</kbd> switches fields, <kbd>Enter</kbd> saves, <kbd>Esc</kbd> cancels.

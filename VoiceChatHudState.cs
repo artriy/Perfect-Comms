@@ -85,6 +85,7 @@ public static partial class VoiceChatHudState
     private static float _btnY = VoiceHudLayout.DefaultY;
     private static VoiceHudLayout _buttonLayout;
     private static bool _compactMode;
+    private static bool UseQuickActions => _compactMode || !VoiceMembership.MediaEnabled;
     private static float _buttonOpacity = 0.75f;
     private static VoiceQuickActions? _quickActions;
     internal static bool QuickActionsOwnPointer => _quickActions?.BlocksPointer == true;
@@ -326,7 +327,7 @@ public static partial class VoiceChatHudState
         _controlsLayout = settings.VoiceControlsLayout.Value;
         _compactMode = settings.CompactMode.Value;
         _buttonOpacity = settings.ButtonOpacity.Value;
-        if (!_compactMode) _quickActions?.Hide();
+        if (!UseQuickActions) _quickActions?.Hide();
         _voiceControlsHudEnabled = VoiceHudFeatureVisibility.Resolve(
             settings.DisableVoiceControlsHud.Value,
             settings.DisableSpeakingBar.Value).VoiceControlsHudVisible;
@@ -361,10 +362,11 @@ public static partial class VoiceChatHudState
         var drag = _quickActions?.DragPosition;
 #if ANDROID
         _buttonLayout = new VoiceHudLayout(VoiceHudLayout.SafePixels(cam), drag?.X ?? _btnX, drag?.Y ?? _btnY,
-            _controlsLayout, _overlayScale, AndroidRadioVisible, _compactMode, IsPushToTalkMode());
+            _controlsLayout, _overlayScale, AndroidRadioVisible, UseQuickActions,
+            VoiceMembership.MediaEnabled && IsPushToTalkMode());
         PositionAndroidButtons(cam, _micButtonObj, _spkButtonObj);
 #else
-        if (_compactMode)
+        if (UseQuickActions)
         {
             if (_hoverBounds.Width > 0f) HideTooltips();
             _buttonLayout = new VoiceHudLayout(VoiceHudLayout.SafePixels(cam), drag?.X ?? _btnX, drag?.Y ?? _btnY,
@@ -615,7 +617,7 @@ public static partial class VoiceChatHudState
         ApplyMicState();
         _lastUpdateStep = "button-visibility";
         UpdateHudButtonsVisibility();
-        if (_compactMode && _voiceControlsHudEnabled && _buttonLayout.Launcher.Width > 0f &&
+        if (UseQuickActions && VoiceMembership.CanToggleVoice && _voiceControlsHudEnabled && _buttonLayout.Launcher.Width > 0f &&
             _micButtonObj != null && _spkButtonObj != null && !VoiceUiKit.BlockGameInput &&
             !VoiceChatPatches.ShouldSuppressVoiceInput() && Minigame.Instance == null &&
             !VoiceOptionsMenuEntry.MenuOpen && !VoiceHostMenuEntry.MenuOpen)
@@ -626,7 +628,7 @@ public static partial class VoiceChatHudState
         else _quickActions?.Hide();
 #if ANDROID
         _lastUpdateStep = "touch-input";
-        if (_voiceControlsHudEnabled)
+        if (_voiceControlsHudEnabled && VoiceMembership.MediaEnabled)
             UpdateAndroidTouchInput();
         else
             ReleaseAndroidTouchInput();
@@ -883,16 +885,19 @@ public static partial class VoiceChatHudState
             return;
         }
 #endif
-        bool showMic = !_compactMode;
+        bool showSpeaker = !UseQuickActions;
+        bool showMic = showSpeaker;
 #if ANDROID
-        showMic |= IsPushToTalkMode();
+        showMic |= VoiceMembership.MediaEnabled && IsPushToTalkMode();
         UpdateAndroidRadioTouchButtonVisibility();
 #endif
+        if (!VoiceMembership.MediaEnabled && (_sharedMicTooltipOwner != SharedMicTooltipOwner.None ||
+            _spkTooltip?.activeSelf == true)) HideTooltips();
         if (_micButtonObj != null && _micButtonObj.activeSelf != showMic) _micButtonObj.SetActive(showMic);
-        if (_spkButtonObj != null && _spkButtonObj.activeSelf == _compactMode) _spkButtonObj.SetActive(!_compactMode);
+        if (_spkButtonObj != null && _spkButtonObj.activeSelf != showSpeaker) _spkButtonObj.SetActive(showSpeaker);
         PositionButtons();
         if (showMic) KeepButtonOnTop(_micButtonObj, ref _micButtonSrs);
-        if (!_compactMode) KeepButtonOnTop(_spkButtonObj, ref _spkButtonSrs);
+        if (showSpeaker) KeepButtonOnTop(_spkButtonObj, ref _spkButtonSrs);
 #if ANDROID
         KeepButtonOnTop(_radioTouchButtonObj, ref _radioTouchButtonSrs);
 #endif
@@ -902,6 +907,7 @@ public static partial class VoiceChatHudState
 
     private static void RefreshButtonVisuals()
     {
+        if (!VoiceMembership.MediaEnabled) return;
 #if ANDROID
         bool talking = false;
 #endif
@@ -987,6 +993,7 @@ public static partial class VoiceChatHudState
     /// </summary>
     internal static void ApplyAudioPolicy(VoiceGameStateSnapshot? snapshot)
     {
+        if (!VoiceMembership.MediaEnabled) return;
         int frame = Time.frameCount;
         int revision = _audioPolicyRevision;
         if (_lastAudioPolicyFrame == frame
@@ -1175,6 +1182,7 @@ public static partial class VoiceChatHudState
 
     internal static void ToggleMicMode()
     {
+        if (!VoiceMembership.MediaEnabled) return;
         var settings = VoiceSettings.Instance;
         if (settings == null) return;
         var next = settings.MicMode.Value == VoiceMicMode.PushToTalk ? VoiceMicMode.OpenMic : VoiceMicMode.PushToTalk;
@@ -1190,6 +1198,7 @@ public static partial class VoiceChatHudState
 
     internal static void ToggleMutePublic()
     {
+        if (!VoiceMembership.MediaEnabled) return;
         if (IsPushToTalkMode()) { SetMuted(false); return; }
         SetMuted(!_micMuted);
     }
@@ -1205,6 +1214,7 @@ public static partial class VoiceChatHudState
 
     internal static void UpdatePushToMuteHeld(bool held)
     {
+        held &= VoiceMembership.MediaEnabled;
         if (_pushToMuteHeld == held) return;
         _pushToMuteHeld = held;
         InvalidateAudioPolicyCache();
@@ -1252,6 +1262,7 @@ public static partial class VoiceChatHudState
 
     internal static bool IsInTeamRadioMode()
         => _teamRadioHeld
+        && VoiceMembership.MediaEnabled
         && NormalizeTeamRadioState().IsActive
         && !_speakerMuted
         && !IsManualMuteActive()
@@ -1308,6 +1319,7 @@ public static partial class VoiceChatHudState
 
     internal static void CycleTeamRadioChannel()
     {
+        if (!VoiceMembership.MediaEnabled) return;
         var current = NormalizeTeamRadioState();
         var choices = BuildTeamRadioChoices();
         var next = VoiceRadioState.None;
@@ -1446,6 +1458,7 @@ public static partial class VoiceChatHudState
 
     internal static void UpdatePushToTalkHeld(bool held)
     {
+        held &= VoiceMembership.MediaEnabled;
         _keyboardPushToTalkHeld = held;
 #if ANDROID
         held = _keyboardPushToTalkHeld || _touchPushToTalkHeld;
@@ -1462,7 +1475,10 @@ public static partial class VoiceChatHudState
         RefreshButtonVisuals();
     }
 
-    internal static void ToggleSpeakerPublic() => SetSpeakerMuted(!_speakerMuted);
+    internal static void ToggleSpeakerPublic()
+    {
+        if (VoiceMembership.MediaEnabled) SetSpeakerMuted(!_speakerMuted);
+    }
 
 
     internal static void SetSpeakerMuted(bool muted)
@@ -1624,11 +1640,23 @@ public static partial class VoiceChatHudState
         if (_androidHoldStatus.Length != 0) transient = _androidHoldStatus;
 #endif
 
-        string warning = VoiceHudWarnings.BuildWarning();
-        if (warning.Length == 0)
-            warning = GhostListeningMicrophoneStatus();
-        bool showManualState = VoiceSettings.Instance?.ShowMuteDeafenStatusAlerts.Value ?? true;
-        bool microphoneMuted = IsManualMuteActive();
+        bool mediaEnabled = VoiceMembership.MediaEnabled;
+        string warning;
+        if (mediaEnabled)
+        {
+            warning = VoiceHudWarnings.BuildWarning();
+            if (warning.Length == 0)
+                warning = GhostListeningMicrophoneStatus();
+        }
+        else
+        {
+            transient = string.Empty;
+            warning = VoiceMembership.Suspended && VoiceMembership.JoinedVoice
+                ? "Voice paused\nWaiting for a host with Perfect Comms"
+                : VoiceMembership.CanToggleVoice ? "Voice off" : string.Empty;
+        }
+        bool showManualState = mediaEnabled && (VoiceSettings.Instance?.ShowMuteDeafenStatusAlerts.Value ?? true);
+        bool microphoneMuted = mediaEnabled && IsManualMuteActive();
         if (!string.Equals(transient, _lastCompactTransient, StringComparison.Ordinal)
             || !string.Equals(warning, _lastCompactWarning, StringComparison.Ordinal)
             || microphoneMuted != _lastCompactMicMuted
@@ -1707,7 +1735,7 @@ public static partial class VoiceChatHudState
         var group = _buttonLayout.Group;
         var menu = _quickActions?.Popup ?? default;
 #if !ANDROID
-        if (!_compactMode) menu = _hoverBounds;
+        if (!UseQuickActions) menu = _hoverBounds;
 #endif
         if (menu.Width > 0f)
         {
@@ -2125,7 +2153,8 @@ public static partial class VoiceChatHudState
         => CanUseTeamRadioInput();
 
     private static bool CanUseTeamRadio()
-        => PlayerControl.LocalPlayer != null
+        => VoiceMembership.MediaEnabled
+        && PlayerControl.LocalPlayer != null
         && PlayerControl.LocalPlayer.Data != null
         && (VoiceRoleMuteState.CanUseTeamRadio(PlayerControl.LocalPlayer)
             || (!VoiceRoleMuteState.IsVoiceDead(PlayerControl.LocalPlayer) && TryGetLocalManagedRadios(out _)));

@@ -54,6 +54,7 @@ public static class HostSettingsPanel
     private static float _contentHeight;
     private static float _animT;
     private static bool _hostNotice;
+    private static string _requirementHint = string.Empty;
     private static int _visSignature = int.MinValue;
     private static int _categorySignature = int.MinValue;
     private static string? _selectedCategoryKey;
@@ -235,6 +236,18 @@ public static class HostSettingsPanel
         _selectedCategoryKey = categoryKey;
         var holders = CollectVisible(category);
         float y = 0f;
+        if (category == 1)
+        {
+            _requirementHint = VoiceMembership.RequirementHint;
+            var row = new VoiceUiKit.ToggleRow(() => VoiceMembership.RequirePerfectComms,
+                required => VoiceMembership.TrySetRequired(required)) { Locked = _requirementHint.Length != 0 }
+                .Build(_shell.PaneRoot, "Require Perfect Comms", _shell.PaneWidth, y, RowH,
+                    "When off, players without the mod can join and use text chat. Installed versions must still match.");
+            row.ShowDescription(row.Locked ? _requirementHint : "Turn off to let players without the mod join.");
+            _rows.Add(row);
+            y -= RowH;
+            AddDivider(y);
+        }
         for (int i = 0; i < holders.Count; i++)
         {
             var holder = holders[i];
@@ -249,13 +262,17 @@ public static class HostSettingsPanel
                 _rows.Add(row);
             }
             y -= RowH;
-            if (i == holders.Count - 1) continue;
-            var div = VoiceUiKit.Panel("Div", _shell.PaneRoot, VoiceUiKit.Divider, false);
+            if (i != holders.Count - 1) AddDivider(y);
+        }
+
+        void AddDivider(float offset)
+        {
+            var div = VoiceUiKit.Panel("Div", _shell!.PaneRoot, VoiceUiKit.Divider, false);
             div.rectTransform.Anchor(new Vector2(0f, 1f), Vector2.one, new Vector2(0.5f, 1f));
             div.rectTransform.sizeDelta = new Vector2(-2f * VoiceUiKit.Row.EdgePad, 1.5f);
-            div.rectTransform.anchoredPosition = new Vector2(0f, y + 1f);
+            div.rectTransform.anchoredPosition = new Vector2(0f, offset + 1f);
         }
-        if (holders.Count == 0)
+        if (_rows.Count == 0)
         {
             var empty = VoiceUiKit.Text("NoVisibleRules", _shell.PaneRoot,
                 "No rules available\n<size=80%>This category has no visible voice options right now.</size>",
@@ -444,7 +461,8 @@ public static class HostSettingsPanel
         if (_rail == null) return;
         if (RefreshCategoriesIfChanged()) return;
         var holders = CollectVisible(_rail.Selected);
-        if (Signature(holders) == _visSignature) return;
+        if (Signature(holders) == _visSignature &&
+            (_rail.Selected != 1 || _requirementHint == VoiceMembership.RequirementHint)) return;
         RebuildRows();
     }
 

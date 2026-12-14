@@ -62,6 +62,7 @@ public static class VoiceSettingsPanel
     private static float _contentHeight;
     private static float _animT;
     private static int _visSignature = int.MinValue;
+    private static int _membershipRevision;
     private static MixSettingsExpansion _expandedMixSettings;
     private static bool _chatKeybindEditorExpanded;
     private static bool _rebuildRequested;
@@ -397,6 +398,7 @@ public static class VoiceSettingsPanel
         }
         _contentHeight = -y;
         _visSignature = Signature(visible);
+        _membershipRevision = VoiceMembership.Revision;
 
         ApplyScroll(resetScroll);
         if (_revealExpandedMix && revealBottom.HasValue)
@@ -457,6 +459,11 @@ public static class VoiceSettingsPanel
         int sig = entries.Count;
         for (int i = 0; i < entries.Count; i++)
             sig = sig * 31 + entries[i].Key.GetHashCode();
+        if (CategoryOrder[_rail!.Selected] == VoiceSettingsCategory.Audio)
+        {
+            sig = sig * 31 + VoiceMembership.Suspended.GetHashCode();
+            sig = sig * 31 + (VoiceMembership.HasRoster ? VoiceMembership.RequirePerfectComms ? 2 : 1 : 0);
+        }
         sig = sig * 31 + VoiceChatLocalSettings.MicDeviceListVersion;
         sig = sig * 31 + VoiceChatLocalSettings.SpkDeviceListVersion;
         return sig;
@@ -558,6 +565,24 @@ public static class VoiceSettingsPanel
 
     private static void BuildAudio(List<Entry> defs, VoiceChatLocalSettings s)
     {
+        if (VoiceMembership.CanToggleVoice)
+        {
+            bool joined = VoiceMembership.JoinedVoice;
+            bool suspended = VoiceMembership.Suspended;
+            string title = !joined ? "Voice off in this room" : suspended ? "Voice paused" : "Voice in this room";
+            string summary = suspended ? "Waiting for a host with Perfect Comms."
+                : !VoiceMembership.HasRoster ? "Game chat works with or without voice."
+                : VoiceMembership.RequirePerfectComms ? "Perfect Comms required. Voice is optional."
+                : "Perfect Comms is optional in this room.";
+            Action(defs, title, summary,
+                joined ? "Leave voice" : "Join voice", () =>
+                {
+                    VoiceUiKit.SwallowClick();
+                    VoiceMembership.SetJoinedVoice(!joined);
+                    _rebuildRequested = true;
+                }, "Join or leave voice for this room only. Leaving stops microphone capture and voice playback. Your mute and deafen settings are kept.");
+        }
+        Toggle(defs, "Auto-join voice", "Join voice automatically in new rooms.", s.AutoJoinVoice);
         defs.Add(new Entry
         {
             Key = "Mic Mode",
@@ -583,7 +608,7 @@ public static class VoiceSettingsPanel
             VoiceUiKit.SwallowClick();
             VoiceVolumeMenu.Show();
         }, "Adjust each player's volume for yourself. Tap reset to return to 100%.",
-            () => VoiceChatRoom.Current != null);
+            () => VoiceMembership.MediaEnabled && VoiceChatRoom.Current != null);
 #endif
         EnumStep(defs, "Meeting spatial audio", "Spread meeting voices across left and right.",
             s.MeetingSpatial, new[] { "Off", "Low", "Full" });
@@ -1168,8 +1193,12 @@ public static class VoiceSettingsPanel
         }
 
         if (Time.frameCount % 20 == 0 ||
+            (_membershipRevision != VoiceMembership.Revision && CategoryOrder[_rail.Selected] == VoiceSettingsCategory.Audio) ||
             (VoiceUiKit.PointerDown && CategoryOrder[_rail.Selected] == VoiceSettingsCategory.Hud))
+        {
+            _membershipRevision = VoiceMembership.Revision;
             RefreshVisibilityIfChanged();
+        }
     }
 
     private static void RefreshVisibilityIfChanged()

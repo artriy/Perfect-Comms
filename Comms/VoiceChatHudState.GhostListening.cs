@@ -59,7 +59,7 @@ public static partial class VoiceChatHudState
     {
         bool synced = AmongUsClient.Instance != null &&
             (AmongUsClient.Instance.AmHost || VoiceRoomSettingsState.RemoteSnapshot.HasValue);
-        if (hud == null || !VoiceHudWarnings.ShouldShowGhostListeningNotice(
+        if (hud == null || !VoiceMembership.MediaEnabled || !VoiceHudWarnings.ShouldShowGhostListeningNotice(
                 VoiceRoomSettingsState.Current, VoiceSceneState.ResolvePhase(), synced))
         {
             if (_ghostListeningNotice != null) _ghostListeningNotice.SetActive(false);

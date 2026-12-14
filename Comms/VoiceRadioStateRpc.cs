@@ -85,6 +85,7 @@ internal static class VoiceRadioStateRpc
                     return;
                 }
 
+                if (!VoiceMembership.CanExchangeVoice(VoiceHostAuthority.FromPlayer(__instance, "rpc").SenderClientId)) return;
                 VoiceChatRoom.ApplyRemoteRadioState(playerId, state, phase);
             }
             catch (Exception ex)

@@ -262,6 +262,7 @@ public class VoiceChatLocalSettings
 #if ANDROID
     public ConfigEntry<bool> AutomaticMicGainEnabled { get; }
 #endif
+    public ConfigEntry<bool> AutoJoinVoice { get; }
     public ConfigEntry<bool> StartMuted { get; }
     public ConfigEntry<bool> StartDeafened { get; }
     public ConfigEntry<bool> AllowKeybindsWhileChatOpen { get; }
@@ -470,6 +471,9 @@ public class VoiceChatLocalSettings
         VadThreshold = config.Bind("Audio.Advanced", "VadThreshold", 0.004f,
             new ConfigDescription("Advanced base speaking indicator threshold. Effective value is divided by MicSensitivity.",
                 new AcceptableValueRange<float>(0.002f, 0.080f)));
+
+        AutoJoinVoice = config.Bind("Audio", "AutoJoinVoice", true,
+            new ConfigDescription("Join voice automatically when entering a new room. Changing this does not affect the current room."));
 
         StartMuted = config.Bind("Audio", "StartMuted", false,
             new ConfigDescription("Starts each voice session with your microphone muted."));

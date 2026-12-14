@@ -31,8 +31,9 @@ public sealed class VoiceQuickActionsTests
         var start = new VoiceHudLayout(Safe, 0.5f, 0.5f, VoiceControlsLayout.Vertical, 1.3f, false, true);
         float targetX = Safe.X + x * Safe.Width, targetY = Safe.Y + y * Safe.Height;
         var gesture = new VoiceQuickGesture();
-        gesture.Begin(start, false, 2, start.Launcher.CenterX, start.Launcher.CenterY);
-        Assert.Equal(VoiceQuickAction.Move, gesture.End(start, false, targetX, targetY));
+        int count = VoiceQuickGesture.RowCount(true, false);
+        gesture.Begin(start, count, 2, start.Launcher.CenterX, start.Launcher.CenterY);
+        Assert.Equal(VoiceQuickAction.Move, gesture.End(start, count, targetX, targetY));
         var moved = new VoiceHudLayout(Safe, gesture.Position.X, gesture.Position.Y,
             VoiceControlsLayout.Vertical, 1.3f, false, true);
         Assert.Equal(targetX, moved.Launcher.CenterX, 3);
@@ -58,7 +59,7 @@ public sealed class VoiceQuickActionsTests
         foreach (var (x, y) in new[] { (0f, 0f), (1f, 0f), (1f, 1f), (0f, 1f), (0.5f, 0.5f), (0.25f, 0.6f) })
         {
             var controls = new VoiceHudLayout(safe, x, y, layout, scale, radio, true, ptt);
-            var popup = controls.QuickActions(ptt);
+            var popup = controls.QuickActions(VoiceQuickGesture.RowCount(true, ptt));
             Assert.True(controls.Launcher.Width > 0 && popup.Width > 0);
             Assert.Equal(ptt, controls.Mic.Width > 0);
             Assert.Equal(radio, controls.Radio.Width > 0);
@@ -80,47 +81,73 @@ public sealed class VoiceQuickActionsTests
         var layout = new VoiceHudLayout(Safe, 0.1f, 0.6f, VoiceControlsLayout.Vertical, 1.3f, true, true, true);
         var gesture = new VoiceQuickGesture();
         var mic = layout.Launcher;
-        gesture.Begin(layout, true, 4, mic.CenterX, mic.CenterY);
-        gesture.Begin(layout, true, 5, layout.Mic.CenterX, layout.Mic.CenterY);
+        int count = VoiceQuickGesture.RowCount(true, true);
+        gesture.Begin(layout, count, 4, mic.CenterX, mic.CenterY);
+        gesture.Begin(layout, count, 5, layout.Mic.CenterX, layout.Mic.CenterY);
         Assert.Equal(4, gesture.Finger);
         gesture.Move(layout, layout.Radio.CenterX, layout.Radio.CenterY);
         Assert.True(gesture.Dragging);
-        Assert.Equal(VoiceQuickAction.Move, gesture.End(layout, true, Safe.XMax + 200, -20f));
+        Assert.Equal(VoiceQuickAction.Move, gesture.End(layout, count, Safe.XMax + 200, -20f));
         Assert.False(gesture.Expanded);
         Assert.Equal(1f, gesture.Position.X);
         Assert.Equal(0f, gesture.Position.Y);
-        gesture.Begin(layout, true, 3, mic.CenterX, mic.CenterY);
-        Assert.Equal(VoiceQuickAction.Launcher, gesture.End(layout, true, mic.CenterX + 1f, mic.CenterY));
+        gesture.Begin(layout, count, 3, mic.CenterX, mic.CenterY);
+        Assert.Equal(VoiceQuickAction.Launcher, gesture.End(layout, count, mic.CenterX + 1f, mic.CenterY));
         Assert.True(gesture.Expanded);
-        gesture.Begin(layout, true, 3, layout.Mic.CenterX, layout.Mic.CenterY);
+        gesture.Begin(layout, count, 3, layout.Mic.CenterX, layout.Mic.CenterY);
         Assert.False(gesture.Expanded);
         Assert.Equal(VoiceQuickAction.None, gesture.Pressed);
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void OnlyMatchingPressAndReleaseSelectAnAction(bool pushToTalk)
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public void OnlyMatchingPressAndReleaseSelectAnAction(bool mediaEnabled, bool pushToTalk)
     {
-        var layout = new VoiceHudLayout(Safe, 0.95f, 0.5f, VoiceControlsLayout.Horizontal, 1.3f, true, true, pushToTalk);
-        var actions = pushToTalk
-            ? new[] { VoiceQuickAction.Deafen, VoiceQuickAction.Mixer, VoiceQuickAction.Settings }
-            : new[] { VoiceQuickAction.Mute, VoiceQuickAction.Deafen, VoiceQuickAction.Mixer, VoiceQuickAction.Settings };
-        var popup = layout.QuickActions(pushToTalk);
+        var layout = new VoiceHudLayout(Safe, 0.95f, 0.5f, VoiceControlsLayout.Horizontal, 1.3f,
+            mediaEnabled, true, mediaEnabled && pushToTalk);
+        var actions = !mediaEnabled
+            ? new[] { VoiceQuickAction.Membership, VoiceQuickAction.Settings }
+            : pushToTalk
+                ? new[] { VoiceQuickAction.Deafen, VoiceQuickAction.Mixer, VoiceQuickAction.Membership, VoiceQuickAction.Settings }
+                : new[] { VoiceQuickAction.Mute, VoiceQuickAction.Deafen, VoiceQuickAction.Mixer, VoiceQuickAction.Membership, VoiceQuickAction.Settings };
+        int count = VoiceQuickGesture.RowCount(mediaEnabled, pushToTalk);
+        var popup = layout.QuickActions(count);
         var launcher = layout.Launcher;
         var gesture = new VoiceQuickGesture();
         for (int i = 0; i < actions.Length; i++)
         {
-            gesture.Begin(layout, pushToTalk, -1, launcher.CenterX, launcher.CenterY);
-            gesture.End(layout, pushToTalk, launcher.CenterX, launcher.CenterY);
+            gesture.Begin(layout, count, -1, launcher.CenterX, launcher.CenterY);
+            gesture.End(layout, count, launcher.CenterX, launcher.CenterY);
             float y = popup.YMax - (i + 0.5f) * popup.Height / actions.Length;
-            gesture.Begin(layout, pushToTalk, -1, popup.CenterX, y);
+            gesture.Begin(layout, count, -1, popup.CenterX, y);
             gesture.Move(layout, popup.XMax + 10f, y);
-            Assert.Equal(VoiceQuickAction.None, gesture.End(layout, pushToTalk, popup.CenterX, y));
-            gesture.Begin(layout, pushToTalk, -1, popup.CenterX, y);
-            Assert.Equal(actions[i], gesture.End(layout, pushToTalk, popup.CenterX, y));
+            Assert.Equal(VoiceQuickAction.None, gesture.End(layout, count, popup.CenterX, y));
+            gesture.Begin(layout, count, -1, popup.CenterX, y);
+            Assert.Equal(actions[i], gesture.End(layout, count, popup.CenterX, y));
             Assert.False(gesture.Expanded);
         }
+    }
+
+    [Theory]
+    [InlineData(0f, 1f)]
+    [InlineData(1f, 0f)]
+    public void InactiveVoiceOnlyOffersMembershipAndSettingsAtSafeAreaEdges(float x, float y)
+    {
+        var layout = new VoiceHudLayout(Safe, x, y, VoiceControlsLayout.Vertical, 3f, false, true);
+        var gesture = new VoiceQuickGesture();
+        int count = VoiceQuickGesture.RowCount(false, true);
+        var popup = layout.QuickActions(count);
+        Assert.False(Overlap(popup, layout.Group));
+        Assert.True(popup.XMin >= Safe.XMin && popup.XMax <= Safe.XMax);
+        Assert.True(popup.YMin >= Safe.YMin && popup.YMax <= Safe.YMax);
+        gesture.Begin(layout, count, 2, layout.Launcher.CenterX, layout.Launcher.CenterY);
+        gesture.End(layout, count, layout.Launcher.CenterX, layout.Launcher.CenterY);
+        Assert.Equal(VoiceQuickAction.Membership, gesture.Hit(layout, count, popup.CenterX, popup.YMax - 1f));
+        Assert.Equal(VoiceQuickAction.Settings, gesture.Hit(layout, count, popup.CenterX, popup.YMin));
+        Assert.Equal(VoiceQuickAction.None, gesture.Hit(layout, count, popup.CenterX, popup.YMax));
     }
 
     private static bool Overlap(VoiceHudRect a, VoiceHudRect b) =>

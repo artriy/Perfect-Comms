@@ -880,7 +880,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         foreach (var player in snapshot.Players)
         {
             if (player.IsLocal || player.Disconnected || player.IsDummy || player.ClientId < 0) continue;
-            if (manager.IsPeerEstablished(player.ClientId)) count++;
+            if (VoiceMembership.CanExchangeVoice(player.ClientId) && manager.IsPeerEstablished(player.ClientId)) count++;
         }
 #endif
         return count;
@@ -905,7 +905,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         foreach (var player in snapshot.Players)
         {
             if (player.IsLocal || player.Disconnected || player.IsDummy || player.ClientId < 0) continue;
-            if (manager.TryRecoverPeer(player.ClientId, nowMs)) recovered++;
+            if (VoiceMembership.CanExchangeVoice(player.ClientId) && manager.TryRecoverPeer(player.ClientId, nowMs)) recovered++;
         }
 #endif
         return recovered;
@@ -3178,7 +3178,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
 #if WINDOWS || ANDROID
     private void OnRpcSignal(int senderClientId, SignalMsgType type, byte[] payload)
     {
-        if (_disposed) return;
+        if (_disposed || !VoiceMembership.CanExchangeVoice(senderClientId)) return;
 #if WINDOWS
         var voice = _voice;
         var voiceHealth = voice?.Health ?? CaptureHealth.Dead;
@@ -3335,7 +3335,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
                 var id = remote.Id;
                 if (id < 0) continue;
                 resolvedRosterEntries++;
-                if (id == localId) continue;
+                if (id == localId || !VoiceMembership.CanExchangeVoice(id)) continue;
                 _rpcPresentScratch.Add(id);
                 if (_rpcKnownClients.Add(id))
                     _peerSession.OnPlayerJoined(id, nowMs);
@@ -5233,6 +5233,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
             if (player.IsLocal || player.Disconnected || player.IsDummy || player.ClientId < 0)
                 continue;
 
+            if (!VoiceMembership.CanExchangeVoice(player.ClientId)) continue;
             _snapshotRouteClientIds.Add(player.ClientId);
             PeerConnection routePeer;
             VoiceRadioState savedRadio;

@@ -780,6 +780,7 @@ internal static class VoiceLobbyBrowserUi
         private readonly TextMeshProUGUI _host;
         private readonly TextMeshProUGUI _region;
         private readonly TextMeshProUGUI _slots;
+        private readonly TextMeshProUGUI _requirement;
         private readonly TextMeshProUGUI _age;
         private readonly VoiceUiKit.ActionButton _join;
         private VoiceLobbyListing _listing = null!;
@@ -806,8 +807,9 @@ internal static class VoiceLobbyBrowserUi
             _slots = Label("PlayerSlots", Root, "", 30f, VoiceUiKit.TextPrimary, playersX, 8f, playersWidth, 44f, FontStyles.Bold);
             _slots.alignment = TextAlignmentOptions.Center;
             _slots.overflowMode = TextOverflowModes.Ellipsis;
-            var players = Label("PlayersLabel", Root, "players", 23f, VoiceUiKit.TextMuted, playersX, 50f, playersWidth, 36f);
-            players.alignment = TextAlignmentOptions.Center;
+            _requirement = Label("VoiceRequirement", Root, "", 22f, VoiceUiKit.TextMuted, playersX, 50f, playersWidth, 36f);
+            _requirement.alignment = TextAlignmentOptions.Center;
+            FitListingText(_requirement);
             _age = Label("LobbyStateAge", Root, "", 22f, VoiceUiKit.TextMuted, playersX, 86f, playersWidth, 36f);
             _age.alignment = TextAlignmentOptions.Center;
             FitListingText(_age);
@@ -836,6 +838,7 @@ internal static class VoiceLobbyBrowserUi
             string code = listing.Code?.Trim() ?? "";
             _region.text = region.Length == 0 ? code : code.Length == 0 ? region : $"{region}  /  {code}";
             _slots.text = $"{listing.Players}/{listing.MaxPlayers}";
+            _requirement.text = listing.RequirePerfectComms ? "Mod required" : "Mod optional";
             string status = JoinStatus(listing);
             JoinEnabled = status == "JOIN";
             if (JoinEnabled) SetFocus(_focusedLobby == this);
@@ -871,7 +874,9 @@ internal static class VoiceLobbyBrowserUi
     private static string JoinStatus(VoiceLobbyListing listing)
     {
         var state = listing.State ?? "";
-        if (listing.ProtocolVersion != VoiceProtocol.ProtocolVersion) return "VERSION";
+        if (listing.ProtocolVersion != VoiceProtocol.ProtocolVersion ||
+            (!string.IsNullOrEmpty(listing.ModVersion) && listing.ModVersion != "unknown" &&
+             listing.ModVersion != VoiceChatPluginMain.Version)) return "VERSION";
         if (string.Equals(state, "InGame", StringComparison.OrdinalIgnoreCase)) return "IN GAME";
         if (!string.Equals(state, "Lobby", StringComparison.OrdinalIgnoreCase)) return "UNKNOWN";
         if (listing.Players >= listing.MaxPlayers) return "FULL";

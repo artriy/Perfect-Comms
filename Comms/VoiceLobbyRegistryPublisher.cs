@@ -66,6 +66,7 @@ internal static class VoiceLobbyRegistryPublisher
         request.State = state;
         request.ModVersion = VoiceChatPluginMain.Version;
         request.ProtocolVersion = VoiceProtocol.ProtocolVersion;
+        request.RequirePerfectComms = VoiceMembership.RequirePerfectComms;
         return true;
     }
 
@@ -170,5 +171,6 @@ internal static class VoiceLobbyRegistryPublisher
             request.Language,
             request.Region,
             request.ModVersion,
-            request.ProtocolVersion);
+            request.ProtocolVersion,
+            request.RequirePerfectComms);
 }

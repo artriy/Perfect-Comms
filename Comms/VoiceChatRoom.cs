@@ -115,7 +115,8 @@ public class VoiceChatRoom
     private float _lastVoiceConnectionReadySnapshotTime = -999f;
     internal VoiceConnectionProgress ConnectionProgress => _voiceConnectionProgress;
     internal bool ShouldShowConnectionProgress =>
-        _voiceConnectionProgress.IsConnecting && _voiceConnectionDisplayState.Visible;
+        VoiceMembership.MediaEnabled && _voiceConnectionProgress.IsConnecting && _voiceConnectionDisplayState.Visible;
+    private int _lastSentRosterRevision;
 
     // ── Speaker ────────────────────────────────────────────────────────────────
     public bool UsingSpeaker => _voiceBackend?.UsingSpeaker == true;
@@ -386,6 +387,7 @@ public class VoiceChatRoom
 
     internal void SetMicrophonePolicy(bool mute, bool keepCaptureWarm)
     {
+        if (!VoiceMembership.MediaEnabled) return;
 #if !WINDOWS
         keepCaptureWarm = false;
 #endif
@@ -917,7 +919,8 @@ public class VoiceChatRoom
         var rosterChanged = isBroadcast
                             && roster.HasValue
                             && (!_lastSentHostSettingsRoster.HasValue || _lastSentHostSettingsRoster.Value != roster.Value);
-        var effectiveForce = force || rosterChanged;
+        int revision = VoiceMembership.Roster.Revision;
+        var effectiveForce = force || rosterChanged || revision != _lastSentRosterRevision;
 
         if (isBroadcast)
         {
@@ -949,6 +952,7 @@ public class VoiceChatRoom
         {
             _lastSentHostSettings = settings;
             _lastSentModOptionRevision = modRevision;
+            _lastSentRosterRevision = revision;
             if (roster.HasValue)
                 _lastSentHostSettingsRoster = roster;
         }
@@ -960,6 +964,8 @@ public class VoiceChatRoom
 
     private bool IsHostPolicyReady()
     {
+        if (!VoiceMembership.Ready) return false;
+        if (VoiceMembership.Unmanaged) return true;
         if (IsLocalHost())
         {
             if (_hostPolicyFallbackLogged)
@@ -1090,8 +1096,31 @@ public class VoiceChatRoom
         }
     }
 
+    internal void OnParticipationChanged()
+    {
+        VoiceChatPatches.ReleaseHeldTransmitInputs();
+        _hostSettingsRequestGate.Reset();
+        if (!VoiceMembership.MediaEnabled)
+        {
+#if ANDROID
+            if (_waitingForMicrophonePermission)
+                AndroidMicrophone.Permission.Cancel(CompleteMicrophonePermission);
+            _waitingForMicrophonePermission = false;
+#endif
+            Mute = true;
+            _keepCaptureWarm = false;
+            ResetRadioStateSync();
+            DisposeVoiceBackend();
+            ClearVoiceUiForLifecycleReset("left voice");
+            ResetMissingPeerRecoveryStormGuard();
+        }
+        VoiceChatHudState.InvalidateAudioPolicyCache();
+    }
+
     private void TickVoiceBackend(VoiceGameStateSnapshot? snapshot)
     {
+        VoiceMembership.Tick();
+        if (!VoiceMembership.MediaEnabled && _voiceBackend != null) OnParticipationChanged();
         TrackHostSettingsAuthority(snapshot);
         var settings = VoiceSettings.Instance;
 
@@ -1216,7 +1245,7 @@ public class VoiceChatRoom
 
     private void EnsureVoiceBackendCore(VoiceGameStateSnapshot? snapshot, VoiceChatLocalSettings? settings)
     {
-        if (Volatile.Read(ref _closed) != 0)
+        if (!VoiceMembership.MediaEnabled || Volatile.Read(ref _closed) != 0)
             return;
         if (!IsCurrentSessionEligible(out _))
             return;
@@ -1523,6 +1552,7 @@ public class VoiceChatRoom
 
     private bool IsExpectedRemotePlayer(VoicePlayerSnapshot player)
         => !player.IsLocal && !player.Disconnected && !player.IsDummy && player.ClientId >= 0 &&
+           VoiceMembership.CanExchangeVoice(player.ClientId) &&
            (_perfectCommsVoice == null || _perfectCommsVoice.IsCompatibleRemoteClient(player.ClientId));
 
     private static bool SnapshotContainsConnectionClient(
@@ -1564,12 +1594,9 @@ public class VoiceChatRoom
         long rosterSum = 0;
         foreach (int clientId in _authenticatedSnapshotClientIds)
         {
-            if (clientId == localClientId)
+            if (clientId == localClientId || !VoiceMembership.CanExchangeVoice(clientId))
                 continue;
 
-            // Unlike recovery's compatibility-filtered count, unknown peers must be included before
-            // their Hello arrives or a fresh lobby can briefly claim Ready. Only an explicitly
-            // terminal protocol mismatch is excluded so it cannot leave the status stuck forever.
             if (backend?.IsIncompatibleRemoteClient(clientId) == true)
                 continue;
 
@@ -1821,7 +1848,8 @@ public class VoiceChatRoom
     private void RequestHostSettingsSnapshot(bool force, string reason)
     {
         if (IsLocalHost()) return;
-        if (!force && VoiceRoomSettingsState.RemoteSnapshot.HasValue && !_hostSettingsResyncPending) return;
+        if (!VoiceMembership.CanRequest) return;
+        if (!force && VoiceRoomSettingsState.RemoteSnapshot.HasValue && !_hostSettingsResyncPending && !VoiceMembership.NeedsRequest) return;
 
         var now = DateTime.UtcNow;
         if (!_hostSettingsRequestGate.CanAttempt(now, force)) return;
@@ -1949,6 +1977,11 @@ public class VoiceChatRoom
         foreach (var listener in snapshot.Players)
         {
             if (listener.IsLocal || listener.ClientId < 0 || listener.Disconnected || listener.IsDummy) continue;
+            if (!VoiceMembership.CanExchangeVoice(listener.ClientId))
+            {
+                _radioStateSyncByClient.Remove(listener.ClientId);
+                continue;
+            }
             bool authorized = IsHostPolicyReady() && snapshot.Phase == VoiceSceneState.ResolvePhase() &&
                 snapshot.LiveLocalPlayerResolved && snapshot.PlayerEnumerationCompleted &&
                 !snapshot.RoutingRosterRetained &&

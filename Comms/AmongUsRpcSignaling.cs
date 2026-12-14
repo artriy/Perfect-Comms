@@ -177,6 +177,7 @@ internal static class AmongUsRpcSignaling
 
     public static bool Send(int targetClientId, SignalMsgType type, byte[] payload)
     {
+        if (!VoiceMembership.CanExchangeVoice(targetClientId)) return false;
         payload ??= Array.Empty<byte>();
         var client = AmongUsClient.Instance;
         var localPlayer = PlayerControl.LocalPlayer;
@@ -455,6 +456,7 @@ internal static class AmongUsRpcSignaling
                     if (client != null) senderClientId = client.Id;
                 }
 
+                if (!VoiceMembership.CanExchangeVoice(senderClientId)) return;
                 if (frame == null)
                 {
                     LogReject("rx", senderClientId, targetClientId, "unknown", 0, 0, "frame-null");

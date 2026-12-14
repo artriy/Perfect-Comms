@@ -1,5 +1,17 @@
 # Changelog
 
+## Perfect Comms v4.1.14
+
+### Added
+
+- Hosts without Reactor can turn off **Require Perfect Comms** in **Host voice settings > Lobby**. Players without the mod can then join and use game chat.
+- Use **Join voice** or **Leave voice** without leaving the game. Turn off **Auto-join voice** to start future sessions without audio.
+- The voice lobby browser shows whether the mod is required or optional.
+
+### Compatibility
+
+- Use the same Perfect Comms release on desktop and Android. This release changes how hosts send voice settings and participation updates. Reactor lobbies still require the mod on every client.
+
 ## Perfect Comms v4.1.13
 
 ### Fixed

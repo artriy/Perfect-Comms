@@ -130,6 +130,7 @@ internal class VCManager : MonoBehaviour
             case "MainMenu":
             case "MatchMaking":
                 VoiceJoinGuard.Reset();
+                VoiceMembership.EndSession();
                 VoiceLobbyRegistryPublisher.ClearLocalListing();
                 VoiceChatRoom.CloseCurrentRoom($"scene-loaded:{scene.name}");
                 VoiceLobbyBrowserUi.Clear();

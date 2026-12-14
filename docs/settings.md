@@ -25,6 +25,7 @@ A new install opens [first-time setup](/guide#first-time-setup); rerun it from *
 | **Echo Cancellation** | On | Reduces other players' voices feeding back into your mic through your speakers. |
 | **Automatic Mic Gain** | On | Android only. Raises quiet speech and lowers loud speech before applying Mic Volume. Turn it off if your phone already adjusts the level. |
 | **Voice Falloff Softness** | 30% | Keeps voices clearer through more of the host's range before fading near the edge; never extends the range. |
+| **Auto-join voice** | On | Connects audio when joining a game. Turn this off to wait for **Join voice**. Use **Leave voice** to stop microphone capture and playback without leaving the game. You can still manage the room as host. |
 | **Start Muted** | Off | Starts each voice session muted. |
 | **Start Deafened** | Off | Starts each voice session deafened (playback muted, mic paused). |
 | **OBS Compatibility Mode** | Off | Adds a minimized Perfect Comms Audio window for OBS Application Audio Capture; not needed with the OBS plugin. See [OBS Compatibility Mode](/obs#obs-compatibility-mode). |

@@ -4,7 +4,7 @@ description: "Match-wide voice rules for lobby hosts, a live hearing strip for d
 
 # Host voice settings
 
-The host sets match-wide voice rules; changes apply immediately, sync to every player, and are saved for later lobbies (settings file section `Host.VoiceChat`, location in [Uninstalling](/install#uninstalling)). Players keep their own devices, volumes, keybinds, and HUD.
+The host sets match-wide voice rules. Changes sync to players with Perfect Comms. Except for **Require Perfect Comms**, rules are saved for later lobbies (settings file section `Host.VoiceChat`, location in [Uninstalling](/install#uninstalling)). Players keep their own devices, volumes, keybinds, and HUD.
 
 Open **Host voice settings** from the **Lobby-wide · Perfect Comms** chip on the lobby game-settings console, or press <kbd>F11</kbd> on desktop (host only). If the host role moves to another player, the panel closes and shows **Host voice settings closed: host changed**. Each rule has a short explanation. Hover or tap **?** for more detail. Indented rules depend on a setting above them.
 
@@ -26,7 +26,12 @@ The tab's last setting:
 
 | Setting | Default | What it controls |
 | :--- | :---: | :--- |
+| **Require Perfect Comms** | On | Turn off to admit players without the mod. Players with the mod still need the host's version. Reactor locks this on. |
 | **Public Voice Lobby** | Off | Lists the lobby in the Perfect Comms live directory; carries no audio and changes no rules. |
+
+Change the requirement between rounds, not during a match. It stays in effect until you leave the room. To turn it back on, wait for pending joins to finish and players without the mod to leave. Nobody gets kicked when you change the setting. Leaving voice doesn't uninstall the mod, so it doesn't block this switch.
+
+Voice conversations aren't copied into game chat. Use text for decisions everyone needs to see.
 
 ## Voice rules tab
 
@@ -96,8 +101,8 @@ Other mods can add tabs with synced options through the [mod integration API](/a
 
 - Only the current host can edit (others see **Host only**). Host and players should run the same Perfect Comms version; incompatible snapshots are rejected and re-requested.
 - The host sends settings on every change and roster change; joining players request them. Clients accept settings only from the current host.
-- Voice connects before settings arrive, but rules wait. After 10 seconds without host settings (host lacks Perfect Comms or is incompatible), players use their own saved host settings.
-- On host migration, clients drop the old host's ghost-listening grant, keep the old rules up to 10 seconds, then the new host's saved settings replace them for everyone.
+- If you join a game hosted without Perfect Comms, voice can use local rules after 10 seconds without host settings.
+- When the host changes, the old ghost-listening grant expires immediately. A new Perfect Comms host inherits the room's installation requirement and sends their own voice rules. If the room had a managed voice roster and the new host doesn't provide one within 10 seconds, voice pauses. Game chat still works.
 
 ## Invite your guests
 

@@ -1727,6 +1727,7 @@ internal static partial class VoiceUiKit
         private TextMeshProUGUI _firstLabel = null!;
         private TextMeshProUGUI _secondLabel = null!;
         private bool _secondSelected;
+        internal bool Locked { get; init; }
 
         protected abstract bool SecondSelected { get; }
         protected abstract void Choose(bool second);
@@ -1773,17 +1774,19 @@ internal static partial class VoiceUiKit
         private void ApplyChoice(bool second)
         {
             _secondSelected = second;
-            _first.color = second ? Clear : SegmentSelected;
-            _second.color = second ? SegmentSelected : Clear;
-            _firstLabel.color = second ? TextMuted : OnAccent;
-            _secondLabel.color = second ? OnAccent : TextMuted;
+            var selected = Locked ? ControlHover : SegmentSelected;
+            var text = Locked ? TextPrimary : OnAccent;
+            _first.color = second ? Clear : selected;
+            _second.color = second ? selected : Clear;
+            _firstLabel.color = second ? TextMuted : text;
+            _secondLabel.color = second ? text : TextMuted;
             _firstLabel.fontStyle = second ? FontStyles.Normal : FontStyles.Bold;
             _secondLabel.fontStyle = second ? FontStyles.Bold : FontStyles.Normal;
         }
 
         public override void OnMouseDown()
         {
-            if (!PointerDown || !PointerWithinClip || !Contains(Root) || HelpHovered) return;
+            if (Locked || !PointerDown || !PointerWithinClip || !Contains(Root) || HelpHovered) return;
             bool second;
             if (Contains(_hit) && LocalPoint(_frame, out var local))
                 second = local.x >= 0f;
@@ -1800,6 +1803,7 @@ internal static partial class VoiceUiKit
             TickHover();
             bool second = SecondSelected;
             if (second != _secondSelected) ApplyChoice(second);
+            if (Locked) return;
             var inactive = second ? _first : _second;
             bool over = PointerWithinClip && Contains(_hit) && LocalPoint(_frame, out var local)
                 && (local.x >= 0f) != second;

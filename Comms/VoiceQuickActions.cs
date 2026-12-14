@@ -13,17 +13,19 @@ internal sealed class VoiceQuickActions
     private readonly Sprite _muted;
     private readonly Sprite _deafened;
     private readonly RectTransform _popup;
-    private readonly Image[] _rows = new Image[4];
-    private readonly TextMeshProUGUI[] _labels = new TextMeshProUGUI[4];
+    private const int MaxRows = VoiceQuickAction.Settings - VoiceQuickAction.Mute + 1;
+    private readonly Image[] _rows = new Image[MaxRows];
+    private readonly TextMeshProUGUI[] _labels = new TextMeshProUGUI[MaxRows];
     private VoiceHudLayout _layout;
     private VoiceGamePhase _phase;
     private VoiceQuickGesture _gesture;
-    private bool _pushToTalk;
+    private int _rowCount;
+    private bool _joinedVoice;
     private bool _visible;
     private int _releasedFrame = -1;
 
     internal VoiceHudPoint? DragPosition => _gesture.Dragging ? _gesture.Position : null;
-    internal VoiceHudRect Popup => _gesture.Expanded ? _layout.QuickActions(_pushToTalk) : default;
+    internal VoiceHudRect Popup => _gesture.Expanded ? _layout.QuickActions(_rowCount) : default;
 
     internal VoiceQuickActions()
     {
@@ -42,19 +44,20 @@ internal sealed class VoiceQuickActions
         _popup = VoiceUiKit.Panel("Actions", Root, VoiceUiKit.PanelOuter).rectTransform;
         for (int i = 0; i < _rows.Length; i++)
         {
-            var row = VoiceUiKit.Panel((VoiceQuickAction.Mute + i).ToString(), _popup, VoiceUiKit.CardSurface);
+            var action = VoiceQuickAction.Mute + i;
+            var row = VoiceUiKit.Panel(action.ToString(), _popup, VoiceUiKit.CardSurface);
             _rows[i] = row;
             var rt = row.rectTransform;
             rt.Anchor(Vector2.zero, Vector2.right, new Vector2(0.5f, 0f));
             rt.sizeDelta = new Vector2(-10f, 80f);
-            rt.anchoredPosition = new Vector2(0f, (3 - i) * 88f + 4f);
+            rt.anchoredPosition = new Vector2(0f, (MaxRows - 1 - i) * 88f + 4f);
             var label = VoiceUiKit.Text("Label", row.transform, "", 27f, VoiceUiKit.TextPrimary,
                 TextAlignmentOptions.Left, FontStyles.Bold);
             label.rectTransform.Anchor(Vector2.zero, Vector2.one, Vector2.one * 0.5f);
             label.rectTransform.offsetMin = new Vector2(22f, 0f);
             label.rectTransform.offsetMax = new Vector2(-12f, 0f);
             _labels[i] = label;
-            if (i >= 2)
+            if (action is VoiceQuickAction.Mixer or VoiceQuickAction.Settings)
             {
                 var arrow = VoiceUiKit.ChevronIcon(row.rectTransform, false, 26f, VoiceUiKit.TextMuted);
                 arrow.rectTransform.anchorMin = arrow.rectTransform.anchorMax = new Vector2(1f, 0.5f);
@@ -62,7 +65,7 @@ internal sealed class VoiceQuickActions
             }
         }
         _labels[2].text = "Player volumes";
-        _labels[3].text = "Voice settings";
+        _labels[4].text = "Voice settings";
         _popup.gameObject.SetActive(false);
     }
 
@@ -77,13 +80,13 @@ internal sealed class VoiceQuickActions
             {
                 var touch = Input.GetTouch(i);
                 if (touch.phase == TouchPhase.Began &&
-                    _gesture.Hit(_layout, _pushToTalk, touch.position.x, touch.position.y) != VoiceQuickAction.None)
+                    _gesture.Hit(_layout, _rowCount, touch.position.x, touch.position.y) != VoiceQuickAction.None)
                     return true;
             }
 #endif
             if (!Input.GetMouseButtonDown(0)) return false;
             var point = Input.mousePosition;
-            return _gesture.Hit(_layout, _pushToTalk, point.x, point.y) != VoiceQuickAction.None;
+            return _gesture.Hit(_layout, _rowCount, point.x, point.y) != VoiceQuickAction.None;
         }
     }
 
@@ -98,12 +101,14 @@ internal sealed class VoiceQuickActions
     internal void Tick(VoiceHudLayout layout, bool pushToTalk, float opacity)
     {
         var phase = VoiceSceneState.ResolvePhase();
-        if (_pushToTalk != pushToTalk || _phase != phase ||
+        int count = VoiceQuickGesture.RowCount(VoiceMembership.MediaEnabled, pushToTalk);
+        if (_rowCount != count || _joinedVoice != VoiceMembership.JoinedVoice || _phase != phase ||
             _layout.Safe.Width != layout.Safe.Width || _layout.Safe.Height != layout.Safe.Height ||
             _layout.Radio.Width != layout.Radio.Width || Input.GetKeyDown(KeyCode.Escape))
             _gesture = default;
         _phase = phase;
-        _pushToTalk = pushToTalk;
+        _rowCount = count;
+        _joinedVoice = VoiceMembership.JoinedVoice;
         _layout = layout;
         if (!_visible)
         {
@@ -116,7 +121,9 @@ internal sealed class VoiceQuickActions
             Hide();
             return;
         }
-        Draw(opacity, VoiceChatHudState.IsMuted, VoiceChatHudState.IsSpeakerMuted);
+        if (!_visible) return;
+        bool mediaEnabled = VoiceMembership.MediaEnabled;
+        Draw(opacity, mediaEnabled && VoiceChatHudState.IsMuted, mediaEnabled && VoiceChatHudState.IsSpeakerMuted);
     }
 
     private void ReadPointer()
@@ -130,7 +137,7 @@ internal sealed class VoiceQuickActions
                 var touch = Input.GetTouch(i);
                 var point = touch.position;
                 if (_gesture.Pressed == VoiceQuickAction.None && touch.phase == TouchPhase.Began)
-                    _gesture.Begin(_layout, _pushToTalk, touch.fingerId, point.x, point.y);
+                    _gesture.Begin(_layout, _rowCount, touch.fingerId, point.x, point.y);
                 if (_gesture.Pressed == VoiceQuickAction.None || touch.fingerId != _gesture.Finger) continue;
                 if (touch.phase == TouchPhase.Canceled) _gesture = default;
                 else if (touch.phase == TouchPhase.Ended) Release(point);
@@ -142,7 +149,7 @@ internal sealed class VoiceQuickActions
         }
 #endif
         Vector2 mouse = Input.mousePosition;
-        if (Input.GetMouseButtonDown(0)) _gesture.Begin(_layout, _pushToTalk, -1, mouse.x, mouse.y);
+        if (Input.GetMouseButtonDown(0)) _gesture.Begin(_layout, _rowCount, -1, mouse.x, mouse.y);
         if (_gesture.Pressed == VoiceQuickAction.None) return;
         if (Input.GetMouseButtonUp(0)) Release(mouse);
         else if (Input.GetMouseButton(0)) _gesture.Move(_layout, mouse.x, mouse.y);
@@ -152,7 +159,7 @@ internal sealed class VoiceQuickActions
     private void Release(Vector2 point)
     {
         _releasedFrame = Time.frameCount;
-        switch (_gesture.End(_layout, _pushToTalk, point.x, point.y))
+        switch (_gesture.End(_layout, _rowCount, point.x, point.y))
         {
             case VoiceQuickAction.Move:
                 VoiceSettings.Instance?.SaveButtonPosition(_gesture.Position);
@@ -166,6 +173,10 @@ internal sealed class VoiceQuickActions
             case VoiceQuickAction.Mixer:
                 VoiceUiKit.SwallowClick();
                 VoiceVolumeMenu.Show();
+                break;
+            case VoiceQuickAction.Membership:
+                VoiceUiKit.SwallowClick();
+                VoiceMembership.SetJoinedVoice(!_joinedVoice);
                 break;
             case VoiceQuickAction.Settings:
                 VoiceUiKit.SwallowClick();
@@ -188,15 +199,19 @@ internal sealed class VoiceQuickActions
         if (!_gesture.Expanded) return;
         var popup = Popup;
         const float height = 88f;
-        int count = _pushToTalk ? 3 : 4;
         _popup.anchoredPosition = Center(popup);
-        _popup.sizeDelta = new Vector2(height * 3.55f, height * count);
-        _popup.localScale = Vector3.one * (units * popup.Height / (height * count));
+        _popup.sizeDelta = new Vector2(height * 3.55f, height * _rowCount);
+        _popup.localScale = Vector3.one * (units * popup.Height / (height * _rowCount));
         _labels[0].text = muted ? "Unmute mic" : "Mute mic";
         _labels[1].text = deafened ? "Undeafen" : "Deafen";
-        _rows[0].gameObject.SetActive(!_pushToTalk);
-        for (int i = 4 - count; i < 4; i++)
-            _rows[i].color = _gesture.Pressed == VoiceQuickAction.Mute + i ? VoiceUiKit.ControlHover : VoiceUiKit.CardSurface;
+        _labels[3].text = _joinedVoice ? "Leave voice" : "Join voice";
+        for (int i = 0; i < MaxRows; i++)
+        {
+            bool visible = i >= MaxRows - _rowCount;
+            if (_rows[i].gameObject.activeSelf != visible) _rows[i].gameObject.SetActive(visible);
+            if (visible)
+                _rows[i].color = _gesture.Pressed == VoiceQuickAction.Mute + i ? VoiceUiKit.ControlHover : VoiceUiKit.CardSurface;
+        }
 
         Vector2 Center(VoiceHudRect rect) => new Vector2(rect.CenterX, rect.CenterY) * units - Root.rect.size * 0.5f;
     }

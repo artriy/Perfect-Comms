@@ -16,6 +16,7 @@ internal sealed class VoiceLobbyListing
     [JsonPropertyName("stateChangedAt")] public long StateChangedAt { get; set; }
     [JsonPropertyName("modVersion")] public string ModVersion { get; set; } = "";
     [JsonPropertyName("protocolVersion")] public int ProtocolVersion { get; set; }
+    [JsonPropertyName("requirePerfectComms")] public bool RequirePerfectComms { get; set; } = true;
     [JsonPropertyName("updatedAt")] public long UpdatedAt { get; set; }
     [JsonPropertyName("expiresAt")] public long ExpiresAt { get; set; }
 }
@@ -34,4 +35,5 @@ internal sealed class VoiceLobbyPublishRequest
     [JsonPropertyName("state")] public string State { get; set; } = "";
     [JsonPropertyName("modVersion")] public string ModVersion { get; set; } = "";
     [JsonPropertyName("protocolVersion")] public int ProtocolVersion { get; set; }
+    [JsonPropertyName("requirePerfectComms")] public bool RequirePerfectComms { get; set; } = true;
 }

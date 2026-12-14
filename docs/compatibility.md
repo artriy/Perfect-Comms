@@ -4,14 +4,14 @@ description: "Version matching, supported game builds, platform differences, TOU
 
 # Compatibility and versions
 
-## Everyone needs the host's exact version
+## Matching the host version {#everyone-needs-the-hosts-exact-version}
 
-A Perfect Comms host admits only players running the **exact same Perfect Comms version**. Each joining player is checked while loading in, before appearing in the lobby:
+By default every player needs the host's **exact Perfect Comms version**. Without Reactor the host can turn off [Require Perfect Comms](/host#lobby-tab) to admit people who don't have the mod. Installed copies still need to match.
 
 - Different version: removed with **Perfect Comms version mismatch.** (lobby's version and theirs), then **Update Perfect Comms to join this lobby.**
-- No Perfect Comms: removed with **This lobby requires Perfect Comms** (lobby's version), then **Install or enable Perfect Comms to join this lobby.**
+- No Perfect Comms: rejected in required lobbies. In optional lobbies you can play and use game chat, but can't hear or transmit voice.
 
-With Reactor installed, Perfect Comms registers as required on all clients and Reactor performs the check with its own message. Keep Reactor on both sides or neither: a host without Reactor refuses a player whose game has Reactor, with the "requires Perfect Comms" message.
+With Reactor installed, Perfect Comms registers as required on all clients and Reactor performs the check. Keep Reactor on both sides or neither. Other mods and servers can still impose their own installation requirements.
 
 The desktop `PerfectComms.dll` and Starlight `PerfectCommsStarlight.dll` of one release share a version and play together.
 
@@ -25,7 +25,7 @@ Releases that change voice compatibility say so under **Compatibility** in the c
 
 ## Voice lobbies and "Wrong version"
 
-In the **Voice lobbies** browser, **Wrong version** means the host's voice protocol differs from yours. A host on a different release with the same protocol is not marked, but still refuses you with the version-mismatch message. Update to the host's version to join.
+In **Voice lobbies**, **Wrong version** means the advertised Perfect Comms release or voice protocol differs from yours. Update to the host's version even when the mod is optional.
 
 ## Lobbies whose host does not run Perfect Comms
 
@@ -87,7 +87,7 @@ These are two examples of mods that add role-specific voice rules through the [P
 
 ### Endless Host Roles (EHR)
 
-[Endless Host Roles v8.1.2](https://github.com/Gurge44/EndlessHostRoles/releases/tag/v8.1.2) includes experimental Perfect Comms integration for IL2CPP builds, not Mono. EHR applies these rules automatically without a separate host settings tab. Even in a host-only EHR game, [everyone needs the host's version of Perfect Comms](#everyone-needs-the-hosts-exact-version) when the host runs it.
+[Endless Host Roles v8.1.2](https://github.com/Gurge44/EndlessHostRoles/releases/tag/v8.1.2) includes experimental Perfect Comms integration for IL2CPP builds, not Mono. Without Reactor, the host can allow players without Perfect Comms. EHR applies its rules through local role information on clients running EHR. Don't assume clients without EHR have the same role-specific voice restrictions.
 
 **Role mutes**
 

@@ -113,6 +113,7 @@ internal sealed class VoiceOverlayState
         return !player.IsLocal
                && !player.Disconnected
                && !player.IsDummy
-               && player.ClientId >= 0;
+               && player.ClientId >= 0
+               && VoiceMembership.CanExchangeVoice(player.ClientId);
     }
 }

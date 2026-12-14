@@ -638,7 +638,7 @@ public static class VoiceVolumeMenu
     private static List<PlayerEntry> CollectPlayers()
     {
         var list = new List<PlayerEntry>();
-        if (AmongUsClient.Instance == null) return list;
+        if (AmongUsClient.Instance == null || !VoiceMembership.MediaEnabled) return list;
 
         var seen = new HashSet<byte>();
         if (VoiceChatRoom.Current != null)
@@ -652,7 +652,7 @@ public static class VoiceVolumeMenu
         foreach (var pc in PlayerControl.AllPlayerControls)
         {
             if (pc == null || pc.Data == null) continue;
-            if (pc == PlayerControl.LocalPlayer) continue;
+            if (pc == PlayerControl.LocalPlayer || !VoiceMembership.CanExchangeVoice(pc.Data.ClientId)) continue;
             if (!seen.Add(pc.PlayerId)) continue;
             list.Add(new PlayerEntry(pc.PlayerId, pc.Data.PlayerName));
         }

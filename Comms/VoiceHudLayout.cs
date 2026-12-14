@@ -93,7 +93,7 @@ internal readonly struct VoiceHudLayout
         Radio = radioVisible ? new VoiceHudRect(Group.X + steps * dx, Group.Y + steps * dy, size, size) : default;
     }
 
-    internal VoiceHudRect QuickActions(bool pushToTalk)
+    internal VoiceHudRect QuickActions(int count)
     {
         float side = MathF.Min(Safe.Width, Safe.Height);
 #if ANDROID
@@ -101,7 +101,6 @@ internal readonly struct VoiceHudLayout
 #else
         float row = side * 0.064f;
 #endif
-        int count = pushToTalk ? 3 : 4;
         float gap = side * 0.025f;
         float across = MathF.Max(Group.XMin - Safe.XMin, Safe.XMax - Group.XMax) - gap;
         float along = MathF.Max(Group.YMin - Safe.YMin, Safe.YMax - Group.YMax) - gap;
