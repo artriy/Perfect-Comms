@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/voice-settings-demo.webp" alt="Perfect Comms desktop menu previews: audio, devices, keybinds, HUD and advanced settings" width="860">
+  <img src="assets/readme/settings/preview.webp" alt="Perfect Comms desktop menu previews: audio, devices, keybinds, HUD and advanced settings" width="860">
 </p>
 
 ## Features
@@ -99,23 +99,23 @@ Expand a tab to preview the desktop settings.
 
 <details name="settings-tab" open>
 <summary><b>Audio</b> &nbsp;·&nbsp; Tune your microphone and what you hear.</summary>
-<p align="center"><img src="assets/readme/tab-audio.png" alt="Audio tab" width="860"></p>
+<p align="center"><img src="assets/readme/settings/audio.png" alt="Audio tab" width="860"></p>
 </details>
 <details name="settings-tab">
 <summary><b>Devices</b> &nbsp;·&nbsp; Choose your microphone and speakers.</summary>
-<p align="center"><img src="assets/readme/tab-devices.png" alt="Devices tab" width="860"></p>
+<p align="center"><img src="assets/readme/settings/devices.png" alt="Devices tab" width="860"></p>
 </details>
 <details name="settings-tab">
 <summary><b>Keybinds</b> &nbsp;·&nbsp; Keep your voice controls within reach.</summary>
-<p align="center"><img src="assets/readme/tab-keybinds.png" alt="Keybinds tab" width="860"></p>
+<p align="center"><img src="assets/readme/settings/keybinds.png" alt="Keybinds tab" width="860"></p>
 </details>
 <details name="settings-tab">
 <summary><b>HUD</b> &nbsp;·&nbsp; Make your voice indicators feel at home.</summary>
-<p align="center"><img src="assets/readme/tab-hud.png" alt="HUD tab" width="860"></p>
+<p align="center"><img src="assets/readme/settings/hud.png" alt="HUD tab" width="860"></p>
 </details>
 <details name="settings-tab">
 <summary><b>Advanced</b> &nbsp;·&nbsp; Fine-tune your voice connection and processing.</summary>
-<p align="center"><img src="assets/readme/tab-advanced.png" alt="Advanced tab" width="860"></p>
+<p align="center"><img src="assets/readme/settings/advanced.png" alt="Advanced tab" width="860"></p>
 </details>
 
 | Hosts set the match rules | Players set their own audio |

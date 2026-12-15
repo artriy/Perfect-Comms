@@ -10,7 +10,7 @@ A new install opens [first-time setup](/guide#first-time-setup); rerun it from *
 
 ## Audio tab
 
-![The Audio tab of Perfect Comms voice settings](../assets/readme/tab-audio.png)
+![The Audio tab of Perfect Comms voice settings](../assets/readme/settings/audio.png)
 
 | Setting | Default | What it controls |
 | :--- | :---: | :--- |
@@ -39,7 +39,7 @@ The OBS settings appear at the bottom of **Audio** on native Windows only. While
 
 ## Devices tab
 
-![The Devices tab of Perfect Comms voice settings](../assets/readme/tab-devices.png)
+![The Devices tab of Perfect Comms voice settings](../assets/readme/settings/devices.png)
 
 - On desktop, **Microphone** and **Speaker** select devices. **Default** follows the system device. A saved device stays listed while temporarily unavailable.
 - On Android, the system chooses both devices.
@@ -48,7 +48,7 @@ The OBS settings appear at the bottom of **Audio** on native Windows only. While
 
 ## Keybinds tab (desktop)
 
-![The Keybinds tab of Perfect Comms voice settings](../assets/readme/tab-keybinds.png)
+![The Keybinds tab of Perfect Comms voice settings](../assets/readme/settings/keybinds.png)
 
 Android uses touch controls instead (see [Android touch controls](/settings#android-touch-controls)). A binding can be a keyboard key, mouse button, standalone left/right modifier, or modifier chord. Select a binding and press the new key or chord, or clear it to unbind.
 
@@ -90,7 +90,7 @@ Releasing restores both groups to 100%. Holding both bindings is neutral.
 
 ## HUD tab
 
-![The HUD tab of Perfect Comms voice settings](../assets/readme/tab-hud.png)
+![The HUD tab of Perfect Comms voice settings](../assets/readme/settings/hud.png)
 
 ### Voice controls
 
@@ -127,7 +127,7 @@ Manual layout adds **Speaking Bar Layout** (Vertical or Horizontal, default Hori
 
 ## Advanced tab
 
-![The Advanced tab of Perfect Comms voice settings](../assets/readme/tab-advanced.png)
+![The Advanced tab of Perfect Comms voice settings](../assets/readme/settings/advanced.png)
 
 - **First-Time Setup > Run setup again** reopens guided setup. Settings change only if you finish with changes; **Use existing settings** keeps everything and marks setup complete.
 - **Show 15 sample players** fills the speaking bar with a test roster. Hidden while the bar is disabled; resets off each launch.
