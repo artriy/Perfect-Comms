@@ -108,6 +108,34 @@ public sealed class VoiceKeybindTests
     }
 
     [Fact]
+    public void ResetAfterReloadRestoresOriginalChordAndChatPermission()
+    {
+        WithTemporaryConfig((config, path) =>
+        {
+            var binding = new VoiceKeybind(config, "Keys", "Volumes", KeyCode.B, KeyCode.LeftShift,
+                VoiceModifierMatch.EitherSide);
+            Assert.False(binding.IsModified);
+            binding.SetBinding(KeyCode.RightAlt, KeyCode.None, VoiceModifierMatch.Exact);
+            config.Save();
+
+            var loaded = new VoiceKeybind(new ConfigFile(path, saveOnInit: false, Metadata),
+                "Keys", "Volumes", KeyCode.B, KeyCode.LeftShift, VoiceModifierMatch.EitherSide);
+            Assert.True(loaded.IsModified);
+            loaded.RestoreDefault();
+            Assert.Equal(KeyCode.B, loaded.Value);
+            Assert.Equal(KeyCode.LeftShift, loaded.Modifier);
+            Assert.Equal(VoiceModifierMatch.EitherSide, loaded.ModifierMatch);
+            Assert.False(loaded.AllowWhileChatOpen);
+            Assert.False(loaded.IsModified);
+
+            loaded.SetAllowWhileChatOpen(true);
+            Assert.True(loaded.IsModified);
+            loaded.RestoreDefault();
+            Assert.False(loaded.AllowWhileChatOpen);
+        });
+    }
+
+    [Fact]
     public void ManualChatPermissionChoicePersistsUntilThePrimaryIsRebound()
     {
         WithTemporaryConfig((config, path) =>

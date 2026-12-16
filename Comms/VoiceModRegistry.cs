@@ -902,12 +902,14 @@ internal static class VoiceModRegistry
             holders.Add(new ModToggleHolder(
                 Compose(modId, opt.Key), opt.Label, opt.Description)
             {
+                DefaultValue = opt.Default,
                 Visible = Visibility(modId, opt.Visible),
             });
         foreach (var opt in EnumOptionsFor(modId))
             holders.Add(new ModEnumHolder(
                 Compose(modId, opt.Key), opt.Label, opt.Choices, opt.Description)
             {
+                DefaultValue = opt.Default,
                 Visible = Visibility(modId, opt.Visible),
             });
         foreach (var opt in NumberOptionsFor(modId))
@@ -920,6 +922,7 @@ internal static class VoiceModRegistry
                 opt.Format,
                 opt.Description)
             {
+                DefaultValue = NormalizeNumber(opt, opt.Default),
                 Visible = Visibility(modId, opt.Visible),
             });
         return holders;

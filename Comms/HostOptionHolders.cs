@@ -14,6 +14,7 @@ public abstract class OptionHolder
 public sealed class ToggleHolder : OptionHolder
 {
     private readonly ConfigEntry<bool> _entry;
+    internal bool DefaultValue => (bool)_entry.DefaultValue;
 
     public ToggleHolder(
         ConfigFile cfg,
@@ -51,6 +52,7 @@ public sealed class ToggleHolder : OptionHolder
 public sealed class EnumHolder : OptionHolder
 {
     private readonly ConfigEntry<int> _entry;
+    internal int DefaultValue => (int)_entry.DefaultValue;
 
     public Type EnumType { get; }
     public string[] Labels { get; }
@@ -97,6 +99,7 @@ public sealed class EnumHolder : OptionHolder
 public sealed class NumberHolder : OptionHolder
 {
     private readonly ConfigEntry<float> _entry;
+    internal float DefaultValue => (float)_entry.DefaultValue;
 
     public float Min { get; }
     public float Max { get; }

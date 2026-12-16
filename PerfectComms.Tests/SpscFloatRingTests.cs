@@ -159,6 +159,23 @@ public sealed class SpscFloatRingTests
     }
 
     [Fact]
+    public void ShortMixerReadsOfASingleCaptureBatchDoNotDiscardSpeech()
+    {
+        var ring = new SpscFloatRing(9600, targetLatencySamples: 3840,
+            primeLatencySamples: 3840, maximumLatencySamples: 9600);
+        var input = Enumerable.Range(1, 5760).Select(i => (float)i).ToArray();
+        Assert.True(ring.TryWrite(input));
+        var output = new float[input.Length];
+        for (int i = 0; i < output.Length; i += 256)
+        {
+            int count = Math.Min(256, output.Length - i);
+            Assert.Equal(count, ring.Read(output.AsSpan(i, count)));
+        }
+        Assert.Equal(input, output);
+        Assert.Equal(0, ring.SkippedSamples);
+    }
+
+    [Fact]
     public void SustainedSchedulerStallFastForwardsInsteadOfLingeringForSeconds()
     {
         const int outputSamples = 400;

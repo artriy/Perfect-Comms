@@ -470,7 +470,7 @@ internal sealed class FirstRunAudioPreview : IDisposable
     private AudioSource? _toneSource;
     private AudioClip? _toneClip;
     private AndroidMicrophoneMonitor? _androidMonitor;
-    private AndroidMicrophoneMonitorOutput? _androidMonitorOutput;
+    private AndroidEnginePcmSpeaker? _androidMonitorOutput;
     private readonly MicrophonePermission _permission;
     private VoiceChatRoom? _requestedMonitorRoom;
     private FirstRunSetupDraft? _androidDraft;
@@ -619,6 +619,7 @@ internal sealed class FirstRunAudioPreview : IDisposable
 #endif
 #if ANDROID
         _androidMicrophone?.Tick();
+        _androidMonitorOutput?.Tick();
         if (_androidMicrophone?.IsRecovering == true) ResetAndroidPreviewFrame(0);
         if (IsPlayingTone && (_toneSource == null || !_toneSource.isPlaying))
         {
@@ -1835,7 +1836,7 @@ internal sealed class FirstRunAudioPreview : IDisposable
                 true,
                 _monitorDelayed,
                 activeDraft.MasterVolume);
-            _androidMonitorOutput = new AndroidMicrophoneMonitorOutput(_androidMonitor);
+            _androidMonitorOutput = new AndroidEnginePcmSpeaker(_androidMonitor);
         }
         MarkListening();
         if (microphoneRoute == MicrophoneRouteResolution.FellBackToDefault)

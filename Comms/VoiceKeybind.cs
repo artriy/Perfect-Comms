@@ -19,6 +19,7 @@ public sealed class VoiceKeybind
     private readonly ConfigEntry<KeyCode> _modifier;
     private readonly ConfigEntry<VoiceModifierMatch> _modifierMatch;
     private readonly ConfigEntry<bool> _allowWhileChatOpen;
+    private readonly VoiceModifierMatch _defaultMatch;
     private readonly List<Action> _callbacks = new();
     private bool _standaloneModifierPending;
     private bool _standaloneModifierChorded;
@@ -130,6 +131,7 @@ public sealed class VoiceKeybind
         var persistedKey = string.IsNullOrWhiteSpace(configKey) ? displayName : configKey;
         _entry = config.Bind(section, persistedKey, defaultKey);
         _modifier = config.Bind(section, persistedKey + " Modifier", defaultModifier);
+        _defaultMatch = defaultModifier == KeyCode.None ? VoiceModifierMatch.Exact : defaultModifierMatch;
         // Existing config files have no match-mode entry. Preserve the old behavior for their
         // loaded modifier: Shift/Ctrl/Alt matched either side, while every other key was exact.
         var matchDefault = hasExplicitModifierMatch && _modifier.Value == defaultModifier
@@ -141,6 +143,13 @@ public sealed class VoiceKeybind
             persistedKey + " Allow While Chat Open",
             IsRecommendedChatAllowedPrimary(_entry.Value));
     }
+
+    internal bool IsModified => Value != (KeyCode)_entry.DefaultValue ||
+        Modifier != (KeyCode)_modifier.DefaultValue || ModifierMatch != _defaultMatch ||
+        AllowWhileChatOpen != IsRecommendedChatAllowedPrimary(Value);
+
+    internal void RestoreDefault()
+        => SetBinding((KeyCode)_entry.DefaultValue, (KeyCode)_modifier.DefaultValue, _defaultMatch);
 
     public void Set(KeyCode key)
     {

@@ -1,8 +1,6 @@
 #if ANDROID
 using System;
 using System.Threading;
-using Il2CppInterop.Runtime.InteropTypes.Arrays;
-using UnityEngine;
 
 namespace VoiceChatPlugin.VoiceChat;
 
@@ -13,10 +11,10 @@ namespace VoiceChatPlugin.VoiceChat;
 internal sealed class AndroidMicrophoneMonitor
 {
     private const int SampleRate = 48_000;
-    private const int ImmediateLatencySamples = 1_920;
+    private const int ImmediateLatencySamples = 3_840;
     private const int DelayedLatencySamples = SampleRate;
     private const int CapacitySamples = SampleRate * 2;
-    private readonly float[] _monoScratch = new float[AndroidEnginePcmSpeaker.MaximumCallbackSamples / 2];
+    private readonly float[] _monoScratch = new float[AndroidVoicePlayback.MaxInputFrames];
     private SpscFloatRing? _ring;
     private volatile float _gain = 1f;
     private int _enabled;
@@ -86,54 +84,4 @@ internal sealed class AndroidMicrophoneMonitor
     }
 }
 
-internal sealed class AndroidMicrophoneMonitorOutput : IDisposable
-{
-    private const int SampleRate = 48_000;
-    private const int Channels = 2;
-    private const int ClipFrames = SampleRate / 2;
-    private readonly AndroidMicrophoneMonitor _monitor;
-    private readonly float[] _scratch = new float[ClipFrames * Channels];
-    private readonly AudioSource _source;
-    private readonly AudioClip _clip;
-    private bool _disposed;
-
-    internal AndroidMicrophoneMonitorOutput(AndroidMicrophoneMonitor monitor)
-    {
-        _monitor = monitor ?? throw new ArgumentNullException(nameof(monitor));
-        var host = VoiceChatPluginMain.ResidentObject
-            ?? throw new InvalidOperationException("[VC] ResidentObject is null");
-        _source = host.AddComponent<AudioSource>();
-        _source.hideFlags |= HideFlags.DontUnloadUnusedAsset | HideFlags.HideAndDontSave;
-        _source.spatialBlend = 0f;
-        _source.volume = 1f;
-        _clip = AudioClip.Create(
-            "PerfectComms Mic Monitor",
-            ClipFrames,
-            Channels,
-            SampleRate,
-            true,
-            (AudioClip.PCMReaderCallback)Read);
-        _source.clip = _clip;
-        _source.loop = true;
-        _source.Play();
-    }
-
-    private void Read(Il2CppStructArray<float> data)
-    {
-        int count = Math.Min(data.Length, _scratch.Length);
-        Array.Clear(_scratch, 0, count);
-        if (!_disposed) _monitor.MixInto(_scratch, count);
-        for (int i = 0; i < count; i++) data[i] = _scratch[i];
-        for (int i = count; i < data.Length; i++) data[i] = 0f;
-    }
-
-    public void Dispose()
-    {
-        if (_disposed) return;
-        _disposed = true;
-        try { _source.Stop(); } catch { }
-        try { UnityEngine.Object.Destroy(_source); } catch { }
-        try { UnityEngine.Object.Destroy(_clip); } catch { }
-    }
-}
 #endif

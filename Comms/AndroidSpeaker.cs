@@ -1,37 +1,40 @@
 #if ANDROID
 using System;
 using System.Threading;
+using Il2CppInterop.Runtime.Injection;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 
 namespace VoiceChatPlugin.VoiceChat;
 
-/// <summary>
-/// Unity playback surface for the managed Starlight engine. Unity pulls interleaved stereo
-/// from MobileVoiceClient's lock-free playback ring; no external backend is involved.
-/// </summary>
+internal sealed class AndroidVoiceDsp : MonoBehaviour
+{
+    internal volatile AndroidEnginePcmSpeaker? Speaker;
+
+    public AndroidVoiceDsp(IntPtr pointer) : base(pointer) { }
+
+    public void OnAudioFilterRead(Il2CppStructArray<float> data, int channels)
+    {
+        var speaker = Speaker;
+        if (speaker == null) data.AsSpan().Clear();
+        else speaker.Read(data.AsSpan(), channels);
+    }
+}
+
 internal sealed class AndroidEnginePcmSpeaker : IDisposable
 {
-    private const int SampleRate = 48000;
-    private const int Channels = 2;
+    private static bool _registered;
     private const int HealthCheckIntervalMs = 500;
     private const int CallbackStallTimeoutMs = 3_000;
     private const int InitialRetryDelayMs = 250;
     private const int MaxRetryDelayMs = 10_000;
-    private const int ClipFrames = SampleRate / 2;
-    // A streaming PCM callback cannot ask for more samples than the complete clip. Allocate that
-    // upper bound before AudioClip.Create so the realtime callback never resizes or allocates.
-    internal const int MaximumCallbackSamples = ClipFrames * Channels;
-    private AudioSource? _source;
-    private AudioClip? _clip;
-    private readonly MobileVoiceClient _voice;
-    private readonly AndroidMicrophoneMonitor? _microphoneMonitor;
-    private volatile AndroidEchoCanceller? _echoCanceller;
-    private int _readCallbacks;
+    private readonly AndroidVoicePlayback _playback;
+    private readonly GameObject _output;
+    private readonly AudioSource _source;
+    private readonly AndroidVoiceDsp _dsp;
+    private volatile int _outputRate;
     private int _readErrors;
-    private int _oversizeCallbacks;
     private int _reportedReadErrors;
-    private int _reportedOversizeCallbacks;
     private int _recoveryAttempt;
     private long _lastReadMs;
     private long _nextHealthCheckMs;
@@ -46,106 +49,70 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
             return !_disposed && source != null && source.isPlaying;
         }
     }
-    internal bool IsValid => !_disposed && _source != null && _clip != null;
-    public int ReadCallbacks => Volatile.Read(ref _readCallbacks);
-    internal AndroidEchoCanceller? EchoCanceller => _echoCanceller;
+    internal bool IsValid => !_disposed && _source != null && _dsp != null;
+    internal AndroidEchoCanceller? EchoCanceller => _playback.EchoCanceller;
 
     internal void SetEchoCancellation(bool enabled)
     {
-        if (enabled) _echoCanceller ??= new AndroidEchoCanceller();
-        else _echoCanceller = null;
+        if (enabled) _playback.EchoCanceller ??= new AndroidEchoCanceller();
+        else _playback.EchoCanceller = null;
     }
 
-    public AndroidEnginePcmSpeaker(
-        MobileVoiceClient voice,
-        AndroidMicrophoneMonitor? microphoneMonitor = null)
+    public AndroidEnginePcmSpeaker(AndroidMicrophoneMonitor monitor, Action<float[], int>? readVoice = null)
     {
-        _voice = voice ?? throw new ArgumentNullException(nameof(voice));
-        _microphoneMonitor = microphoneMonitor;
-
         var host = VoiceChatPluginMain.ResidentObject
             ?? throw new InvalidOperationException("[VC] ResidentObject is null");
-        AudioSource? source = null;
-        AudioClip? clip = null;
+        if (!_registered)
+        {
+            ClassInjector.RegisterTypeInIl2Cpp<AndroidVoiceDsp>();
+            _registered = true;
+        }
+
+        _playback = new AndroidVoicePlayback(monitor, readVoice);
+        _outputRate = AudioSettings.outputSampleRate;
+        _output = new GameObject("PerfectComms Voice Output");
         try
         {
-            source = host.AddComponent<AudioSource>();
-            source.hideFlags |= HideFlags.DontUnloadUnusedAsset | HideFlags.HideAndDontSave;
-            source.spatialBlend = 0f;
-            source.volume = 1f;
-
-            clip = AudioClip.Create(
-                "VCManagedStarlight",
-                ClipFrames,
-                Channels,
-                SampleRate,
-                true,
-                (AudioClip.PCMReaderCallback)Read);
-            if (clip == null)
-                throw new InvalidOperationException("[VC] AudioClip.Create returned null");
-
-            source.clip = clip;
-            source.loop = true;
-            source.Play();
-            if (!source.isPlaying)
-                throw new InvalidOperationException("[VC] AudioSource.Play did not start playback");
-
-            _source = source;
-            _clip = clip;
+            _output.transform.SetParent(host.transform, false);
+            _output.hideFlags = HideFlags.DontUnloadUnusedAsset | HideFlags.HideAndDontSave;
+            _source = _output.AddComponent<AudioSource>();
+            _source.spatialBlend = 0f;
+            _source.loop = true;
+            _dsp = _output.AddComponent<AndroidVoiceDsp>();
+            _dsp.Speaker = this;
             _lastReadMs = Environment.TickCount64;
+            _source.Play();
+            if (!_source.isPlaying)
+                throw new InvalidOperationException("[VC] AudioSource.Play did not start playback");
         }
         catch
         {
-            if (source != null)
-            {
-                try { source.Stop(); } catch { }
-                try { source.clip = null; } catch { }
-                try { UnityEngine.Object.Destroy(source); } catch { }
-            }
-            if (clip != null)
-                try { UnityEngine.Object.Destroy(clip); } catch { }
+            _disposed = true;
+            UnityEngine.Object.Destroy(_output);
             throw;
         }
-
-        VoiceDiagnostics.DebugInfo($"[VC] Android managed-starlight speaker initialised ({SampleRate} Hz, {Channels} ch).");
+        VoiceDiagnostics.DebugInfo($"[VC] Android managed-starlight speaker initialised ({_outputRate} Hz).");
     }
 
-    private readonly float[] _scratch = new float[MaximumCallbackSamples];
-
-    internal static bool IsSupportedCallbackSize(int count)
-        => count >= 0 && count <= MaximumCallbackSamples;
-
-    private void Read(Il2CppStructArray<float> data)
+    internal void Read(Span<float> output, int channels)
     {
-        Interlocked.Increment(ref _readCallbacks);
+        if (_disposed)
+        {
+            output.Clear();
+            return;
+        }
         Volatile.Write(ref _lastReadMs, Environment.TickCount64);
         Interlocked.Exchange(ref _recoveryAttempt, 0);
         Volatile.Write(ref _nextRecoveryMs, 0);
-        var count = data.Length;
-        if (!IsSupportedCallbackSize(count))
+        try
         {
-            // This should be impossible for the configured clip. Stay fail-silent without
-            // allocating or logging on Unity's realtime audio thread.
-            Interlocked.Increment(ref _oversizeCallbacks);
-            for (var i = 0; i < count; i++) data[i] = 0f;
-            return;
+            _playback.Render(output, channels, _outputRate);
         }
-        if (_disposed)
+        catch
         {
-            Array.Clear(_scratch, 0, count);
+            output.Clear();
+            Interlocked.Increment(ref _readErrors);
         }
-        else
-        {
-            try { _voice.ReadPlayback(_scratch, count); }
-            catch
-            {
-                Array.Clear(_scratch, 0, count);
-                Interlocked.Increment(ref _readErrors);
-            }
-            _echoCanceller?.WritePlayback(_scratch.AsSpan(0, count));
-            _microphoneMonitor?.MixInto(_scratch, count);
-        }
-        for (var i = 0; i < count; i++) data[i] = _scratch[i];
     }
 
     /// <summary>
@@ -156,7 +123,7 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
     public bool Tick()
     {
         var source = _source;
-        if (_disposed || source == null || _clip == null) return false;
+        if (!IsValid) return false;
 
         var now = Environment.TickCount64;
         if (now < _nextHealthCheckMs) return IsPlaying;
@@ -170,13 +137,7 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
             VoiceDiagnostics.DebugWarning(
                 $"[VC] Android managed-starlight speaker emitted silence after playback read errors count={readErrors}.");
         }
-        var oversizeCallbacks = Volatile.Read(ref _oversizeCallbacks);
-        if (oversizeCallbacks != _reportedOversizeCallbacks)
-        {
-            _reportedOversizeCallbacks = oversizeCallbacks;
-            VoiceDiagnostics.DebugWarning(
-                $"[VC] Android speaker rejected oversized realtime callbacks count={oversizeCallbacks} maxSamples={MaximumCallbackSamples}.");
-        }
+        _outputRate = AudioSettings.outputSampleRate;
 
         bool focused;
         try { focused = Application.isFocused; }
@@ -186,8 +147,6 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
         try { playing = source.isPlaying; }
         catch { playing = false; }
 
-        // Do not fight Android while it deliberately owns audio focus. A focused Tick after resume
-        // observes the stale callback timestamp and immediately rebuilds the source/clip binding.
         if (!focused) return playing;
 
         var callbackAgeMs = Math.Max(0, now - Volatile.Read(ref _lastReadMs));
@@ -201,16 +160,12 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
     private bool RestartPlayback(long now, string reason)
     {
         var source = _source;
-        var clip = _clip;
-        if (_disposed || source == null || clip == null) return false;
+        if (!IsValid) return false;
 
         var attempt = Math.Min(Interlocked.Increment(ref _recoveryAttempt), 30);
         try
         {
             source.Stop();
-            source.clip = null;
-            source.clip = clip;
-            source.loop = true;
             source.Play();
             if (source.isPlaying)
             {
@@ -243,18 +198,15 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        var source = _source;
-        var clip = _clip;
-        _source = null;
-        _clip = null;
-        if (source != null)
+        if (_dsp != null) _dsp.Speaker = null;
+        try
         {
-            try { source.Stop(); } catch { }
-            try { source.clip = null; } catch { }
-            try { UnityEngine.Object.Destroy(source); } catch { }
+            if (_source != null) _source.Stop();
         }
-        if (clip != null)
-            try { UnityEngine.Object.Destroy(clip); } catch { }
+        finally
+        {
+            if (_output != null) UnityEngine.Object.Destroy(_output);
+        }
         VoiceDiagnostics.DebugInfo("[VC] Android managed-starlight speaker disposed.");
     }
 }

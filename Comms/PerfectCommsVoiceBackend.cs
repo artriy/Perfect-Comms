@@ -3623,7 +3623,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         AndroidEnginePcmSpeaker? speaker = null;
         try
         {
-            speaker = new AndroidEnginePcmSpeaker(voice, _androidMicrophoneMonitor);
+            speaker = new AndroidEnginePcmSpeaker(_androidMicrophoneMonitor, voice.ReadPlayback);
             speaker.SetEchoCancellation(_captureOptions.EchoCancellationEnabled);
             if (_disposed)
             {

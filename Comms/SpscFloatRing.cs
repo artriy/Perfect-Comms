@@ -38,7 +38,7 @@ internal sealed class SpscFloatRing
     private int _recoveryFadeFrame;
     private bool _starved;
     private bool _primed;
-    private bool _schedulerStallArmed;
+    private int _excessDepthSamples;
 
     public SpscFloatRing(
         int capacitySamples,
@@ -93,10 +93,6 @@ internal sealed class SpscFloatRing
         _driftHysteresisSamples = targetLatencySamples == 0
             ? 0
             : AlignToChannels(Math.Max(channels, targetLatencySamples / 8), channels);
-        // Clock drift is gradual, while a missed Unity callback creates a one-frame depth jump.
-        // Arm recovery at a narrow target-plus-25% threshold and require the excess to survive
-        // one callback before discarding it. This preserves the inaudible 0.5% drift correction
-        // for transient phase jitter without letting a real callback stall linger for seconds.
         _schedulerStallThresholdSamples = targetLatencySamples > 0 && effectiveMaximum > targetLatencySamples
             ? Math.Min(
                 effectiveMaximum,
@@ -181,7 +177,7 @@ internal sealed class SpscFloatRing
                 available = 0;
             }
             Volatile.Write(ref _primed, _primeLatencySamples == 0);
-            _schedulerStallArmed = false;
+            _excessDepthSamples = 0;
         }
         else
         {
@@ -189,24 +185,11 @@ internal sealed class SpscFloatRing
             var hardMaximumExceeded = _maximumLatencySamples > 0
                                       && available > retain
                                       && available >= _maximumLatencySamples;
-            var sustainedSchedulerStall = false;
-            if (!hardMaximumExceeded && _schedulerStallArmed)
-            {
-                sustainedSchedulerStall = available > retain + _driftHysteresisSamples;
-                if (!sustainedSchedulerStall) _schedulerStallArmed = false;
-            }
-            else if (!hardMaximumExceeded
-                     && _schedulerStallThresholdSamples > retain
-                     && available >= _schedulerStallThresholdSamples)
-            {
-                _schedulerStallArmed = true;
-            }
-
+            var sustainedSchedulerStall = _excessDepthSamples > 0 &&
+                                          available > retain + _driftHysteresisSamples &&
+                                          _excessDepthSamples + destination.Length >= retain;
             if (hardMaximumExceeded || sustainedSchedulerStall)
             {
-                // A suspended Unity callback accumulates stale history much faster than oscillator
-                // drift. Retain the newest target-depth tail and crossfade into it after either the
-                // absolute bound or a two-callback scheduler-stall observation is reached.
                 var skip = available - retain;
                 skip -= skip % _channels;
                 if (skip > 0)
@@ -217,7 +200,16 @@ internal sealed class SpscFloatRing
                     available -= skip;
                     _starved = true;
                 }
-                _schedulerStallArmed = false;
+                _excessDepthSamples = 0;
+            }
+            else if (_schedulerStallThresholdSamples > retain &&
+                     available >= _schedulerStallThresholdSamples)
+            {
+                _excessDepthSamples += destination.Length;
+            }
+            else
+            {
+                _excessDepthSamples = 0;
             }
         }
 
@@ -263,7 +255,7 @@ internal sealed class SpscFloatRing
         }
         FillUnderrun(destination, copied, priming: false);
         if (_primeLatencySamples > 0) Volatile.Write(ref _primed, false);
-        _schedulerStallArmed = false;
+        _excessDepthSamples = 0;
 
         return copied;
     }
@@ -280,7 +272,7 @@ internal sealed class SpscFloatRing
         _underrunFadeFrame = 0;
         _recoveryFadeFrame = _fadeFrames;
         _starved = false;
-        _schedulerStallArmed = false;
+        _excessDepthSamples = 0;
         _lastObservedDroppedSamples = Interlocked.Read(ref _droppedSamples);
         Volatile.Write(ref _primed, _primeLatencySamples == 0);
     }

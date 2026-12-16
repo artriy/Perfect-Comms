@@ -1415,6 +1415,10 @@ internal static partial class VoiceUiKit
         }
     }
 
+    private static Sprite? _resetIcon;
+    private static Sprite ResetIcon =>
+        _resetIcon ??= VoiceChatHudState.LoadSprite("VoiceChatPlugin.Resources.VolumeResetIcon.png", highQuality: true);
+
     public abstract class Row
     {
         public RectTransform Root = null!;
@@ -1423,6 +1427,11 @@ internal static partial class VoiceUiKit
         private RectTransform? _helpRt;
         private Image? _helpBadge;
         private TextMeshProUGUI? _helpGlyph;
+        private Func<bool>? _modified;
+        private Action? _restore;
+        private RectTransform? _resetHit;
+        private Image? _resetGlyph;
+        private bool _resetVisible;
         private RectTransform? _clip;
         private string? _helpText;
         public float Height = 72f;
@@ -1557,18 +1566,12 @@ internal static partial class VoiceUiKit
         {
             const float hitD = HelpHit;
             const float badgeD = HelpBadge;
-            const float gap = 6f;
             _helpText = helpText;
-
-            float availableTitleW = Mathf.Max(40f, LabelColW - hitD - gap);
-            Title.rectTransform.sizeDelta = new Vector2(availableTitleW, Height);
-            float preferredW = Title.GetPreferredValues(Title.text).x;
-            float iconX = Mathf.Min(preferredW, availableTitleW) + gap + hitD * 0.5f;
 
             _helpRt = Rect("Help", Title.rectTransform);
             _helpRt.Anchor(new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0.5f, 0.5f));
             _helpRt.sizeDelta = new Vector2(hitD, hitD);
-            _helpRt.anchoredPosition = new Vector2(iconX, 0f);
+            LayoutTitleActions();
 
             var badge = Rect("Badge", _helpRt);
             badge.Anchor(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
@@ -1587,12 +1590,93 @@ internal static partial class VoiceUiKit
             _helpGlyph.rectTransform.offsetMax = Vector2.zero;
         }
 
+        internal Row WithReset<T>(BepInEx.Configuration.ConfigEntry<T> entry, Action<T>? apply = null)
+        {
+            var original = (T)entry.DefaultValue;
+            return WithReset(() => !EqualityComparer<T>.Default.Equals(entry.Value, original), () =>
+            {
+                if (apply != null) apply(original);
+                else entry.Value = original;
+            });
+        }
+
+        internal Row WithReset(Func<bool> modified, Action restore)
+        {
+            _modified = modified;
+            _restore = restore;
+            return this;
+        }
+
+        private void LayoutTitleActions()
+        {
+            bool help = _helpRt != null && _helpRt.gameObject.activeSelf;
+            int count = (help ? 1 : 0) + (_resetVisible ? 1 : 0);
+            const float gap = 6f;
+            float width = count == 0 ? LabelColW : Mathf.Max(40f, LabelColW - count * HelpHit - gap);
+            var title = Title.rectTransform;
+            title.sizeDelta = new Vector2(width, title.sizeDelta.y);
+            if (count == 0) return;
+            float x = Mathf.Min(Title.GetPreferredValues(Title.text).x, width) + gap + HelpHit * 0.5f;
+            if (help)
+            {
+                _helpRt!.anchoredPosition = new Vector2(x, _helpRt.anchoredPosition.y);
+                x += HelpHit;
+            }
+            if (!_resetVisible) return;
+            float shift = Mathf.Max(0f, title.anchoredPosition.y - (Height - HelpHit) * 0.5f);
+            _resetHit!.anchoredPosition = new Vector2(x, -shift);
+            _resetGlyph!.rectTransform.anchoredPosition = new Vector2(0f, shift);
+        }
+
+        private void TickReset(bool overRow)
+        {
+            bool show = _modified!();
+            if (show != _resetVisible)
+            {
+                if (_resetHit == null)
+                {
+                    _resetHit = Rect("ResetToDefault", Title.rectTransform);
+                    _resetHit.Anchor(new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.one * 0.5f);
+                    _resetHit.sizeDelta = new Vector2(HelpHit, HelpHit);
+                    var glyph = Rect("ResetIcon", _resetHit);
+                    glyph.Anchor(Vector2.one * 0.5f, Vector2.one * 0.5f, Vector2.one * 0.5f);
+                    glyph.sizeDelta = new Vector2(HelpBadge, HelpBadge);
+                    _resetGlyph = glyph.gameObject.AddComponent<Image>();
+                    _resetGlyph.sprite = ResetIcon;
+                    _resetGlyph.raycastTarget = false;
+                    _resetGlyph.color = TextMuted;
+                }
+                _resetVisible = show;
+                _resetHit.gameObject.SetActive(show);
+                LayoutTitleActions();
+            }
+            if (!show) return;
+            bool over = overRow && _resetHit!.gameObject.activeInHierarchy && Contains(_resetHit);
+            _resetGlyph!.color = Lerp(_resetGlyph.color, over ? TextBright : TextMuted, 0.28f);
+#if !ANDROID
+            if (over) RequestTooltip(Title.text, "Reset to default");
+#endif
+        }
+
+        internal void Press()
+        {
+            if (_resetVisible && PointerDown && _resetHit!.gameObject.activeInHierarchy && Contains(_resetHit))
+            {
+                RebindRow.CancelCaptureForExternalPointer();
+                _restore!();
+                if (this is StepperRow stepper) stepper.Refresh();
+                return;
+            }
+            OnMouseDown();
+        }
+
         protected void TickHover()
         {
             if (Hover == null) return;
             bool over = PointerWithinClip && Contains(Root);
             Hover.color = Lerp(Hover.color, over ? RowHover : Clear, 0.22f);
             TickHelp();
+            if (_modified != null) TickReset(over);
         }
 
         private void TickHelp()
@@ -1608,8 +1692,9 @@ internal static partial class VoiceUiKit
                 _helpGlyph.color,
                 over ? Accent : TextFaint,
                 0.28f);
-            float scale = Mathf.Lerp(_helpRt.localScale.x, over ? 1.08f : 1f, 0.3f);
-            _helpRt.localScale = new Vector3(scale, scale, 1f);
+            var badge = _helpBadge.rectTransform;
+            float scale = Mathf.Lerp(badge.localScale.x, over ? 1.08f : 1f, 0.3f);
+            badge.localScale = new Vector3(scale, scale, 1f);
             if (over) RequestTooltip(Title.text, _helpText!);
         }
     }
@@ -2933,10 +3018,6 @@ internal static partial class VoiceUiKit
         public override bool IsDragging => _dragging;
 
         private static readonly Color32 FillBoost   = new(235, 171, 61, 235);
-
-        private static Sprite? _resetIcon;
-        private static Sprite ResetIcon =>
-            _resetIcon ??= VoiceChatHudState.LoadSprite("VoiceChatPlugin.Resources.VolumeResetIcon.png", highQuality: true);
 
         public PlayerVolumeRow(Func<float> get, Action<float> onChange, Action onCommit,
             PlayerControl? pc, float min, float max)

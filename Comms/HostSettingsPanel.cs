@@ -246,6 +246,8 @@ public static class HostSettingsPanel
                 required => VoiceMembership.TrySetRequired(required)) { Locked = _requirementHint.Length != 0 }
                 .Build(_shell.PaneRoot, "Require Perfect Comms", _shell.PaneWidth, y, RowH,
                     "When off, players without the mod can join and use text chat. Installed versions must still match.");
+            if (!row.Locked)
+                row.WithReset(() => !VoiceMembership.RequirePerfectComms, () => VoiceMembership.TrySetRequired(true));
             row.ShowDescription(row.Locked ? _requirementHint : "Turn off to let players without the mod join.");
             _rows.Add(row);
             y -= RowH;
@@ -300,34 +302,40 @@ public static class HostSettingsPanel
         {
             case ToggleHolder t:
                 return new VoiceUiKit.ToggleRow(() => t.Value, v => t.Value = v)
-                    .Build(parent, title, paneW, y, RowH, t.HelpText);
+                    .Build(parent, title, paneW, y, RowH, t.HelpText)
+                    .WithReset(() => t.Value != t.DefaultValue, () => t.Value = t.DefaultValue);
             case ModToggleHolder mt:
                 return new VoiceUiKit.ToggleRow(() => mt.Value, v => mt.Value = v)
-                    .Build(parent, title, paneW, y, RowH, mt.HelpText);
+                    .Build(parent, title, paneW, y, RowH, mt.HelpText)
+                    .WithReset(() => mt.Value != mt.DefaultValue, () => mt.Value = mt.DefaultValue);
             case EnumHolder e:
                 return new VoiceUiKit.StepperRow(
                     () => e.Value,
                     i => e.Value = i,
                     () => e.Labels.Length,
                     i => e.Labels[Mathf.Clamp(i, 0, e.Labels.Length - 1)])
-                    .Build(parent, title, paneW, y, RowH, e.HelpText);
+                    .Build(parent, title, paneW, y, RowH, e.HelpText)
+                    .WithReset(() => e.Value != e.DefaultValue, () => e.Value = e.DefaultValue);
             case ModEnumHolder me:
                 return new VoiceUiKit.StepperRow(
                     () => me.Value,
                     i => me.Value = i,
                     () => me.Labels.Length,
                     i => me.Labels[Mathf.Clamp(i, 0, me.Labels.Length - 1)])
-                    .Build(parent, title, paneW, y, RowH, me.HelpText);
+                    .Build(parent, title, paneW, y, RowH, me.HelpText)
+                    .WithReset(() => me.Value != me.DefaultValue, () => me.Value = me.DefaultValue);
             case NumberHolder n:
                 return new VoiceUiKit.SliderRow(
                     () => n.Value, v => n.Value = v, n.Min, n.Max,
                     v => v.ToString(n.Format, CultureInfo.InvariantCulture))
-                    .Build(parent, title, paneW, y, RowH, n.HelpText);
+                    .Build(parent, title, paneW, y, RowH, n.HelpText)
+                    .WithReset(() => n.Value != n.DefaultValue, () => n.Value = n.DefaultValue);
             case ModNumberHolder mn:
                 return new VoiceUiKit.SliderRow(
                     () => mn.Value, v => mn.Value = v, mn.Min, mn.Max,
                     v => v.ToString(mn.Format, CultureInfo.InvariantCulture))
-                    .Build(parent, title, paneW, y, RowH, mn.HelpText);
+                    .Build(parent, title, paneW, y, RowH, mn.HelpText)
+                    .WithReset(() => mn.Value != mn.DefaultValue, () => mn.Value = mn.DefaultValue);
         }
         return null;
     }
@@ -638,7 +646,7 @@ public static class HostSettingsPanel
             {
                 var row = _rows[i];
                 if (!VoiceUiKit.Contains(row.Root)) continue;
-                row.OnMouseDown();
+                row.Press();
                 if (row.IsDragging) _activeRow = row;
                 else if (VoiceUiKit.PointerDown) RefreshVisibilityIfChanged();
                 break;

@@ -6,6 +6,7 @@ namespace VoiceChatPlugin.VoiceChat;
 public sealed class ModToggleHolder : OptionHolder
 {
     private readonly string _composedKey;
+    internal bool DefaultValue { get; init; }
 
     public ModToggleHolder(string composedKey, string label)
         : this(composedKey, label, "")
@@ -31,6 +32,7 @@ public sealed class ModToggleHolder : OptionHolder
 public sealed class ModEnumHolder : OptionHolder
 {
     private readonly string _composedKey;
+    internal int DefaultValue { get; init; }
 
     public string[] Labels { get; }
 
@@ -59,6 +61,7 @@ public sealed class ModEnumHolder : OptionHolder
 public sealed class ModNumberHolder : OptionHolder
 {
     private readonly string _composedKey;
+    internal float DefaultValue { get; init; }
 
     public float Min { get; }
     public float Max { get; }

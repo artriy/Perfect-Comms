@@ -8,6 +8,8 @@ Open **Voice settings** from the Among Us Options menu, or press <kbd>F10</kbd> 
 
 A new install opens [first-time setup](/guide#first-time-setup); rerun it from **Advanced > First-Time Setup**. Its HUD choices are Top Middle, Middle Right, Middle Left, Compact, Top Left, Top Right, Left Stack, Right Stack, Bottom Center, and Minimal.
 
+A curved arrow appears beside a setting when it differs from its default. Tap or click it to reset just that row. On Android, resetting **Button position** restores both coordinates. Resetting a desktop shortcut also restores its default chat permission.
+
 ## Audio tab
 
 ![The Audio tab of Perfect Comms voice settings](../assets/readme/settings/audio.png)
@@ -97,7 +99,7 @@ Releasing restores both groups to 100%. Holding both bindings is neutral.
 | Setting | Default | What it controls |
 | :--- | :---: | :--- |
 | **Voice controls** | On | Shows the mic, deafen, and Android Team Radio buttons. Keep them on to use Push to Talk or Team Radio by touch. Desktop shortcuts work even when the buttons are hidden. |
-| **Compact mode** | Off | Tap the floating microphone for quick actions. Drag it to move the group. Release to save. |
+| **Compact mode** | Off | Tap the floating microphone for quick actions. Drag it to move the group. If both the microphone and speaker are crossed out, your mic will stay muted when you undeafen. |
 | **Button position X / Y** | PC: 99% / 10%<br>Android: 5% / 64% | Measured from the bottom left. On Android, choose **Move controls**, drag or tap in the preview, then **Save position**. You can place voice controls over game buttons. |
 | **Button opacity** | 75% | Adjust idle controls from 25% to 100%. |
 | **Button scale** | 1.30 | Button size, 0.75 to 3.00. |
