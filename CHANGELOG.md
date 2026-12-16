@@ -2,7 +2,7 @@
 
 ## Perfect Comms v4.1.14
 
-**Perfect Comms is coming to Android as an official release in the Starlight app.** No separate DLL download or manual installation needed.
+**Perfect Comms v4.1.14 supports Android through the Starlight app.** No separate DLL download or manual installation needed.
 
 ### Android and Starlight
 
@@ -45,6 +45,7 @@
 
 - Echo cancellation follows what actually comes out of your speakers, including playback delay, and readjusts when you switch outputs.
 - **macOS:** fixed voice failing to start after an update or under Porting Kit. Voice no longer disconnects while you answer the microphone permission prompt.
+- Updated the JSON libraries in the desktop plugin and audio helper to fix security vulnerabilities.
 
 ### Mod integrations
 

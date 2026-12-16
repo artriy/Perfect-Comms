@@ -99,11 +99,10 @@ internal static class VoiceLobbyBrowserUi
             if (_buttonObj != null) Object.Destroy(_buttonObj);
             _buttonObj = null;
             _menu = menu;
-            VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight menu: creating lobby browser button");
             var sprite = VoiceChatHudState.LoadSprite("VoiceChatPlugin.Resources.LobbyBrowserButton.png", highQuality: true);
             if (sprite == null)
             {
-                VoiceChatPluginMain.Logger.LogWarning("[PC-BOOT] Starlight menu: lobby browser artwork unavailable");
+                VoiceChatPluginMain.Logger.LogWarning("[VC] Lobby browser artwork unavailable.");
                 return;
             }
 

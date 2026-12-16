@@ -59,7 +59,7 @@ public sealed class EmbeddedManagedDependenciesTests
     }
 
     [Fact]
-    public void EmbeddedJsonDependenciesUsePinnedServicingVersion()
+    public void EmbeddedJsonDependenciesShareAPatchedServicingVersion()
     {
         var assembly = typeof(VoiceLobbyRegistryPublisher).Assembly;
         var runtimeResources = new[]
@@ -70,6 +70,7 @@ public sealed class EmbeddedManagedDependenciesTests
             "Lib.System.Text.Json.dll",
         };
 
+        Version? servicingVersion = null;
         foreach (var resourceName in runtimeResources)
         {
             using var resource = assembly.GetManifestResourceStream(resourceName);
@@ -86,7 +87,10 @@ public sealed class EmbeddedManagedDependenciesTests
 
                 var productVersion = FileVersionInfo.GetVersionInfo(extractedPath).ProductVersion;
                 Assert.NotNull(productVersion);
-                Assert.StartsWith("10.0.14+", productVersion, StringComparison.Ordinal);
+                var version = Version.Parse(productVersion.Split('+')[0]);
+                Assert.InRange(version, new Version(10, 0, 16), new Version(10, 0, int.MaxValue));
+                servicingVersion ??= version;
+                Assert.Equal(servicingVersion, version);
             }
             finally
             {

@@ -37,7 +37,7 @@ function step(delta: number) {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: min(100%, 300px);
+  width: min(100%, 240px);
 }
 
 .arrow {
@@ -45,11 +45,11 @@ function step(delta: number) {
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 38px;
-  height: 38px;
+  width: 42px;
+  height: 42px;
   border: 0;
-  border-radius: 8px;
-  background: var(--pc-raised);
+  border-radius: 4px;
+  background: transparent;
   cursor: pointer;
   transition:
     background-color 140ms ease,
@@ -57,11 +57,11 @@ function step(delta: number) {
 }
 
 .arrow svg {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   fill: none;
   stroke: var(--pc-text-2);
-  stroke-width: 2;
+  stroke-width: 1.4;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -80,13 +80,13 @@ function step(delta: number) {
   display: grid;
   flex: 1;
   min-width: 0;
-  height: 38px;
+  min-height: 38px;
   overflow: hidden;
-  border-radius: 8px;
-  background: var(--pc-raised);
   color: var(--pc-text);
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: center;
   font-variant-numeric: tabular-nums;
 }
 
@@ -94,8 +94,7 @@ function step(delta: number) {
   grid-area: 1 / 1;
   align-self: center;
   justify-self: center;
-  padding: 0 12px;
-  white-space: nowrap;
+  padding: 0 2px;
 }
 
 .forward-enter-active,

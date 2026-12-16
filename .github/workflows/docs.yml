@@ -6,11 +6,13 @@ on:
     paths:
       - "docs/**"
       - "assets/readme/**"
+      - "Resources/VoiceUi/*.png"
       - ".github/workflows/docs.yml"
   pull_request:
     paths:
       - "docs/**"
       - "assets/readme/**"
+      - "Resources/VoiceUi/*.png"
       - ".github/workflows/docs.yml"
   release:
     types: [published]

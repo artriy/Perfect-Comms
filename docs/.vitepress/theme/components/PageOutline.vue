@@ -79,6 +79,7 @@ onUnmounted(() => {
           v-for="heading in headings"
           :key="heading.id"
           :data-id="heading.id"
+          :aria-current="heading.id === activeId ? 'location' : undefined"
           :href="`#${heading.id}`"
           :class="['link', `level-${heading.level}`, { active: heading.id === activeId }]"
           >{{ heading.text }}</a
@@ -96,7 +97,7 @@ onUnmounted(() => {
   max-height: calc(100vh - var(--pc-head-h));
   overflow-y: auto;
   scrollbar-width: none;
-  padding: 40px 24px 32px 8px;
+  padding: 8px 24px 32px 8px;
 }
 
 .title {
@@ -117,7 +118,7 @@ onUnmounted(() => {
   top: 0;
   width: 2px;
   border-radius: 2px;
-  background: var(--pc-cyan);
+  background: var(--pc-accent);
   transition:
     transform 220ms var(--pc-ease-move),
     height 220ms var(--pc-ease-move);
@@ -125,7 +126,7 @@ onUnmounted(() => {
 
 .link {
   padding: 5px 0 5px 14px;
-  font-size: 13.5px;
+  font-size: 15px;
   line-height: 1.4;
   color: var(--pc-text-3);
   text-decoration: none;
@@ -134,11 +135,12 @@ onUnmounted(() => {
 
 .link.level-3 {
   padding-left: 26px;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .link.active {
   color: var(--pc-text);
+  font-weight: 600;
 }
 
 @media (hover: hover) and (pointer: fine) {

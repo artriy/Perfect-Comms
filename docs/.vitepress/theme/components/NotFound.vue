@@ -18,7 +18,7 @@ const destinations = [
     <p class="why">The link may be old, or the page moved. Search, or pick a tab.</p>
     <div class="actions">
       <button type="button" class="search" @click="$emit('search')">Search docs</button>
-      <a class="home" :href="withBase('/')">Back to Tonight</a>
+      <a class="home" :href="withBase('/')">Back to Quick setup</a>
     </div>
     <div class="rows">
       <a v-for="item in destinations" :key="item.link" class="row" :href="withBase(item.link)">
@@ -70,7 +70,7 @@ h1 {
   height: 46px;
   padding: 0 22px;
   border: 0;
-  border-radius: 9px;
+  border-radius: 5px;
   font: inherit;
   font-size: 16px;
   font-weight: 600;
@@ -86,7 +86,7 @@ h1 {
 }
 
 .search {
-  background: var(--pc-cyan);
+  background: var(--pc-accent);
   color: var(--pc-ink);
 }
 
@@ -97,10 +97,7 @@ h1 {
 
 .rows {
   margin-top: 40px;
-  padding: 0 20px;
-  border: 1px solid var(--pc-border);
-  border-radius: 10px;
-  background: var(--pc-row);
+  border-block: 1px solid var(--pc-border);
 }
 
 .row {
@@ -130,7 +127,7 @@ h1 {
 
 @media (hover: hover) and (pointer: fine) {
   .search:hover {
-    background: #8ad8f2;
+    background: var(--pc-accent-hover);
   }
 
   .home:hover {
@@ -138,7 +135,7 @@ h1 {
   }
 
   .row:hover .name {
-    color: var(--pc-cyan);
+    text-decoration: underline;
   }
 }
 

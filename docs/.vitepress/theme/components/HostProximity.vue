@@ -13,7 +13,12 @@ import {
   type Wall,
 } from '../hearing'
 import PanelSelector from './PanelSelector.vue'
-import PanelToggle from './PanelToggle.vue'
+import PanelSegmented from './PanelSegmented.vue'
+
+const offOn = [
+  { value: false, label: 'Off' },
+  { value: true, label: 'On' },
+]
 
 const SPAN = 20
 const LANE_Y = 0.6
@@ -52,7 +57,7 @@ const ticks = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
     <div class="pc-rows">
       <div class="pc-row">
         <div>
-          <div class="pc-name">Max Distance</div>
+          <div class="pc-name">Max distance</div>
           <div class="pc-hint">
             Task-phase hearing distance, 1.5 to 20.0. Default 6.0.
           </div>
@@ -73,8 +78,8 @@ const ticks = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
       </div>
       <div class="pc-row">
         <div>
-          <div class="pc-name">Voice Falloff</div>
-          <div class="pc-hint">How voices fade toward the edge of range. Default Smooth.</div>
+          <div class="pc-name">Voice falloff</div>
+          <div class="pc-hint">How voices fade as players move apart. Default Smooth.</div>
         </div>
         <PanelSelector v-model="settings.falloff" class="control wide" :options="FALLOFF_OPTIONS" label="Voice Falloff" />
       </div>
@@ -83,7 +88,7 @@ const ticks = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
           <div class="pc-name">Walls block audio</div>
           <div class="pc-hint">Apply the wall effect to nearby voices. Default On.</div>
         </div>
-        <PanelToggle v-model="settings.wallsBlock" label="Walls block audio" />
+        <PanelSegmented v-model="settings.wallsBlock" class="toggle" :options="offOn" label="Walls block audio" />
       </div>
       <div class="pc-row">
         <div>
@@ -97,7 +102,7 @@ const ticks = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
           <div class="pc-name">Visible players only</div>
           <div class="pc-hint">Hear only players inside your vision. Default On.</div>
         </div>
-        <PanelToggle v-model="settings.onlyInSight" label="Visible players only" />
+        <PanelSegmented v-model="settings.onlyInSight" class="toggle" :options="offOn" label="Visible players only" />
       </div>
     </div>
 
@@ -123,7 +128,7 @@ const ticks = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
           role="listitem"
         >
           <span class="stem" aria-hidden="true" />
-          <span class="chip" :style="{ background: player.color }">{{ player.name }}</span>
+          <span class="chip" :style="{ '--player-color': player.color }">{{ player.name }}</span>
           <span class="distance">{{ player.distance }} {{ player.distance === 1 ? 'unit' : 'units' }}</span>
           <span class="meter" aria-hidden="true"><span :style="{ transform: `scaleX(${player.volume})` }" /></span>
           <span class="state">{{ STATE_WORDS[player.state] }}</span>
@@ -152,13 +157,13 @@ const ticks = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
 }
 
 .wide {
-  width: 300px;
+  width: 240px;
 }
 
 .slider {
   position: relative;
-  width: 260px;
-  height: 24px;
+  width: 202px;
+  height: 42px;
 }
 
 .slider input {
@@ -172,24 +177,24 @@ const ticks = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
 }
 
 .slider input::-webkit-slider-runnable-track {
-  height: 6px;
-  border-radius: 3px;
-  background: linear-gradient(90deg, var(--pc-cyan) var(--fill), var(--pc-track) var(--fill));
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--pc-accent) var(--fill), var(--pc-track) var(--fill));
 }
 
 .slider input::-moz-range-track {
-  height: 6px;
-  border-radius: 3px;
-  background: linear-gradient(90deg, var(--pc-cyan) var(--fill), var(--pc-track) var(--fill));
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--pc-accent) var(--fill), var(--pc-track) var(--fill));
 }
 
 .slider input::-webkit-slider-thumb {
   width: 20px;
   height: 20px;
-  margin-top: -7px;
+  margin-top: -8px;
   border: 0;
   border-radius: 50%;
-  background: #f2f4fa;
+  background: var(--pc-accent);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
   transition:
     box-shadow 140ms ease,
@@ -203,7 +208,7 @@ const ticks = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
   height: 20px;
   border: 0;
   border-radius: 50%;
-  background: #f2f4fa;
+  background: var(--pc-accent);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
   transition:
     box-shadow 140ms ease,
@@ -223,21 +228,19 @@ const ticks = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
 }
 
 .slider input:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 3px var(--pc-cyan);
+  box-shadow: 0 0 0 2px var(--pc-ink), 0 0 0 4px var(--pc-accent);
 }
 
 .slider input:focus-visible::-moz-range-thumb {
-  box-shadow: 0 0 0 3px var(--pc-cyan);
+  box-shadow: 0 0 0 2px var(--pc-ink), 0 0 0 4px var(--pc-accent);
 }
 
 .value {
   display: flex;
   align-items: center;
-  justify-content: center;
-  width: 72px;
+  justify-content: end;
+  width: 44px;
   height: 38px;
-  border-radius: 8px;
-  background: var(--pc-raised);
   font-size: 16px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -247,7 +250,7 @@ const ticks = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
   margin: 16px 0 0;
   padding: 16px 20px 14px;
   border: 1px solid var(--pc-border);
-  border-radius: 10px;
+  border-radius: 6px;
   background: var(--pc-row);
 }
 
@@ -290,7 +293,7 @@ const ticks = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
   top: 106px;
   height: 8px;
   border-radius: 4px;
-  background: linear-gradient(90deg, rgba(106, 203, 236, 0.55), rgba(106, 203, 236, 0.18));
+  background: linear-gradient(90deg, var(--pc-accent), var(--pc-text-3));
   transition: width 200ms var(--pc-ease-out);
 }
 
@@ -382,6 +385,7 @@ const ticks = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
 
 .chip {
   padding: 3px 9px;
+  background: var(--player-color);
   border-radius: 6px;
   color: var(--pc-ink);
   font-size: 13px;
@@ -393,11 +397,12 @@ const ticks = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
 }
 
 .silent .chip {
-  opacity: 0.28;
+  background: var(--pc-raised);
+  color: var(--pc-text-2);
 }
 
 .is-muffled .chip {
-  filter: blur(0.6px) saturate(0.7);
+  filter: saturate(0.5);
 }
 
 .distance {
@@ -415,7 +420,7 @@ const ticks = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
 .meter span {
   display: block;
   height: 100%;
-  background: var(--pc-cyan);
+  background: var(--pc-accent);
   transform-origin: left;
   transition: transform 200ms var(--pc-ease-out);
 }

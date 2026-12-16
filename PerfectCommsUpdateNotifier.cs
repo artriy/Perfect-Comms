@@ -75,7 +75,6 @@ internal static class PerfectCommsUpdateNotifier
 #if STARLIGHT
             if (_checkRequest == null)
             {
-                VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight main menu: checking for updates");
                 string url = PerfectCommsUpdateClient.BuildUrl(VoiceSettings.Instance?.UpdateNotificationUrl.Value ?? "");
                 _checkRequest = UnityWebRequest.Get(url);
                 _checkRequest.timeout = 5;
@@ -89,7 +88,6 @@ internal static class PerfectCommsUpdateNotifier
             if (_checkRequest.result != UnityWebRequest.Result.Success)
                 throw new InvalidOperationException(_checkRequest.error);
             info = PerfectCommsUpdateClient.ParseUpdateInfo(_checkRequest.downloadHandler.text);
-            VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight main menu: update check finished");
 #else
             if (_checkTask == null || !_checkTask.IsCompleted) return;
             info = _checkTask.Result;
@@ -98,7 +96,7 @@ internal static class PerfectCommsUpdateNotifier
         catch (Exception ex)
         {
 #if STARLIGHT
-            VoiceChatPluginMain.Logger.LogWarning("[PC-BOOT] Starlight main menu: update check failed: " + ex.Message);
+            VoiceChatPluginMain.Logger.LogWarning("[VC] Update notification check failed: " + ex.Message);
 #else
             VoiceDiagnostics.DebugWarning("[VC] Update notification check failed: " + ex.Message);
 #endif
@@ -163,9 +161,6 @@ internal static class PerfectCommsUpdateNotifier
 
     private static void Show(MainMenuManager menu, PerfectCommsUpdateInfo info)
     {
-#if STARLIGHT
-        VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight main menu: showing update notice");
-#endif
         VoiceUiKit.EnsureCanvas();
         _owner = menu;
         _rootRect = VoiceUiKit.Rect("PerfectComms_UpdateNotification", VoiceUiKit.Canvas.transform);

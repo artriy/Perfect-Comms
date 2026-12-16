@@ -43,7 +43,7 @@ Desktop and Android players can share the same voice lobby using the same Perfec
 
 ### Android (Starlight)
 
-Perfect Comms will be available officially in the **Starlight app**. No separate DLL download is needed. Launch Among Us through Starlight and open **Options > Voice settings**. See the [Android setup guide](https://artriy.github.io/Perfect-Comms/install#android-on-starlight).
+Select Perfect Comms in the **Starlight app**. No separate DLL download is needed. Launch Among Us through Starlight and open **Options > Voice settings**. See the [Android setup guide](https://artriy.github.io/Perfect-Comms/install#android-on-starlight).
 
 ### Desktop
 

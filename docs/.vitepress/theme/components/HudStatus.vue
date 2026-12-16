@@ -21,13 +21,10 @@ defineProps<{ title: string; hint: string }>()
   display: grid;
   justify-items: start;
   gap: 2px;
-  padding: 18px 20px 40px;
-  border-radius: 12px;
-  background:
-    radial-gradient(ellipse at 72% 125%, transparent 0 30%, rgba(8, 10, 16, 0.9) 72%),
-    repeating-linear-gradient(0deg, transparent 0 27px, #343a54 27px 28px),
-    repeating-linear-gradient(90deg, transparent 0 27px, #343a54 27px 28px),
-    #262b40;
+  padding: 16px 20px;
+  border: 1px solid var(--pc-border);
+  border-radius: 6px;
+  background: var(--pc-ink);
 }
 
 .title {

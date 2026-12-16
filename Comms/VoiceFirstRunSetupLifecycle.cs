@@ -76,14 +76,12 @@ internal enum StarlightMainMenuStep
 {
     None,
     Begin,
-    FirstUpdate,
     Update
 }
 
 internal struct StarlightMainMenuStartup
 {
     private int? _lastMenuFrame;
-    private bool _updated;
 
     internal int? SceneHandle { get; private set; }
     internal int? MenuInstanceId { get; private set; }
@@ -109,14 +107,7 @@ internal struct StarlightMainMenuStartup
 
         bool firstReadyFrame = !_lastMenuFrame.HasValue;
         _lastMenuFrame = frame;
-        if (firstReadyFrame)
-            return StarlightMainMenuStep.Begin;
-
-        if (_updated)
-            return StarlightMainMenuStep.Update;
-
-        _updated = true;
-        return StarlightMainMenuStep.FirstUpdate;
+        return firstReadyFrame ? StarlightMainMenuStep.Begin : StarlightMainMenuStep.Update;
     }
 
     private void ObserveMenu(int? menuInstanceId)
@@ -126,7 +117,6 @@ internal struct StarlightMainMenuStartup
 
         MenuInstanceId = menuInstanceId;
         _lastMenuFrame = null;
-        _updated = false;
     }
 }
 #endif

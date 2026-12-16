@@ -151,9 +151,6 @@ internal static partial class VoiceFirstRunSetup
         try
         {
             if (IsOpen) CloseInternal(destroy: true);
-#if STARLIGHT
-            VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight setup: creating canvas");
-#endif
             VoiceUiKit.EnsureCanvas();
             VoiceChatLocalSettings.MaybeRefreshDeviceLists(resolveSavedIndices: false);
 
@@ -178,9 +175,6 @@ internal static partial class VoiceFirstRunSetup
             VoiceChatPatches.ReleaseHeldTransmitInputs();
             _inputLockedUntilFrame = Time.frameCount + 2;
 
-#if STARLIGHT
-            VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight setup: building panel");
-#endif
             _shell = new VoiceUiKit.PanelShell(
                 "VC_FirstRunSetup",
                 "Perfect Comms Setup",
@@ -192,9 +186,7 @@ internal static partial class VoiceFirstRunSetup
                 guided: true);
             var clipMin = _shell.PaneClip.offsetMin;
             _shell.PaneClip.offsetMin = new Vector2(clipMin.x, FooterHeight + 12f);
-#if STARLIGHT
-            VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight setup: building audio page");
-#elif !ANDROID
+#if !ANDROID
             EnsureHudPreview();
 #endif
             BuildPage();

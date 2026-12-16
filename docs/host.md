@@ -1,5 +1,5 @@
 ---
-description: "Match-wide voice rules for lobby hosts, a live hearing strip for distance, falloff and walls, and invite links for your guests."
+description: "Set lobby voice rules and preview how distance, falloff, walls and vision affect who you can hear."
 ---
 
 # Host voice settings
@@ -103,9 +103,3 @@ Other mods can add tabs with synced options through the [mod integration API](/a
 - The host sends settings on every change and roster change; joining players request them. Clients accept settings only from the current host.
 - If you join a game hosted without Perfect Comms, voice can use local rules after 10 seconds without host settings.
 - When the host changes, the old ghost-listening grant expires immediately. A new Perfect Comms host inherits the room's installation requirement and sends their own voice rules. If the room had a managed voice roster and the new host doesn't provide one within 10 seconds, voice pauses. Game chat still works.
-
-## Invite your guests
-
-Send guests a link that opens [Tonight](/) with your lobby title, code, region, start time and your exact Perfect Comms version, plus that version's download and install steps. Nothing is uploaded: the details live in the link itself.
-
-<InviteComposer />

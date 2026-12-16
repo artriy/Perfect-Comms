@@ -34,7 +34,7 @@ function labelSearch() {
 
 function closeSearch() {
   searchOpen.value = false
-  nextTick(() => returnFocus?.focus())
+  requestAnimationFrame(() => returnFocus?.focus({ preventScroll: true }))
 }
 
 function skipToContent() {
@@ -137,6 +137,7 @@ onUnmounted(() => {
 <style scoped>
 .stage {
   --pc-head-h: 76px;
+  --pc-sticky-h: var(--pc-head-h);
   min-height: 100vh;
   padding: 20px 20px 24px;
 }
@@ -146,7 +147,7 @@ onUnmounted(() => {
   top: 0;
   left: 0;
   width: 1px;
-  height: var(--pc-head-h);
+  height: var(--pc-sticky-h);
   visibility: hidden;
   pointer-events: none;
 }
@@ -157,8 +158,8 @@ onUnmounted(() => {
   left: 12px;
   z-index: 100;
   padding: 10px 16px;
-  border-radius: 8px;
-  background: var(--pc-cyan);
+  border-radius: 5px;
+  background: var(--pc-accent);
   color: var(--pc-ink);
   font-weight: 600;
   text-decoration: none;
@@ -176,11 +177,9 @@ onUnmounted(() => {
   margin: 0 auto;
   display: grid;
   grid-template-rows: auto 1fr auto;
-  border-radius: 16px;
+  border-radius: 9px;
   background: var(--pc-bg);
-  box-shadow:
-    0 0 0 1px #1d2030,
-    0 30px 90px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 12px 48px rgb(0 0 0 / 50%);
 }
 
 .head {
@@ -192,28 +191,24 @@ onUnmounted(() => {
   gap: 14px;
   height: var(--pc-head-h);
   padding: 0 24px 0 28px;
-  border-bottom: 1px solid var(--pc-border);
-  border-radius: 16px 16px 0 0;
+  border-radius: 9px 9px 0 0;
   background: var(--pc-bg);
 }
 
-.head::before {
+.head::after {
   content: '';
   position: absolute;
-  top: 0;
+  bottom: 0;
   left: 24px;
   right: 24px;
-  height: 2px;
-  border-radius: 2px;
-  background: linear-gradient(90deg, var(--pc-cyan), var(--pc-violet));
-  opacity: 0.85;
+  border-bottom: 1px solid var(--pc-border);
 }
 
 .brand {
   display: grid;
   grid-template-columns: 40px auto;
   grid-template-rows: auto auto;
-  column-gap: 14px;
+  column-gap: 10px;
   align-items: center;
   margin-right: auto;
   color: var(--pc-text);
@@ -227,8 +222,8 @@ onUnmounted(() => {
 }
 
 .name {
-  font-size: 24px;
-  font-weight: 600;
+  font-size: 23px;
+  font-weight: 700;
   line-height: 1.1;
   letter-spacing: -0.01em;
 }
@@ -246,7 +241,7 @@ onUnmounted(() => {
   height: 40px;
   padding: 0 8px 0 12px;
   border: 1px solid var(--pc-border);
-  border-radius: 8px;
+  border-radius: 5px;
   background: var(--pc-row);
   color: var(--pc-text-3);
   font: inherit;
@@ -280,8 +275,8 @@ onUnmounted(() => {
   gap: 8px;
   height: 40px;
   padding: 0 16px;
-  border-radius: 8px;
-  background: var(--pc-cyan);
+  border-radius: 5px;
+  background: var(--pc-accent);
   color: var(--pc-ink);
   font-size: 15px;
   font-weight: 600;
@@ -306,7 +301,7 @@ onUnmounted(() => {
   justify-content: center;
   width: 40px;
   height: 40px;
-  border-radius: 8px;
+  border-radius: 5px;
   color: var(--pc-text-2);
   transition:
     background-color 140ms ease,
@@ -329,17 +324,19 @@ onUnmounted(() => {
   display: grid;
   grid-template-columns: 248px minmax(0, 1fr);
   align-items: stretch;
-  background: linear-gradient(90deg, var(--pc-rail) 247px, var(--pc-border) 247px 248px, transparent 248px);
+  margin: 20px 0;
+  background: linear-gradient(90deg, transparent 247px, var(--pc-border) 247px 248px, transparent 248px);
 }
 
 .main {
   min-width: 0;
-  padding: 40px 48px 64px;
+  padding: 6px clamp(24px, 3vw, 46px) 32px;
   outline: none;
 }
 
 .page {
-  max-width: 880px;
+  max-width: 980px;
+  margin-inline: auto;
 }
 
 .wide .page {
@@ -376,7 +373,7 @@ onUnmounted(() => {
   }
 
   .get:hover {
-    background: #8ad8f2;
+    background: var(--pc-accent-hover);
   }
 
   .github:hover {
@@ -414,9 +411,9 @@ onUnmounted(() => {
     border-radius: 0;
   }
 
-  .head::before {
-    left: 0;
-    right: 0;
+  .head::after {
+    left: 14px;
+    right: 14px;
   }
 
   .search {
@@ -427,10 +424,7 @@ onUnmounted(() => {
 @media (max-width: 899px) {
   .stage {
     --pc-head-h: 60px;
-  }
-
-  .scroll-mark {
-    height: calc(var(--pc-head-h) + 49px);
+    --pc-sticky-h: calc(var(--pc-head-h) + 57px);
   }
 
   .head {
@@ -468,6 +462,7 @@ onUnmounted(() => {
 
   .body {
     grid-template-columns: minmax(0, 1fr);
+    margin: 0;
     background: none;
   }
 

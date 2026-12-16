@@ -7,10 +7,6 @@
     "deploy:dry-run": "wrangler deploy --dry-run"
   },
   "devDependencies": {
-    "wrangler": "4.155.0"
-  },
-  "overrides": {
-    "sharp": "0.35.5",
-    "undici": "7.30.1"
+    "wrangler": "4.174.0"
   }
 }

@@ -16,7 +16,7 @@ public sealed class StarlightMainMenuStartupTests
         Assert.Equal(StarlightMainMenuStep.None, startup.Tick(17, false, true, 12));
         Assert.Equal(StarlightMainMenuStep.Begin, startup.Tick(17, true, true, 13));
         Assert.Equal(StarlightMainMenuStep.None, startup.Tick(17, true, true, 13));
-        Assert.Equal(StarlightMainMenuStep.FirstUpdate, startup.Tick(17, true, true, 14));
+        Assert.Equal(StarlightMainMenuStep.Update, startup.Tick(17, true, true, 14));
         Assert.Equal(StarlightMainMenuStep.None, startup.Tick(17, true, true, 14));
         Assert.Equal(StarlightMainMenuStep.Update, startup.Tick(17, true, true, 15));
     }
@@ -31,7 +31,7 @@ public sealed class StarlightMainMenuStartupTests
         Assert.Equal(StarlightMainMenuStep.Begin, startup.Tick(17, true, true, 401));
         Assert.Equal(StarlightMainMenuStep.None, startup.Tick(17, true, true, 401));
         Assert.Equal(StarlightMainMenuStep.None, startup.Tick(17, true, false, 402));
-        Assert.Equal(StarlightMainMenuStep.FirstUpdate, startup.Tick(17, true, true, 403));
+        Assert.Equal(StarlightMainMenuStep.Update, startup.Tick(17, true, true, 403));
     }
 
     [Fact]
@@ -42,7 +42,7 @@ public sealed class StarlightMainMenuStartupTests
 
         Assert.Equal(StarlightMainMenuStep.Begin, startup.Tick(17, true, true, 10));
         Assert.Equal(StarlightMainMenuStep.None, startup.Tick(17, false, true, 11));
-        Assert.Equal(StarlightMainMenuStep.FirstUpdate, startup.Tick(17, true, true, 12));
+        Assert.Equal(StarlightMainMenuStep.Update, startup.Tick(17, true, true, 12));
         startup.ObserveScene(2);
         Assert.Equal(StarlightMainMenuStep.None, startup.Tick(17, false, true, 13));
         Assert.Equal(StarlightMainMenuStep.Update, startup.Tick(17, true, true, 14));
@@ -61,7 +61,7 @@ public sealed class StarlightMainMenuStartupTests
         startup.ObserveScene(reenteredScene);
         Assert.Equal(StarlightMainMenuStep.Begin, startup.Tick(17, true, true, 11));
         Assert.Equal(StarlightMainMenuStep.None, startup.Tick(17, true, true, 11));
-        Assert.Equal(StarlightMainMenuStep.FirstUpdate, startup.Tick(17, true, true, 12));
+        Assert.Equal(StarlightMainMenuStep.Update, startup.Tick(17, true, true, 12));
     }
 
     [Fact]
@@ -73,7 +73,7 @@ public sealed class StarlightMainMenuStartupTests
 
         startup.ObserveScene(3);
         Assert.Equal(StarlightMainMenuStep.Begin, startup.Tick(17, true, true, 11));
-        Assert.Equal(StarlightMainMenuStep.FirstUpdate, startup.Tick(17, true, true, 12));
+        Assert.Equal(StarlightMainMenuStep.Update, startup.Tick(17, true, true, 12));
     }
 
     [Theory]
@@ -90,7 +90,7 @@ public sealed class StarlightMainMenuStartupTests
         Assert.Equal(StarlightMainMenuStep.None, startup.Tick(18, true, false, 12));
         Assert.Equal(StarlightMainMenuStep.Begin, startup.Tick(18, true, true, 13));
         Assert.Equal(StarlightMainMenuStep.None, startup.Tick(18, true, true, 13));
-        Assert.Equal(StarlightMainMenuStep.FirstUpdate, startup.Tick(18, true, true, 14));
+        Assert.Equal(StarlightMainMenuStep.Update, startup.Tick(18, true, true, 14));
     }
 
     [Fact]

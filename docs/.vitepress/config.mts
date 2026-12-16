@@ -28,12 +28,11 @@ export default defineConfig({
   scrollOffset: { selector: '.scroll-mark', padding: 40 },
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/Perfect-Comms/logo.svg' }],
-    ['meta', { name: 'theme-color', content: '#141621' }],
+    ['meta', { name: 'theme-color', content: '#191919' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:site_name', content: 'Perfect Comms' }],
     ['meta', { property: 'og:image', content: `${site}og.png` }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
-    ['script', {}, "if (new URLSearchParams(location.search).has('v')) document.documentElement.dataset.invite = ''"],
   ],
   transformPageData(page) {
     const title = page.frontmatter.title ?? page.title
@@ -44,7 +43,7 @@ export default defineConfig({
     )
   },
   markdown: {
-    theme: 'tokyo-night',
+    theme: 'github-dark',
     anchor: { slugify },
     image: { lazyLoading: true },
     config(md) {

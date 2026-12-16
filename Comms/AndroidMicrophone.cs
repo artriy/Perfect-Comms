@@ -21,7 +21,7 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
     private static readonly ExclusiveCaptureLease CaptureLease = new();
     internal static readonly MicrophonePermission Permission = new(
         NativeCapture.HasRecordAudioPermission,
-        RequestMicrophonePermission);
+        NativeCapture.RequestRecordAudioPermission);
     private static long _nextCaptureOwner;
 
     private readonly long _captureOwner = Interlocked.Increment(ref _nextCaptureOwner);
@@ -494,12 +494,6 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
         {
             return string.Empty;
         }
-    }
-
-    private static bool RequestMicrophonePermission()
-    {
-        VoiceChatPluginMain.Logger.LogInfo("[PC-MIC] Requesting microphone access through Starlight.");
-        return NativeCapture.RequestRecordAudioPermission();
     }
 
     private static class NativeCapture

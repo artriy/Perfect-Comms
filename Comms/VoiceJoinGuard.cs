@@ -104,13 +104,7 @@ internal static class VoiceJoinGuard
     {
         try
         {
-#if STARLIGHT
-            VoiceChatPluginMain.Logger.LogInfo($"[PC-BOOT] Starlight startup: resolving {nameof(InnerNetClient)}.{coroutine}.MoveNext");
-#endif
             var wrapper = new Il2CppStateMachineWrapper<InnerNetClient, TParameter>(coroutine, parameter);
-#if STARLIGHT
-            VoiceChatPluginMain.Logger.LogInfo($"[PC-BOOT] Starlight startup: applying coroutine patch {coroutine}.MoveNext");
-#endif
             harmony.Patch(wrapper.MoveNext, prefix: new HarmonyMethod(patch, nameof(CoSendSceneChangePatch.Prefix)));
             return HasOurPatch(wrapper.MoveNext, patch, prefix: true) ? wrapper : null;
         }

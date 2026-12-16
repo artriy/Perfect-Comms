@@ -237,8 +237,6 @@ internal class VCManager : MonoBehaviour
         {
             menu = _mainMenu = FindMainMenuInScene(sceneHandle);
             menuId = menu != null ? menu.GetInstanceID() : null;
-            if (menuId.HasValue)
-                VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight main menu: waiting for game startup");
         }
 
         bool active = menu != null && menu.isActiveAndEnabled;
@@ -246,13 +244,7 @@ internal class VCManager : MonoBehaviour
         switch (_mainMenuStartup.Tick(menuId, active, finished, finished ? Time.frameCount : 0))
         {
             case StarlightMainMenuStep.Begin:
-                VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight main menu: game startup finished");
                 VoiceFirstRunSetupMainMenuLifecycle.OnMainMenuStarted(menu!);
-                break;
-            case StarlightMainMenuStep.FirstUpdate:
-                VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight main menu: checking first-run setup");
-                VoiceFirstRunSetupMainMenuLifecycle.UpdateMainMenu(menu!);
-                VoiceChatPluginMain.Logger.LogInfo("[PC-BOOT] Starlight main menu: first-run check finished");
                 break;
             case StarlightMainMenuStep.Update:
                 VoiceFirstRunSetupMainMenuLifecycle.UpdateMainMenu(menu!);

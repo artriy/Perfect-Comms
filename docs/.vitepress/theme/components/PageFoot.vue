@@ -48,7 +48,7 @@ const updated = computed(() =>
   gap: 2px;
   padding: 14px 18px;
   border: 1px solid var(--pc-border);
-  border-radius: 10px;
+  border-radius: 5px;
   background: var(--pc-row);
   text-decoration: none;
   transition:
@@ -79,12 +79,12 @@ const updated = computed(() =>
 
 .prev .name::before {
   content: '\2039\00a0';
-  color: var(--pc-cyan);
+  color: var(--pc-accent);
 }
 
 .next .name::after {
   content: '\00a0\203a';
-  color: var(--pc-cyan);
+  color: var(--pc-accent);
 }
 
 .meta {
