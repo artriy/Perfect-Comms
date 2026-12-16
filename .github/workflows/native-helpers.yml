@@ -354,8 +354,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
-      - name: meson + ninja
-        run: brew install meson ninja
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Install Meson and Ninja
+        run: "python -m pip install --only-binary=:all: meson==1.12.1 ninja==1.13.2"
       - name: Build native macOS slice
         run: bash scripts/build-apm.sh ${{ matrix.target }}
       - name: Smoke native macOS slice (apm-sys load + process a frame)
