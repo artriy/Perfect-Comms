@@ -20,6 +20,7 @@ on:
       - "scripts/build-apm.sh"
       - "scripts/build-helpers.sh"
       - "scripts/build-mac.sh"
+      - "assets/brand/signal-mic.png"
       - "scripts/build-pion.sh"
       - "scripts/build-obs-plugin.ps1"
       - "scripts/ci-smoke-helper.sh"

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Resources/miclogo.png" alt="" width="96">
+  <img src="assets/brand/signal-mic.png" alt="" width="96">
 </p>
 
 <h1 align="center">Perfect Comms</h1>

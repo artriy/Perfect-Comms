@@ -1099,8 +1099,15 @@ internal static partial class VoiceUiKit
             public RectTransform Root = null!;
             public Image Hover = null!;
             public TextMeshProUGUI Label = null!;
+            public Image? Icon;
             public Image? Chevron;
             public float Y;
+
+            public void SetForeground(Color color)
+            {
+                Label.color = color;
+                if (Icon != null) Icon.color = color;
+            }
         }
 
         private readonly List<Item> _items = new();
@@ -1122,10 +1129,16 @@ internal static partial class VoiceUiKit
 #if ANDROID
         private const float Inset = 20f;
         private const float FontSize = 29f;
+        private const float CategoryFontSize = 27f;
+        private const float IconSize = 28f;
+        private const float IconGap = 9f;
         private const float HeadingH = 68f;
 #else
         private const float Inset = 28f;
         private const float FontSize = 39f;
+        private const float CategoryFontSize = 37f;
+        private const float IconSize = 36f;
+        private const float IconGap = 12f;
         private const float HeadingH = 90f;
 #endif
         private const float ItemH = RowH - 12f;
@@ -1178,16 +1191,16 @@ internal static partial class VoiceUiKit
 
                 string caption = categories == null ? labels[i]
                     : categories[i] == VoiceSettingsCategory.Hud ? "HUD" : categories[i].ToString();
-                var label = Text("Label", rt, caption, FontSize, TextMuted, TextAlignmentOptions.Left);
+                float fontSize = categories == null ? FontSize : CategoryFontSize;
+                var label = Text("Label", rt, caption, fontSize, TextMuted, TextAlignmentOptions.Left);
                 label.richText = false;
                 label.enableWordWrapping = scrollable;
                 label.overflowMode = TextOverflowModes.Ellipsis;
                 label.enableAutoSizing = true;
-                label.fontSizeMax = FontSize;
+                label.fontSizeMax = fontSize;
                 label.fontSizeMin = 21f;
-                label.rectTransform.Anchor(Vector2.zero, Vector2.one, Vector2.one * 0.5f);
-                label.rectTransform.offsetMin = new Vector2(22f, 0f);
-                label.rectTransform.offsetMax = new Vector2(-60f, 0f);
+                float left = categories == null ? 22f : 18f;
+                float right = categories == null ? 60f : 48f;
                 Image? chevron = null;
 #if ANDROID
                 if (horizontal)
@@ -1196,9 +1209,9 @@ internal static partial class VoiceUiKit
                     hit.sizeDelta = new Vector2(tabWidth, railRoot.rect.height);
                     hit.anchoredPosition = new Vector2(i * tabWidth, 0f);
                     rt.sizeDelta = new Vector2(-10f, -12f);
-                    label.rectTransform.offsetMin = new Vector2(8f, 0f);
-                    label.rectTransform.offsetMax = new Vector2(-8f, 0f);
-                    label.alignment = TextAlignmentOptions.Center;
+                    float contentWidth = IconSize + IconGap + label.GetPreferredValues(caption).x;
+                    left = Mathf.Max(10f, (rt.rect.width - contentWidth) * 0.5f);
+                    right = 10f;
                 }
                 else
 #endif
@@ -1207,7 +1220,23 @@ internal static partial class VoiceUiKit
                     chevron.rectTransform.Anchor(new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), Vector2.one * 0.5f);
                     chevron.rectTransform.anchoredPosition = new Vector2(-34f, 0f);
                 }
-                _items.Add(new Item { Root = hit, Hover = hover, Label = label, Chevron = chevron, Y = y });
+                Image? icon = null;
+                if (categories != null)
+                {
+                    icon = Rect("CategoryIcon", rt).gameObject.AddComponent<Image>();
+                    icon.sprite = VoiceUiBranding.CategoryIcon(categories[i]);
+                    icon.preserveAspect = true;
+                    icon.raycastTarget = false;
+                    var centerLeft = new Vector2(0f, 0.5f);
+                    icon.rectTransform.Anchor(centerLeft, centerLeft, centerLeft);
+                    icon.rectTransform.sizeDelta = new Vector2(IconSize, IconSize);
+                    icon.rectTransform.anchoredPosition = new Vector2(left, 0f);
+                    left += IconSize + IconGap;
+                }
+                label.rectTransform.Anchor(Vector2.zero, Vector2.one, Vector2.one * 0.5f);
+                label.rectTransform.offsetMin = new Vector2(left, 0f);
+                label.rectTransform.offsetMax = new Vector2(-right, 0f);
+                _items.Add(new Item { Root = hit, Hover = hover, Label = label, Icon = icon, Chevron = chevron, Y = y });
                 y -= RowH;
             }
             _contentHeight = -y + 4f;
@@ -1245,7 +1274,7 @@ internal static partial class VoiceUiKit
                 if (!sel)
                 {
                     it.Hover.color = Lerp(it.Hover.color, over ? RowHover : Clear, 0.25f);
-                    it.Label.color = Lerp(it.Label.color, over ? TextPrimary : TextMuted, 0.25f);
+                    it.SetForeground(Lerp(it.Label.color, over ? TextPrimary : TextMuted, 0.25f));
                 }
                 if (!over) continue;
                 if (!sel && PointerDown) Select(i);
@@ -1367,7 +1396,7 @@ internal static partial class VoiceUiKit
                 var tab = _items[i];
                 bool active = i == _selected;
                 tab.Hover.color = active ? Accent : Clear;
-                tab.Label.color = active ? OnAccent : TextMuted;
+                tab.SetForeground(active ? OnAccent : TextMuted);
                 tab.Label.fontStyle = active ? FontStyles.Bold : FontStyles.Normal;
                 if (tab.Chevron != null) tab.Chevron.enabled = active;
             }

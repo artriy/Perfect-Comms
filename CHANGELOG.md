@@ -33,6 +33,7 @@
 
 ### Menus, setup, and keyboard controls
 
+- The menus and compact voice button now use a white microphone logo with a cyan-to-purple waveform. Voice settings tabs pair each label with its own icon.
 - Voice settings, host rules, Player Volumes, Voice Lobbies, and notifications share a darker, high-contrast design. Smaller controls leave more room for labels and descriptions. **Off** and **On** are explicit choices.
 - Host settings use shorter labels and indent rules under the options they depend on. Look for **Voice Occlusion** under its new name, **Wall effect**, just below **Walls block audio**.
 - **Player Volumes:** on desktop, use Up and Down to select a player, Left and Right to adjust volume in 5% steps, and Backspace to reset to 100%. On Android, open the mixer from **Audio > Open mixer** or the floating microphone.

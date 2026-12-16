@@ -75,7 +75,7 @@ cat >"$app/Contents/Info.plist" <<'PLIST'
 PLIST
 
 mkdir -p "$app/Contents/Resources"
-iconsrc="$root/Resources/miclogo.png"
+iconsrc="$root/assets/brand/signal-mic.png"
 iconset="$work/PerfectCommsAudio.iconset"
 if command -v iconutil >/dev/null 2>&1 && [[ -f "$iconsrc" ]]; then
   mkdir -p "$iconset"
