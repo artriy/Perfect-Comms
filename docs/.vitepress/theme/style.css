@@ -154,7 +154,7 @@ kbd {
 }
 
 .main :is(h1, h2, h3, h4, a, button, input, summary) {
-  scroll-margin-top: calc(var(--pc-sticky-h) + 16px);
+  scroll-margin-top: calc(var(--pc-head-h) + 16px);
 }
 
 .vp-doc :is(h1, h2, h3, h4) {

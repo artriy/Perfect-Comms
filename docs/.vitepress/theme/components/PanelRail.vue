@@ -1,21 +1,29 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useData, withBase } from 'vitepress'
-import { RAIL, pageOf, type RailLink } from '../rail'
+import { RAIL, REPO, pageOf, type RailLink } from '../rail'
 
+defineProps<{ mobile?: boolean }>()
+const expanded = ref<Record<string, boolean>>({})
 const { page } = useData()
 const rail = ref<HTMLElement | null>(null)
 const current = computed(() => page.value.relativePath)
 const isCurrent = (item: RailLink) => pageOf(item.link) === current.value
-const inside = (item: RailLink) => isCurrent(item) || item.children?.some(isCurrent)
+const isExpanded = (item: RailLink) => expanded.value[item.link] ?? (isCurrent(item) || item.children?.some(isCurrent))
+
+async function toggleSection(item: RailLink, event: MouseEvent) {
+  const button = event.currentTarget as HTMLButtonElement
+  expanded.value[item.link] = !isExpanded(item)
+  if (!expanded.value[item.link]) return
+  await nextTick()
+  if (rail.value) rail.value.scrollTop = button.offsetTop - 8
+}
 
 function revealCurrent() {
   const nav = rail.value
   const active = nav?.querySelector<HTMLElement>('[aria-current="page"]')
   if (!nav || !active) return
-  if (nav.scrollWidth > nav.clientWidth) {
-    nav.scrollLeft = active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2
-  } else if (active.offsetTop < nav.scrollTop || active.offsetTop + active.offsetHeight > nav.scrollTop + nav.clientHeight) {
+  if (active.offsetTop < nav.scrollTop || active.offsetTop + active.offsetHeight > nav.scrollTop + nav.clientHeight) {
     nav.scrollTop = active.offsetTop - nav.clientHeight / 2
   }
 }
@@ -30,20 +38,39 @@ onUnmounted(() => removeEventListener('resize', revealCurrent))
 
 <template>
   <nav ref="rail" class="rail" aria-label="Pages">
-    <template v-for="group in RAIL" :key="group.label">
+    <div v-for="group in RAIL" :key="group.label" class="section" role="group" :aria-label="group.label">
       <div class="group">
-        {{ group.label }}<kbd v-if="group.key">{{ group.key }}</kbd>
+        {{ group.label }}<kbd v-if="group.key && !mobile">{{ group.key }}</kbd>
       </div>
       <template v-for="item in group.items" :key="item.link">
-        <a
-          class="tab"
-          :href="withBase(item.link)"
-          :aria-current="isCurrent(item) ? 'page' : undefined"
+        <div class="link-row">
+          <a
+            class="tab"
+            :href="withBase(item.link)"
+            :aria-current="isCurrent(item) ? 'page' : undefined"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="item.icon" /></svg>
+            {{ item.text }}
+          </a>
+          <button
+            v-if="mobile && item.children"
+            class="disclosure"
+            type="button"
+            :aria-label="`${item.text} pages`"
+            :aria-expanded="isExpanded(item)"
+            aria-controls="api-pages"
+            @click="toggleSection(item, $event)"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5" /></svg>
+          </button>
+        </div>
+        <div
+          v-if="item.children"
+          :id="mobile ? 'api-pages' : undefined"
+          class="children"
+          :class="{ open: isExpanded(item) }"
+          :inert="!isExpanded(item)"
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="item.icon" /></svg>
-          {{ item.text }}
-        </a>
-        <div v-if="item.children" class="children" :class="{ open: inside(item) }" :inert="!inside(item)">
           <div>
             <a
               v-for="child in item.children"
@@ -56,7 +83,11 @@ onUnmounted(() => removeEventListener('resize', revealCurrent))
           </div>
         </div>
       </template>
-    </template>
+    </div>
+    <a v-if="mobile" class="repo-link" :href="REPO">
+      View on GitHub
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 15 15 5M5 5h10v10" /></svg>
+    </a>
   </nav>
 </template>
 
@@ -83,7 +114,7 @@ onUnmounted(() => removeEventListener('resize', revealCurrent))
   color: var(--pc-text-3);
 }
 
-.group:first-child {
+.section:first-child .group {
   padding-top: 0;
 }
 
@@ -168,53 +199,95 @@ onUnmounted(() => removeEventListener('resize', revealCurrent))
 
 @media (max-width: 899px) {
   .rail {
-    top: var(--pc-head-h);
-    z-index: 15;
-    display: flex;
-    align-items: center;
-    gap: 4px;
+    position: relative;
+    top: auto;
+    align-self: stretch;
+    min-height: 0;
     max-height: none;
-    padding: 6px 16px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    background: var(--pc-bg);
-    border-bottom: 1px solid var(--pc-border);
-    scrollbar-width: none;
-    mask-image: linear-gradient(90deg, transparent, black 14px, black calc(100% - 14px), transparent);
+    padding: 0 12px max(12px, env(safe-area-inset-bottom));
   }
 
-  .rail::-webkit-scrollbar {
-    display: none;
+  .section {
+    padding: 12px 0;
+  }
+
+  .section + .section,
+  .repo-link {
+    border-top: 1px solid var(--pc-border);
   }
 
   .group {
-    display: none;
+    padding: 0 12px 4px;
+    font-weight: 500;
+  }
+
+  .link-row {
+    display: flex;
+    gap: 4px;
   }
 
   .tab {
-    flex: none;
-    padding: 8px 12px;
-    gap: 8px;
+    flex: 1;
     font-size: 16px;
-    white-space: nowrap;
+  }
+
+  .disclosure {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 4px;
+    color: var(--pc-text);
+    background: var(--pc-row);
+    border: 1px solid var(--pc-border);
+    cursor: pointer;
+  }
+
+  .disclosure svg,
+  .repo-link svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+
+  .disclosure[aria-expanded="true"] svg {
+    transform: rotate(180deg);
+  }
+
+  .children {
+    transition: none;
   }
 
   .child {
-    padding: 9px 10px;
+    margin-left: 20px;
+    padding-left: 22px;
     font-size: 15px;
+    outline-offset: -3px;
   }
 
-  .children,
-  .children > div {
-    display: contents;
+  .child[aria-current]:focus-visible {
+    outline-color: var(--pc-ink);
   }
 
-  .children:not(.open) .tab {
-    display: none;
+  .repo-link {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    min-height: 52px;
+    padding: 0 12px;
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--pc-text-2);
+    text-decoration: none;
   }
 
-  .tab[aria-current]::after {
-    display: none;
+  .disclosure:active,
+  .repo-link:active {
+    background: var(--pc-raised);
   }
 }
 </style>

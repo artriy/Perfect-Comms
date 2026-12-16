@@ -13,11 +13,39 @@ const VPLocalSearchBox = defineAsyncComponent(() => import('vitepress/dist/clien
 const { page } = useData()
 const latest = releases[0]
 const isHome = computed(() => page.value.relativePath === 'index.md')
+const drawer = ref<HTMLDialogElement | null>(null)
+const menuOpen = ref(false)
+const mobile = typeof window !== 'undefined' ? window.matchMedia('(max-width: 899px)') : null
 const searchOpen = ref(false)
 const navigated = ref(false)
 let returnFocus: HTMLElement | null = null
 
+function syncMenu() {
+  menuOpen.value = drawer.value?.open ?? false
+}
+
+function openMenu() {
+  drawer.value?.showModal()
+  syncMenu()
+}
+
+function closeMenu() {
+  drawer.value?.close()
+  syncMenu()
+}
+
+function onDrawerClick(event: MouseEvent) {
+  if (event.target === drawer.value && !('closedBy' in HTMLDialogElement.prototype)) {
+    closeMenu()
+  } else if (event.target instanceof Element && event.target.closest('a') && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+    closeMenu()
+    document.getElementById('main')?.focus({ preventScroll: true })
+  }
+}
+
 function openSearch() {
+  if (searchOpen.value) return
+  closeMenu()
   returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
   searchOpen.value = true
   requestAnimationFrame(labelSearch)
@@ -66,18 +94,21 @@ function arrive() {
 watch(
   () => page.value.relativePath,
   () => {
+    closeMenu()
     navigated.value = true
     nextTick(() => requestAnimationFrame(arrive))
   },
 )
 
 onMounted(() => {
+  mobile?.addEventListener('change', closeMenu)
   addEventListener('keydown', onKey)
   addEventListener('hashchange', arrive)
   requestAnimationFrame(arrive)
 })
 
 onUnmounted(() => {
+  mobile?.removeEventListener('change', closeMenu)
   removeEventListener('keydown', onKey)
   removeEventListener('hashchange', arrive)
 })
@@ -89,6 +120,18 @@ onUnmounted(() => {
     <div class="scroll-mark" aria-hidden="true" />
     <div class="panel">
       <header class="head">
+        <button
+          class="menu-button"
+          type="button"
+          aria-label="Menu"
+          aria-haspopup="dialog"
+          aria-controls="site-menu"
+          :aria-expanded="menuOpen"
+          @click="openMenu"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18" /></svg>
+          <span>Menu</span>
+        </button>
         <a class="brand" :href="withBase('/')">
           <img :src="withBase('/miclogo.png')" alt="" width="40" height="40" />
           <span class="name">Perfect Comms</span>
@@ -112,7 +155,7 @@ onUnmounted(() => {
         </a>
       </header>
       <div class="body" :class="{ wide: !isHome && !page.isNotFound }">
-        <PanelRail />
+        <PanelRail class="desktop-rail" />
         <main id="main" class="main" tabindex="-1">
           <NotFound v-if="page.isNotFound" @search="openSearch" />
           <div v-else :key="page.relativePath" class="page" :class="{ enter: navigated }">
@@ -130,6 +173,28 @@ onUnmounted(() => {
         <span>Not affiliated with Innersloth or Among Us</span>
       </footer>
     </div>
+    <dialog
+      id="site-menu"
+      ref="drawer"
+      class="drawer"
+      aria-label="Site navigation"
+      closedby="any"
+      @click="onDrawerClick"
+      @close="syncMenu"
+    >
+      <div class="sheet">
+        <div class="drawer-head">
+          <button type="button" class="menu-button" aria-label="Close menu" autofocus @click="closeMenu">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19" /></svg>
+          </button>
+          <span class="drawer-title">Menu</span>
+          <button type="button" class="search" aria-label="Search docs" @click="openSearch">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5 14 14" /></svg>
+          </button>
+        </div>
+        <PanelRail v-if="menuOpen" mobile />
+      </div>
+    </dialog>
     <VPLocalSearchBox v-if="searchOpen" @close="closeSearch" />
   </div>
 </template>
@@ -137,7 +202,6 @@ onUnmounted(() => {
 <style scoped>
 .stage {
   --pc-head-h: 76px;
-  --pc-sticky-h: var(--pc-head-h);
   min-height: 100vh;
   padding: 20px 20px 24px;
 }
@@ -147,7 +211,7 @@ onUnmounted(() => {
   top: 0;
   left: 0;
   width: 1px;
-  height: var(--pc-sticky-h);
+  height: var(--pc-head-h);
   visibility: hidden;
   pointer-events: none;
 }
@@ -314,6 +378,11 @@ onUnmounted(() => {
   fill: currentColor;
 }
 
+.menu-button {
+  display: none;
+}
+
+.menu-button:active,
 .get:active,
 .search:active,
 .github:active {
@@ -424,17 +493,43 @@ onUnmounted(() => {
 @media (max-width: 899px) {
   .stage {
     --pc-head-h: 60px;
-    --pc-sticky-h: calc(var(--pc-head-h) + 57px);
   }
 
   .head {
-    gap: 8px;
-    padding: 0 12px 0 14px;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 6px;
+    padding: 0 12px;
+  }
+
+  .menu-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    justify-self: start;
+    gap: 7px;
+    min-width: 44px;
+    height: 44px;
+    margin-left: -4px;
+    padding: 0 6px;
+    color: var(--pc-text);
+    font-size: 15px;
+    font-weight: 600;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+
+  .menu-button svg {
+    width: 22px;
+    height: 22px;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
   }
 
   .brand {
     grid-template-columns: 30px auto;
-    column-gap: 10px;
+    column-gap: 8px;
   }
 
   .brand img {
@@ -447,6 +542,8 @@ onUnmounted(() => {
     font-size: 19px;
   }
 
+  .desktop-rail,
+  .github,
   .tag,
   .get,
   .placeholder,
@@ -455,9 +552,62 @@ onUnmounted(() => {
   }
 
   .search {
+    justify-self: end;
     justify-content: center;
-    width: 40px;
+    width: 44px;
+    height: 44px;
     padding: 0;
+  }
+
+  .search svg {
+    width: 18px;
+    height: 18px;
+    stroke-width: 1.6;
+  }
+
+  .drawer {
+    inset: 0 auto 0 0;
+    margin: 0;
+    padding: 0;
+    width: min(340px, 86vw);
+    height: 100vh;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    overflow: hidden;
+    overscroll-behavior: contain;
+    border: 0;
+    background: var(--pc-bg);
+    color: var(--pc-text);
+    box-shadow: 8px 0 36px rgb(0 0 0 / 35%);
+  }
+
+  .drawer::backdrop {
+    background: rgb(0 0 0 / 62%);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  .sheet {
+    height: 100%;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    padding-left: env(safe-area-inset-left);
+  }
+
+  .drawer-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: var(--pc-head-h);
+    margin: env(safe-area-inset-top) 12px 0;
+    border-bottom: 1px solid var(--pc-border);
+  }
+
+  .drawer-title {
+    margin-right: auto;
+    font-size: 20px;
+    font-weight: 700;
   }
 
   .body {
@@ -474,5 +624,29 @@ onUnmounted(() => {
     padding: 14px 16px;
     font-size: 12px;
   }
+}
+
+@media (max-width: 374px) {
+  .menu-button span {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .drawer[open] {
+    animation: slide-in 210ms var(--pc-ease-out);
+  }
+
+  .drawer[open]::backdrop {
+    animation: dim 180ms ease-out;
+  }
+}
+
+@keyframes slide-in {
+  from { transform: translateX(-100%); }
+}
+
+@keyframes dim {
+  from { opacity: 0; }
 }
 </style>
