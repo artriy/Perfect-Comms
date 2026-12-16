@@ -466,7 +466,7 @@ internal sealed class FirstRunAudioPreview : IDisposable
     private readonly AndroidVoiceFilter _androidVoiceFilter = new();
     private readonly float[] _androidMicFrame = new float[AudioHelpers.FrameSize];
     private int _androidMicFill;
-    private GameObject? _toneObject;
+    private FirstRunToneGenerator.Playback? _tonePlayback;
     private AudioSource? _toneSource;
     private AudioClip? _toneClip;
     private AndroidMicrophoneMonitor? _androidMonitor;
@@ -620,11 +620,12 @@ internal sealed class FirstRunAudioPreview : IDisposable
 #if ANDROID
         _androidMicrophone?.Tick();
         if (_androidMicrophone?.IsRecovering == true) ResetAndroidPreviewFrame(0);
-        if (_toneSource != null && !_toneSource.isPlaying && IsPlayingTone)
+        if (IsPlayingTone && (_toneSource == null || !_toneSource.isPlaying))
         {
-            Volatile.Write(ref _playingTone, 0);
+            bool completed = _toneSource != null && _tonePlayback!.Complete;
             CleanupAndroidTone();
-            CompleteOutputTest();
+            if (completed) CompleteOutputTest();
+            else FailOutput("Playback stopped before the test finished. Try again.");
         }
 #endif
     }
@@ -1885,38 +1886,53 @@ internal sealed class FirstRunAudioPreview : IDisposable
 
     private void StartAndroidTone(float volume)
     {
-        CancelTone();
-        CleanupAndroidTone();
-        var all = new float[FirstRunToneGenerator.FrameCount * SidecarProtocol.AudioOutSamples];
-        for (int frame = 0; frame < FirstRunToneGenerator.FrameCount; frame++)
-            Array.Copy(FirstRunToneGenerator.CreateFrame(frame, volume), 0, all,
-                frame * SidecarProtocol.AudioOutSamples, SidecarProtocol.AudioOutSamples);
+        var host = VoiceChatPluginMain.ResidentObject;
+        if (host is null || host == null)
+        {
+            FailOutput("Audio isn't ready. Try again in a moment.");
+            return;
+        }
 
-        _toneObject = new GameObject("PerfectComms_SetupTestSound");
-        Object.DontDestroyOnLoad(_toneObject);
-        _toneSource = _toneObject.AddComponent<AudioSource>();
-        _toneSource.volume = 1f;
-        _toneClip = AudioClip.Create("PerfectComms Setup Chime",
-            all.Length / 2, 2, FirstRunToneGenerator.SampleRate, false);
-        var il2cpp = new Il2CppStructArray<float>(all.Length);
-        for (int i = 0; i < all.Length; i++) il2cpp[i] = all[i];
-        _toneClip.SetData(il2cpp, 0);
-        _toneSource.clip = _toneClip;
+        try
+        {
+            var playback = new FirstRunToneGenerator.Playback(volume);
+            _tonePlayback = playback;
+            _toneClip = AudioClip.Create("PerfectComms Setup Chime",
+                FirstRunToneGenerator.SampleFrames, 2, FirstRunToneGenerator.SampleRate, true,
+                (AudioClip.PCMReaderCallback)(data => playback.Read(data.AsSpan())));
+            if (_toneClip == null) throw new InvalidOperationException("Could not create the test clip");
+            _toneSource = host.AddComponent<AudioSource>();
+            _toneSource.spatialBlend = 0f;
+            _toneSource.clip = _toneClip;
+            _toneSource.Play();
+            if (!_toneSource.isPlaying) throw new InvalidOperationException("Playback did not start");
+        }
+        catch (Exception ex)
+        {
+            CleanupAndroidTone();
+            FailOutput("Could not play the test sound. Check your audio output and try again.");
+            VoiceChatPluginMain.Logger.LogWarning("[VC] Android output test failed: " + ex);
+            return;
+        }
         Volatile.Write(ref _playingTone, 1);
         Interlocked.Exchange(ref _outputTestCompleted, 0);
         SetOutputStatus("Playing test sound...");
-        _toneSource.Play();
     }
 
     private void CleanupAndroidTone()
     {
-        if (_toneObject is null) return;
-        if (_toneSource != null) _toneSource.Stop();
+        if (_tonePlayback is null) return;
+        Volatile.Write(ref _playingTone, 0);
+        if (_toneSource != null)
+        {
+            _toneSource.Stop();
+            _toneSource.clip = null;
+            Object.Destroy(_toneSource);
+        }
         if (_toneClip != null) Object.Destroy(_toneClip);
-        if (_toneObject != null) Object.Destroy(_toneObject);
         _toneSource = null;
         _toneClip = null;
-        _toneObject = null;
+        _tonePlayback = null;
     }
 #endif
 

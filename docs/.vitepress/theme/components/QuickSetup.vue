@@ -86,9 +86,14 @@ onMounted(() => {
       <div v-else class="pc-row">
         <div class="text">
           <div class="pc-name">Perfect Comms {{ tag }}</div>
-          <div class="pc-hint">Use the Starlight app. No separate DLL needed.</div>
+          <div v-if="release.starlight" class="pc-hint">
+            Select {{ tag }} in the app.
+            <a :href="withBase('/install#android-on-starlight')">Setup guide</a>
+          </div>
+          <div v-else class="pc-hint">Check availability in <a href="https://allofus.dev/starlight/#download">Starlight</a>. No separate DLL needed.</div>
         </div>
-        <a class="download choice" :href="withBase('/install#android-on-starlight')">Starlight setup guide</a>
+        <a v-if="release.starlight" class="download choice" href="starlight://mods/com.edgetel.perfectcomms">Open in Starlight</a>
+        <a v-else class="download choice" :href="withBase('/install#android-on-starlight')">Starlight setup guide</a>
       </div>
     </div>
 

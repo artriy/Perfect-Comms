@@ -59,9 +59,9 @@ More BepInEx detail: [official IL2CPP installation guide](https://docs.bepinex.d
 
 ## Android on Starlight
 
-Use the **Starlight app** on Android. You don't need to download a DLL from GitHub or copy files into the game.
+[Get Starlight for Android](https://allofus.dev/starlight/#download). You don't need to download a DLL from GitHub or copy files into the game.
 
-1. Open Starlight and select **Perfect Comms**. Choose the same version as your host.
+1. Search for **Perfect Comms** in the app, or tap **Open in Starlight** if it appears in [Quick setup](/). Choose the same version as your host.
 2. Launch Among Us through Starlight. Follow the first-time setup or open **Options > Voice settings**.
 3. Allow microphone access when you test the mic or first try to speak. If you decline, you can still listen.
 

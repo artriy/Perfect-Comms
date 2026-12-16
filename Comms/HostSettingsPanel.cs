@@ -25,10 +25,13 @@ public static class HostSettingsPanel
     private static readonly string[] BuiltInCategories =
         { "Proximity", "Lobby", "Voice rules", "Team radio" };
 
-    private const int BuiltInCategoryCount = 4;
+    private static readonly string[] BuiltInIcons =
+        { "Proximity", "Lobby", "VoiceRules", "TeamRadio" };
+
+    private static int BuiltInCategoryCount => BuiltInCategories.Length;
 
     private static readonly (int index, string title)[] RailSections =
-        { (4, "Mod behaviour") };
+        { (BuiltInCategoryCount, "Mod behaviour") };
 
     // Built-in tabs plus one tab per third-party mod (PerfectComms.Api Primitive 5), appended in
     // registration order under the "Mod behaviour" section that already precedes index 4.
@@ -138,7 +141,7 @@ public static class HostSettingsPanel
         _hostNotice = false;
         _rail = new VoiceUiKit.CategoryRail();
         _categorySignature = CategorySignature();
-        _rail.Build(_shell.RailRoot, _shell.RailWidth, Categories, RailSections, scrollable: true);
+        _rail.Build(_shell.RailRoot, _shell.RailWidth, Categories, RailSections, scrollable: true, hostIcons: BuiltInIcons);
         int kept = ResolveCategoryIndex(keepCategoryKey, VoiceModRegistry.Tabs);
         if (kept > 0) _rail.Select(kept);
         _rail.OnSelect = _ => RebuildRows(true);

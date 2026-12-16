@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
@@ -14,7 +15,7 @@ namespace VoiceChatPlugin.VoiceChat;
 internal static class VoiceUiBranding
 {
     private const string ResourcePrefix = "VoiceChatPlugin.Resources.VoiceUi.";
-    private static readonly Sprite?[] CategorySprites = new Sprite?[5];
+    private static readonly Dictionary<string, Sprite> CategorySprites = new();
     private static Sprite? _logo;
     private static Sprite? _chevron;
     private static TMP_FontAsset? _font;
@@ -25,11 +26,13 @@ internal static class VoiceUiBranding
 
     internal static Sprite Chevron() => _chevron ??= LoadSprite(ResourcePrefix + "Chevron.png");
 
-    internal static Sprite CategoryIcon(VoiceSettingsCategory category)
+    internal static Sprite CategoryIcon(VoiceSettingsCategory category) => CategoryIcon(category.ToString());
+
+    internal static Sprite CategoryIcon(string name)
     {
-        var index = (int)category;
-        if ((uint)index >= CategorySprites.Length) throw new ArgumentOutOfRangeException(nameof(category));
-        return CategorySprites[index] ??= LoadSprite(ResourcePrefix + category + ".png");
+        if (!CategorySprites.TryGetValue(name, out var sprite))
+            CategorySprites[name] = sprite = LoadSprite(ResourcePrefix + name + ".png");
+        return sprite;
     }
 
     internal static TMP_FontAsset? Font(TMP_FontAsset? fallbackFont)

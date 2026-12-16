@@ -1146,7 +1146,8 @@ internal static partial class VoiceUiKit
         public void Build(RectTransform railRoot, float railWidth, string[] labels,
             (int index, string title)[]? sections = null,
             VoiceSettingsCategory[]? categories = null,
-            bool scrollable = false)
+            bool scrollable = false,
+            string[]? hostIcons = null)
         {
             var parent = railRoot;
 #if ANDROID
@@ -1191,16 +1192,19 @@ internal static partial class VoiceUiKit
 
                 string caption = categories == null ? labels[i]
                     : categories[i] == VoiceSettingsCategory.Hud ? "HUD" : categories[i].ToString();
-                float fontSize = categories == null ? FontSize : CategoryFontSize;
+                var sprite = categories != null ? VoiceUiBranding.CategoryIcon(categories[i])
+                    : hostIcons != null && i < hostIcons.Length ? VoiceUiBranding.CategoryIcon(hostIcons[i]) : null;
+                bool hasIcon = sprite is not null;
+                float fontSize = hasIcon ? CategoryFontSize : FontSize;
                 var label = Text("Label", rt, caption, fontSize, TextMuted, TextAlignmentOptions.Left);
                 label.richText = false;
-                label.enableWordWrapping = scrollable;
+                label.enableWordWrapping = scrollable && !hasIcon;
                 label.overflowMode = TextOverflowModes.Ellipsis;
                 label.enableAutoSizing = true;
                 label.fontSizeMax = fontSize;
                 label.fontSizeMin = 21f;
-                float left = categories == null ? 22f : 18f;
-                float right = categories == null ? 60f : 48f;
+                float left = hasIcon ? 18f : 22f;
+                float right = hasIcon ? 48f : 60f;
                 Image? chevron = null;
 #if ANDROID
                 if (horizontal)
@@ -1221,10 +1225,10 @@ internal static partial class VoiceUiKit
                     chevron.rectTransform.anchoredPosition = new Vector2(-34f, 0f);
                 }
                 Image? icon = null;
-                if (categories != null)
+                if (hasIcon)
                 {
                     icon = Rect("CategoryIcon", rt).gameObject.AddComponent<Image>();
-                    icon.sprite = VoiceUiBranding.CategoryIcon(categories[i]);
+                    icon.sprite = sprite;
                     icon.preserveAspect = true;
                     icon.raycastTarget = false;
                     var centerLeft = new Vector2(0f, 0.5f);
