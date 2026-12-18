@@ -3678,7 +3678,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         AndroidEnginePcmSpeaker? speaker = null;
         try
         {
-            speaker = new AndroidEnginePcmSpeaker(_androidMicrophoneMonitor, voice.ReadPlayback);
+            speaker = new AndroidEnginePcmSpeaker(_androidMicrophoneMonitor, voice);
             if (_disposed)
             {
                 speaker.Dispose();

@@ -86,6 +86,7 @@ public sealed class ManagedVoiceEngine : IDisposable
     public event Action<IReadOnlyList<ManagedPeerLevel>>? PeerLevels;
 
     public bool IsRunning => Volatile.Read(ref _running) != 0 && Volatile.Read(ref _disposed) == 0;
+    public long PlaybackVersion => Interlocked.Read(ref _playbackVersion);
     public int PlaybackDepthSamples => _playback.DepthSamples;
     public long PlaybackHighWaterSamples => _playback.HighWaterSamples;
     public long PlaybackDroppedSamples => _playback.DroppedSamples;
@@ -595,12 +596,12 @@ public sealed class ManagedVoiceEngine : IDisposable
                 _privateRadioActive = false;
                 _privateRadioReceivers.Clear();
             }
-            lock (_playbackGate)
+            lock (_mixerGate)
             {
-                lock (_mixerGate) _mixer.Reset();
-                _playback.DiscardQueued();
+                _mixer.Reset();
                 _deafened = false;
             }
+            DiscardPlayback();
             lock (_shutdownGate)
             {
                 if (playbackStopped)
@@ -743,7 +744,7 @@ public sealed class ManagedVoiceEngine : IDisposable
     {
         _decodedFrames.Clear();
         long now = Environment.TickCount64;
-        long playbackVersion = Interlocked.Read(ref _playbackVersion);
+        long playbackVersion = PlaybackVersion;
         lock (_peerGate)
         {
             foreach (PeerContext context in _peers.Values)
@@ -801,7 +802,7 @@ public sealed class ManagedVoiceEngine : IDisposable
         BeforePlaybackWriteForTest?.Invoke();
         lock (_playbackGate)
         {
-            if (playbackVersion == Interlocked.Read(ref _playbackVersion))
+            if (playbackVersion == PlaybackVersion)
                 _playback.Write(_mixedStereo);
         }
     }

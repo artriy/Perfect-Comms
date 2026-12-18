@@ -16,7 +16,7 @@ public sealed class AndroidVoicePlaybackTests
         using var encoder = new ManagedOpusEncoder();
         engine.AddPeerForTest("peer");
         engine.ConfigureGameState(false, 1f, [new ManagedPeerRoute("peer", 1f, 0f, 0, false)]);
-        var playback = new AndroidVoicePlayback(new AndroidMicrophoneMonitor(), engine.ReadPlayback);
+        var playback = new AndroidVoicePlayback(new AndroidMicrophoneMonitor(), engine.ReadPlayback, () => engine.PlaybackVersion);
         var mic = new float[ManagedOpusEncoder.FrameSamples];
         var encoded = new byte[ManagedOpusEncoder.MaxPacketBytes];
         var output = new float[frames * 2];
@@ -92,6 +92,74 @@ public sealed class AndroidVoicePlaybackTests
         Assert.True(AndroidSendClock.Expired(10 * frame + 1, 0));
     }
 
+    [Theory]
+    [InlineData(44100, 2)]
+    [InlineData(48000, 2)]
+    [InlineData(48000, 1)]
+    [InlineData(96000, 2)]
+    public void DeafeningSilencesTheFirstFrameWithoutChangingTheOutputFormat(int rate, int channels)
+    {
+        using var engine = new ManagedVoiceEngine();
+        var playback = new AndroidVoicePlayback(new AndroidMicrophoneMonitor(), engine.ReadPlayback, () => engine.PlaybackVersion);
+        var voice = Enumerable.Repeat(0.5f, 1920 * 4).ToArray();
+        var output = new float[512 * channels];
+        engine.QueuePlaybackForTest(voice);
+        playback.Render(output, channels, rate);
+        Assert.Equal(0.5f, output[^1]);
+
+        engine.ConfigureGameState(true, 1f, []);
+        playback.Render(output, channels, rate);
+        Assert.All(output, sample => Assert.Equal(0f, sample));
+
+        engine.ConfigureGameState(false, 1f, []);
+        engine.QueuePlaybackForTest(voice);
+        playback.Render(output, channels, rate);
+        Assert.Equal(0.5f, output[^1]);
+    }
+
+    [Theory]
+    [InlineData(44100)]
+    [InlineData(48000)]
+    [InlineData(96000)]
+    public void DeafeningAfterReadDiscardsTheInFlightBlockAndItsHistory(int rate)
+    {
+        using var engine = new ManagedVoiceEngine();
+        engine.QueuePlaybackForTest(Enumerable.Repeat(0.5f, 1920 * 4).ToArray());
+        void ReadAndDeafen(float[] samples, int count)
+        {
+            engine.ReadPlayback(samples, count);
+            engine.ConfigureGameState(true, 1f, []);
+        }
+
+        var playback = new AndroidVoicePlayback(new AndroidMicrophoneMonitor(), ReadAndDeafen, () => engine.PlaybackVersion);
+        var output = new float[1024];
+        playback.Render(output, 2, rate);
+        Assert.All(output, sample => Assert.Equal(0f, sample));
+        playback.Render(output, 2, rate);
+        Assert.All(output, sample => Assert.Equal(0f, sample));
+    }
+
+    [Fact]
+    public void MutingAPeerThenRestoringItBetweenCallbacksCannotReplayOldVoice()
+    {
+        using var engine = new ManagedVoiceEngine();
+        engine.AddPeerForTest("peer");
+        var audible = new ManagedPeerRoute("peer", 1f, 0f, 0, false);
+        engine.ConfigureGameState(false, 1f, [audible]);
+        var playback = new AndroidVoicePlayback(new AndroidMicrophoneMonitor(), engine.ReadPlayback, () => engine.PlaybackVersion);
+        var output = new float[1024];
+        engine.QueuePlaybackForTest(Enumerable.Repeat(0.5f, 1920 * 4).ToArray());
+        playback.Render(output, 2, 96000);
+        Assert.Equal(0.5f, output[^1]);
+
+        engine.ConfigureGameState(false, 1f, []);
+        engine.ConfigureGameState(false, 1f, [audible]);
+        engine.QueuePlaybackForTest(Enumerable.Repeat(-0.5f, 1920 * 4).ToArray());
+        playback.Render(output, 2, 96000);
+        Assert.All(output, sample => Assert.True(sample <= 0f));
+        Assert.Equal(-0.5f, output[^1]);
+    }
+
     [Fact]
     public void CancellingPreviewClearsRateConverterHistoryBeforeNextRender()
     {
@@ -123,7 +191,7 @@ public sealed class AndroidVoicePlaybackTests
                 samples[i + 1] = -samples[i];
             }
         }
-        var playback = new AndroidVoicePlayback(new AndroidMicrophoneMonitor(), Ramp);
+        var playback = new AndroidVoicePlayback(new AndroidMicrophoneMonitor(), Ramp, static () => 0);
         int rendered = 0;
         foreach (int frames in new[] { 512, 256, 1024, 441, 8192 })
         {
@@ -151,7 +219,7 @@ public sealed class AndroidVoicePlaybackTests
             voice[i + 1] = -0.2f;
         }
         engine.QueuePlaybackForTest(voice);
-        var playback = new AndroidVoicePlayback(new AndroidMicrophoneMonitor(), engine.ReadPlayback);
+        var playback = new AndroidVoicePlayback(new AndroidMicrophoneMonitor(), engine.ReadPlayback, () => engine.PlaybackVersion);
         var output = new float[512];
         playback.Render(output, 2, 48000);
         Assert.Equal(0.6f, output[0]);

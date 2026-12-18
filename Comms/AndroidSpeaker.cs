@@ -97,7 +97,7 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
         _drainMs = Math.Max(300, (int)((long)size * (buffers + 1) * 1000 / Math.Max(rate, 1)) + 150);
     }
 
-    public AndroidEnginePcmSpeaker(AndroidMicrophoneMonitor monitor, Action<float[], int>? readVoice = null,
+    public AndroidEnginePcmSpeaker(AndroidMicrophoneMonitor monitor, MobileVoiceClient? voice = null,
         Action? onPreviewPaused = null)
     {
         var host = VoiceChatPluginMain.ResidentObject
@@ -110,7 +110,9 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
 
         _monitor = monitor;
         _onPreviewPaused = onPreviewPaused;
-        _playback = new AndroidVoicePlayback(monitor, readVoice);
+        _playback = voice == null
+            ? new AndroidVoicePlayback(monitor)
+            : new AndroidVoicePlayback(monitor, voice.ReadPlayback, () => voice.PlaybackVersion);
         RefreshRoute();
         _output = new GameObject("PerfectComms Voice Output");
         try

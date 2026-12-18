@@ -11,6 +11,8 @@ internal sealed class AndroidVoicePlayback
     private readonly float[] _stereo = new float[MaxInputFrames * 2];
     private readonly AndroidMicrophoneMonitor _monitor;
     private readonly Action<float[], int>? _readVoice;
+    private readonly Func<long>? _getPlaybackVersion;
+    private long _lastPlaybackVersion;
     private int _outputRate;
     private int _channels;
     private AndroidMicrophoneMonitor.Test? _lastTest;
@@ -20,11 +22,19 @@ internal sealed class AndroidVoicePlayback
     private float _previousLeft, _previousRight, _left, _right;
     internal volatile AndroidEchoCanceller? EchoCanceller;
 
-    internal AndroidVoicePlayback(AndroidMicrophoneMonitor monitor, Action<float[], int>? readVoice = null)
+    internal AndroidVoicePlayback(AndroidMicrophoneMonitor monitor)
     {
         _monitor = monitor;
-        _readVoice = readVoice;
     }
+
+    internal AndroidVoicePlayback(AndroidMicrophoneMonitor monitor, Action<float[], int> readVoice,
+        Func<long> getPlaybackVersion) : this(monitor)
+    {
+        _readVoice = readVoice;
+        _getPlaybackVersion = getPlaybackVersion;
+    }
+
+    private long PlaybackVersion => _getPlaybackVersion?.Invoke() ?? 0;
 
     internal void Render(Span<float> output, int channels, int outputRate, int drainMs = 300)
     {
@@ -35,8 +45,11 @@ internal sealed class AndroidVoicePlayback
         }
         var test = _monitor.Current;
         int route = RouteRevision;
-        if (_outputRate != outputRate || _channels != channels || _lastTest != test || _lastRoute != route)
+        long version = PlaybackVersion;
+        if (_outputRate != outputRate || _channels != channels || _lastTest != test ||
+            _lastRoute != route || _lastPlaybackVersion != version)
         {
+            _lastPlaybackVersion = version;
             _lastTest = test;
             _channels = channels;
             _lastRoute = route;
@@ -64,7 +77,7 @@ internal sealed class AndroidVoicePlayback
                 ConvertOutput(block, channels);
             output = output[block.Length..];
         }
-        if (test != _monitor.Current || route != RouteRevision) rendered.Clear();
+        if (test != _monitor.Current || route != RouteRevision || version != PlaybackVersion) rendered.Clear();
     }
 
     private void ConvertOutput(Span<float> output, int channels)

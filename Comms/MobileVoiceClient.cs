@@ -456,6 +456,8 @@ internal sealed class MobileVoiceClient : IDisposable
         }
     }
 
+    internal long PlaybackVersion => Volatile.Read(ref _engine)?.PlaybackVersion ?? -1;
+
     public void ReadPlayback(float[] interleavedStereo, int count)
     {
         if (interleavedStereo == null) throw new ArgumentNullException(nameof(interleavedStereo));
