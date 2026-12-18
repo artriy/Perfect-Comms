@@ -1251,6 +1251,23 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
 #endif
     private volatile float _loopBackGain = 1f;
 
+#if ANDROID
+    internal AndroidMicrophoneMonitor.Test? BeginMicrophoneTest(string input, float gain, bool replay)
+    {
+        if (_disposed || _applicationPaused || _loopBack) return null;
+        _loopBackGain = gain;
+        _loopBack = true;
+        StartAndroidMicrophone("microphone-test", input);
+        if (_androidMicrophone?.CaptureRequested != true)
+        {
+            SetLoopBack(false, false, gain);
+            return null;
+        }
+        _monitorDeadlineMs = Environment.TickCount64 + 12_000;
+        return _androidMicrophoneMonitor.Begin(gain * _micVolume, replay);
+    }
+#endif
+
     public void SetLoopBack(bool loopBack, bool delayed, float gain)
     {
         delayed &= loopBack;
@@ -1297,17 +1314,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
             return;
         }
         if (loopBack)
-        {
-            _loopBack = true;
-            StartAndroidMicrophone("microphone-test");
-            if (_androidMicrophone?.CaptureRequested != true)
-            {
-                SetLoopBack(false, false, gain);
-                return;
-            }
-            _androidMicrophoneMonitor.Begin(gain * _micVolume);
-            _monitorDeadlineMs = Environment.TickCount64 + 12_000;
-        }
+            BeginMicrophoneTest(_lastMicDeviceName, gain, replay: true);
         else
         {
             _androidMicrophoneMonitor.Cancel();
@@ -3795,7 +3802,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
 #endif
 
 #if ANDROID || WINDOWS
-    private void StartAndroidMicrophone(string reason)
+    private void StartAndroidMicrophone(string reason, string? testInput = null)
     {
         if (_disposed) return;
 #if ANDROID
@@ -3830,7 +3837,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
 #if WINDOWS
                 microphone.SetVolume(1f);
 #endif
-                microphone.Start(_lastMicDeviceName, retryLeaseWhenUnavailable: true);
+                microphone.Start(testInput ?? _lastMicDeviceName, retryLeaseWhenUnavailable: true);
 #if WINDOWS
                 _microphoneReady = microphone.IsCapturing;
 #endif
@@ -4472,7 +4479,12 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
             var test = MicrophoneTest;
             long now = Environment.TickCount64;
             test?.Tick(now);
-            if (routeChanged || test == null || test.Ended || now >= _monitorDeadlineMs ||
+#if STARLIGHT
+            if (test?.Recording == true && androidMicrophone?.InputFailure is { } failure)
+                test.Fail(failure);
+#endif
+            if (routeChanged || test == null || test.Ended ||
+                (now >= _monitorDeadlineMs && !(test.MeterOnly && androidMicrophone?.IsCapturing == true)) ||
                 (test.Recording && androidMicrophone?.CaptureRequested != true))
                 SetLoopBack(false, false, 1f);
             else if (test.Playing && androidMicrophone != null)

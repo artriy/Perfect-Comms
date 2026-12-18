@@ -9,6 +9,7 @@
 - Host a game or join the same voice lobby as desktop players. Proximity chat, Team Radio, and individual player volumes all work with touch controls.
 - Fixed the startup crashes and connection failures that could keep Starlight players from reaching the main menu or joining voice.
 - Android has its own first-time setup with optional audio tests and illustrated instructions for the mic, speaker, and radio buttons.
+- Choose your microphone in setup or **Devices** when Android offers multiple inputs. Try the phone's built-in mic with a headset and check which mic Android actually uses.
 - Adjusted Android microphone capture to reduce gaps and choppy speech. **Devices > Microphone test** records three seconds privately and plays it back once. Desktop keeps live monitoring and optional delayed playback.
 - Starlight asks for microphone access when you test the mic or first try to speak. If you decline, you can still listen and retry later by unmuting. Cancelling a mic test while the prompt is open leaves the mic off.
 - Added noise suppression, stronger noise suppression, echo cancellation, and automatic mic gain. If your phone already adjusts quiet and loud speech, you can turn off **Automatic mic gain** under **Audio**.

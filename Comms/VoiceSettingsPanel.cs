@@ -23,8 +23,8 @@ public static class VoiceSettingsPanel
     private const float PanelW = SpeakingBarLivePreviewWorkspacePolicy.SettingsWidth;
     private const float PanelH = SpeakingBarLivePreviewWorkspacePolicy.SettingsHeight;
     private const float PanelScale = SpeakingBarLivePreviewWorkspacePolicy.NormalScale;
-    private const float DeviceRowH = 168f;
 #endif
+    private const float DeviceRowH = 168f;
     internal const float RowHeight = 104f;
     private const float ScrollbarMinThumbHeight = 30f;
 
@@ -79,6 +79,10 @@ public static class VoiceSettingsPanel
     private static float _livePreviewProgress;
     private static VoiceUiKit.LiveLevelMeter? _micMeter;
     private static TMPro.TextMeshProUGUI? _micStatus;
+#if STARLIGHT
+    private static TMPro.TextMeshProUGUI? _inputStatus;
+    private static int _micListVersion;
+#endif
     private static FirstRunAudioPreview? _microphoneTest;
     private static bool _confirmPersonalReset;
 #if ANDROID
@@ -299,6 +303,9 @@ public static class VoiceSettingsPanel
 #if ANDROID
         AndroidHudPlacement.Close();
 #endif
+#if STARLIGHT
+        _inputStatus = null;
+#endif
         _micMeter = null;
         _micStatus = null;
         VoiceUiKit.RebindRow.CancelCapture();
@@ -373,6 +380,9 @@ public static class VoiceSettingsPanel
 #endif
         _micStatus = null;
         _micMeter = null;
+#if STARLIGHT
+        _inputStatus = null;
+#endif
         for (int i = _shell.PaneRoot.childCount - 1; i >= 0; i--)
         {
             var child = _shell.PaneRoot.GetChild(i).gameObject;
@@ -665,15 +675,17 @@ public static class VoiceSettingsPanel
 #endif
     }
 
-    private static void BuildDevices(List<Entry> defs, VoiceChatLocalSettings s)
+#if !ANDROID || STARLIGHT
+    private static void AddMicrophonePicker(List<Entry> defs, VoiceChatLocalSettings s)
     {
-#if !ANDROID
-        VoiceChatLocalSettings.MaybeRefreshDeviceLists();
-
         defs.Add(new Entry
         {
             Key = "Microphone",
+#if STARLIGHT
+            Summary = "Default lets Android choose the mic.",
+#else
             Summary = "Default follows your system input.",
+#endif
             Height = DeviceRowH,
             Build = (pane, paneW, y) => new VoiceUiKit.StepperRow(
                 () => (int)s.MicrophoneDeviceIndex.Value,
@@ -685,6 +697,37 @@ public static class VoiceSettingsPanel
                     SettingHelp(s.MicrophoneDeviceIndex))
                 .WithReset(s.MicrophoneDeviceIndex, device => SetMicrophoneDeviceIndex(s, (int)device))
         });
+    }
+#endif
+
+    private static void BuildDevices(List<Entry> defs, VoiceChatLocalSettings s)
+    {
+#if STARLIGHT
+        VoiceChatLocalSettings.MaybeRefreshDeviceLists();
+        if (AndroidMicrophone.ShowInputPicker)
+        {
+            AddMicrophonePicker(defs, s);
+            defs.Add(new Entry
+            {
+                Key = "Active microphone",
+                Height = 48f,
+                Build = (pane, paneW, y) =>
+                {
+                    _inputStatus = VoiceUiKit.Text("InputStatus", pane, AndroidMicrophone.InputStatus,
+                        23f, VoiceUiKit.TextPrimary, TMPro.TextAlignmentOptions.Left);
+                    _inputStatus.richText = false;
+                    _inputStatus.overflowMode = TMPro.TextOverflowModes.Ellipsis;
+                    var rect = _inputStatus.rectTransform;
+                    rect.Anchor(new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f));
+                    rect.sizeDelta = new Vector2(-44f, 48f);
+                    rect.anchoredPosition = new Vector2(0f, y);
+                    return null;
+                }
+            });
+        }
+#elif !ANDROID
+        VoiceChatLocalSettings.MaybeRefreshDeviceLists();
+        AddMicrophonePicker(defs, s);
 
 #if WINDOWS
         defs.Add(new Entry
@@ -741,6 +784,9 @@ public static class VoiceSettingsPanel
             Key = "Mic level",
             Build = (pane, paneW, y) =>
             {
+#if STARLIGHT
+                _micListVersion = VoiceChatLocalSettings.MicDeviceListVersion;
+#endif
                 _micStatus = VoiceUiKit.Text("MicStatus", pane, "", 25f, VoiceUiKit.TextMuted,
                     TMPro.TextAlignmentOptions.Left);
                 _micStatus.richText = false;
@@ -768,13 +814,20 @@ public static class VoiceSettingsPanel
 #endif
     }
 
-#if !ANDROID
+#if !ANDROID || STARLIGHT
     private static void SetMicrophoneDeviceIndex(VoiceChatLocalSettings settings, int index)
     {
+#if STARLIGHT
+        if (!FirstRunSetupDraft.CanSelectDeviceIndex(index, VoiceChatLocalSettings.MicDevices)) return;
+        DisableMicrophoneTest();
+        settings.MicrophoneDeviceIndex.Value = (MicDeviceEnum)index;
+        _rebuildRequested = true;
+#else
         bool restart = _microphoneTest?.IsMicrophoneTestActive == true;
         if (restart) DisableMicrophoneTest();
         settings.MicrophoneDeviceIndex.Value = (MicDeviceEnum)index;
         if (restart) StartMicrophoneTest();
+#endif
     }
 #endif
 
@@ -824,7 +877,9 @@ public static class VoiceSettingsPanel
         _microphoneTestDelayed = delayed;
         if (restart) StartMicrophoneTest();
     }
+#endif
 
+#if !ANDROID || STARLIGHT
     private static string DeviceName(string[] names, int i)
     {
         if (names.Length == 0) return "No devices found";
@@ -1234,6 +1289,23 @@ public static class VoiceSettingsPanel
         }
 
         float dt = Mathf.Max(0f, Time.unscaledDeltaTime);
+#if STARLIGHT
+        if (_micMeter != null)
+        {
+            VoiceChatLocalSettings.MaybeRefreshDeviceLists();
+            if (_micListVersion != VoiceChatLocalSettings.MicDeviceListVersion ||
+                (_inputStatus != null) != AndroidMicrophone.ShowInputPicker)
+            {
+                DisableMicrophoneTest();
+                RebuildRows(false);
+            }
+            if (_inputStatus != null)
+            {
+                string input = AndroidMicrophone.InputStatus;
+                if (_inputStatus.text != input) _inputStatus.text = input;
+            }
+        }
+#endif
         _microphoneTest?.Tick();
         if (_microphoneTest?.ConsumeUiRefresh() == true)
         {

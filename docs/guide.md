@@ -15,7 +15,7 @@ A new installation opens the guided setup automatically. Nothing is saved until 
 
 | Step | What you choose |
 | :--- | :--- |
-| **Audio** | Test your microphone and output and adjust playback volume. Android uses the system audio route. On desktop you can also choose devices. |
+| **Audio** | Test your microphone and output and adjust playback volume. Choose a microphone on desktop or when Android offers multiple inputs. Desktop also lets you choose the output. |
 | **Controls** | Choose Open Mic or Push To Talk and whether to start muted or deafened. On desktop, set keybinds and whether they stay active while chat is open. |
 | **HUD** | Voice controls, connection status, speaking bar, meeting overlay, and speaking-bar layout. On Android, use **HUD > Live Preview** in Voice settings to preview your layout after setup. |
 | **Review** | Check and save everything together. |

@@ -420,6 +420,8 @@ public class VoiceChatRoom
 #if ANDROID
     internal bool HasVoiceBackend => _voiceBackend != null;
     internal AndroidMicrophoneMonitor.Test? MicrophoneTest => _perfectCommsVoice?.MicrophoneTest;
+    internal AndroidMicrophoneMonitor.Test? BeginMicrophoneTest(string input, float gain, bool replay)
+        => _perfectCommsVoice?.BeginMicrophoneTest(input, gain, replay);
 #endif
     public bool SetLoopBack(bool enabled, bool delayed = false, float gain = 1f)
     {

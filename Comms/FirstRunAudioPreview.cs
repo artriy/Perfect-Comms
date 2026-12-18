@@ -250,12 +250,14 @@ internal sealed class FirstRunDesktopAudioLease : IFirstRunDesktopAudioLease
 
 internal sealed class FirstRunAudioPreview : IDisposable
 {
+#if !STARLIGHT
     private enum MicrophoneRouteResolution
     {
         Ready,
         FellBackToDefault,
         WaitingForDeviceList,
     }
+#endif
 
 #if WINDOWS
     private enum DesktopFailureChannel
@@ -522,7 +524,7 @@ internal sealed class FirstRunAudioPreview : IDisposable
         get
         {
 #if ANDROID
-            if (_androidTest != null) return _androidTest.Status;
+            if (_androidTest is { MeterOnly: false }) return _androidTest.Status;
 #endif
             long now = Environment.TickCount64;
             if (!IsListening || now < Volatile.Read(ref _microphonePriorityStatusUntilTick))
@@ -630,11 +632,13 @@ internal sealed class FirstRunAudioPreview : IDisposable
 
     private bool TryStartRoomMonitor()
     {
-        if (!_monitorPlayback || VoiceChatRoom.Current is not { } room) return false;
-        if (!room.SetLoopBack(true, _monitorDelayed, _monitorGain)) return false;
+        if (VoiceChatRoom.Current is not { } room) return false;
 #if ANDROID
-        _androidTest = room.MicrophoneTest;
+        if (_androidDraft == null) return false;
+        _androidTest = room.BeginMicrophoneTest(_androidDraft.MicrophoneDevice, _monitorGain, _monitorPlayback);
         if (_androidTest == null) return false;
+#else
+        if (!_monitorPlayback || !room.SetLoopBack(true, _monitorDelayed, _monitorGain)) return false;
 #endif
         _monitorRoom = room;
         MarkListening();
@@ -708,7 +712,7 @@ internal sealed class FirstRunAudioPreview : IDisposable
                 "Starting Mic Check with Default because the saved microphone is unavailable...", 6500);
 #elif ANDROID
         _androidDraft = draft;
-        _requestedMonitorRoom = _monitorPlayback ? VoiceChatRoom.Current : null;
+        _requestedMonitorRoom = VoiceChatRoom.Current;
         SetMicrophoneStatus("Waiting for microphone permission...");
         _permission.Request(CompleteMicrophonePermission, Environment.TickCount64);
 #else
@@ -951,6 +955,7 @@ internal sealed class FirstRunAudioPreview : IDisposable
         => (VoiceSettings.Instance?.NoiseGateThreshold.Value ?? 0.003f) /
            Math.Max(0.25f, draft.MicSensitivity);
 
+#if !STARLIGHT
     private MicrophoneRouteResolution ResolveMicrophoneRoute(FirstRunSetupDraft draft)
     {
         if (string.IsNullOrEmpty(draft.MicrophoneDevice) || draft.MicrophoneIndex() >= 0)
@@ -963,6 +968,7 @@ internal sealed class FirstRunAudioPreview : IDisposable
         Interlocked.Exchange(ref _uiRefreshPending, 1);
         return MicrophoneRouteResolution.FellBackToDefault;
     }
+#endif
 
 #if WINDOWS
     private void BeginDesktopOutputTest(FirstRunSetupDraft draft)
@@ -1830,14 +1836,22 @@ internal sealed class FirstRunAudioPreview : IDisposable
             FailMicrophone("Voice room changed - restart the microphone test");
             return;
         }
+        var activeDraft = _androidDraft;
+        VoiceChatLocalSettings.RefreshDeviceLists();
+#if STARLIGHT
+        if (activeDraft.MicrophoneDevice.Length != 0 && activeDraft.MicrophoneIndex() < 0)
+        {
+            FailMicrophone("Mic unavailable. Reconnect it or select Default.");
+            return;
+        }
+#else
+        var microphoneRoute = ResolveMicrophoneRoute(activeDraft);
+#endif
         if (room?.HasVoiceBackend == true)
         {
             if (!TryStartRoomMonitor()) FailMicrophone("Could not start the microphone test in this room");
             return;
         }
-        var activeDraft = _androidDraft;
-        VoiceChatLocalSettings.RefreshDeviceLists();
-        var microphoneRoute = ResolveMicrophoneRoute(activeDraft);
         StopAndroidCaptureOnly();
         CancelStandaloneCapture();
         _standalone = this;
@@ -1866,9 +1880,11 @@ internal sealed class FirstRunAudioPreview : IDisposable
                 return;
             }
             MarkListening();
+#if !STARLIGHT
             if (microphoneRoute == MicrophoneRouteResolution.FellBackToDefault)
                 SetMicrophonePriorityStatus(
                     "The saved microphone is unavailable - Mic Check is using Default", 6500);
+#endif
         }
         catch (Exception ex)
         {
@@ -1896,7 +1912,7 @@ internal sealed class FirstRunAudioPreview : IDisposable
         {
             if (!ReferenceEquals(room, VoiceChatRoom.Current) || room.MicrophoneTest != test)
             {
-                EndAndroidPreview(test?.Completed == true ? test.Status : "Voice room changed - restart the microphone test");
+                EndAndroidPreview(test?.Ended == true ? test.Status : "Voice room changed - restart the microphone test");
                 return;
             }
             OnLevel(room.LocalMicLevel, room.LocalMicLevel >= 0.035f);
@@ -1906,6 +1922,13 @@ internal sealed class FirstRunAudioPreview : IDisposable
             var mic = _androidMicrophone;
             mic?.Tick();
             _androidMonitorOutput?.Tick();
+#if STARLIGHT
+            if (mic?.InputFailure is { } failure)
+            {
+                EndAndroidPreview(failure);
+                return;
+            }
+#endif
             if (!ReferenceEquals(VoiceChatRoom.Current, _standaloneRoom) || mic?.CaptureRequested == false ||
 #if STARLIGHT
                 mic?.RouteChanged == true ||
@@ -1917,7 +1940,7 @@ internal sealed class FirstRunAudioPreview : IDisposable
             }
             if (test?.Playing == true && mic != null) StopAndroidCaptureOnly();
         }
-        if (test == null) return;
+        if (test == null || test.MeterOnly) return;
         test.Tick(now);
         if (test.Ended || now >= _androidDeadlineMs)
             EndAndroidPreview(test.Ended ? test.Status : "Microphone test timed out");

@@ -393,6 +393,9 @@ internal sealed class FirstRunSetupDraft
 
     private void ApplyMicrophoneIfResolved(VoiceChatLocalSettings settings)
     {
+#if STARLIGHT
+        settings.ResolveMicIndexIfListChanged();
+#endif
         if (string.Equals(MicrophoneDevice, settings.MicrophoneDevice, StringComparison.Ordinal))
             return;
         int index = MicrophoneIndex();

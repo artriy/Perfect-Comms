@@ -13,19 +13,103 @@ internal static partial class VoiceFirstRunSetup
     private const float FooterHeight = 96f;
     private const float SetupRowHeight = 112f;
 
+#if STARLIGHT
+    private static TextMeshProUGUI? _inputStatus;
+    private static int _micListVersion;
+    private static bool _builtInputPicker;
+    private static bool ShowInputPicker =>
+        AndroidMicrophone.ShowInputPicker || !string.IsNullOrEmpty(_draft?.MicrophoneDevice);
+
+    private static int AvailableInputCount()
+    {
+        int count = VoiceChatLocalSettings.MicDeviceNames.Length;
+        return count > 0 && !VoiceChatLocalSettings.MicDevices[count - 1].IsAvailable ? count - 1 : count;
+    }
+
+    private static void InvalidateInputTest()
+    {
+        _audioPreview?.StopMicrophone();
+        _audioPreview?.InvalidateMicrophoneVerification();
+        _microphoneSignalDetected = false;
+        _verifiedMicrophoneDevice = string.Empty;
+    }
+
+    private static void SelectInput(int index)
+    {
+        if (_draft == null || !FirstRunSetupDraft.CanSelectDeviceIndex(index, VoiceChatLocalSettings.MicDevices)) return;
+        InvalidateInputTest();
+        _draft.SetMicrophoneIndex(index);
+    }
+
+    private static void BuildInputPicker(FirstRunSetupDraft draft)
+    {
+        AddRow(new VoiceUiKit.StepperRow(
+                () =>
+                {
+                    int index = draft.MicrophoneIndex();
+                    return index >= 0 ? index : AvailableInputCount();
+                },
+                SelectInput,
+                () => AvailableInputCount() + (draft.MicrophoneIndex() < 0 ? 1 : 0),
+                i => i < AvailableInputCount()
+                    ? VoiceChatLocalSettings.MicDeviceNames[i]
+                    : "Disconnected: " + draft.MicrophoneDisplayName(),
+                fullWidthValue: true)
+            .Build(_pageRoot!, "Microphone", ContentWidth, 0f, 168f)
+            .WithReset(() => !string.IsNullOrEmpty(draft.MicrophoneDevice), () => SelectInput(0)))
+            .ShowDescription("Default lets Android choose. Tests are optional. Allow mic access if asked.");
+    }
+#endif
+
     private static void BuildAudioPage()
     {
         if (_pageRoot == null || _draft == null) return;
-        BuildPageHeading("Test your audio (optional)",
-            "Android chooses your audio devices. Allow Starlight to use your mic if asked.");
+        float top = ContentTopY, titleY = -14f, testY = -68f, statusY = -150f, statusHeight = 108f;
+#if STARLIGHT
+        bool picker = _builtInputPicker;
+#else
+        bool picker = false;
+#endif
+        if (picker)
+        {
+#if STARLIGHT
+            BuildInputPicker(_draft);
+#endif
+            top = -168f;
+            titleY = 0f;
+            testY = -44f;
+            statusY = -120f;
+            statusHeight = 102f;
+        }
+        else
+        {
+            BuildPageHeading("Test your audio (optional)",
+                "Android chooses your audio devices. Allow Starlight to use your mic if asked.");
+        }
         _audioPreview ??= new FirstRunAudioPreview();
 
         float width = (ContentWidth - 24f) * 0.5f;
         var input = VoiceUiKit.Rect("InputChannel", _pageRoot);
-        PlaceTopLeft(input, 0f, ContentTopY, width, 268f);
-        AddText(input, "Microphone", 28f, VoiceUiKit.TextBright, TextAlignmentOptions.Left,
-            FontStyles.Bold, new Vector2(22f, -14f), new Vector2(width - 44f, 40f));
-        _micTestButton = AddButton(input, "Test mic", 240f, 72f, 22f, -68f,
+        float channelHeight = statusHeight - statusY;
+        PlaceTopLeft(input, 0f, top, width, channelHeight);
+        if (picker)
+        {
+#if STARLIGHT
+            _inputStatus = AddText(input, AndroidMicrophone.InputStatus, 23f, VoiceUiKit.TextPrimary,
+                TextAlignmentOptions.Left, FontStyles.Normal, new Vector2(22f, titleY),
+                new Vector2(width - 44f, 40f));
+            _inputStatus.richText = false;
+            _inputStatus.enableAutoSizing = true;
+            _inputStatus.fontSizeMin = 19f;
+            _inputStatus.fontSizeMax = 23f;
+#endif
+        }
+        else
+        {
+            AddText(input, "Microphone", 28f, VoiceUiKit.TextBright, TextAlignmentOptions.Left,
+                FontStyles.Bold, new Vector2(22f, titleY), new Vector2(width - 44f, 40f));
+        }
+        _micTestButton = AddButton(input, "Test mic", 240f, 72f, 22f, testY,
             VoiceUiKit.ButtonKind.Secondary, () =>
             {
                 if (_audioPreview == null || _draft == null) return;
@@ -33,23 +117,23 @@ internal static partial class VoiceFirstRunSetup
                 else _audioPreview.StartMicrophone(_draft);
             }, () => _audioPreview?.IsSpeakerTestBusy != true);
         _micLevelMeter = new VoiceUiKit.LiveLevelMeter(input, "MicLiveLevel", width - 308f, 18f);
-        PlaceTopLeft(_micLevelMeter.Root, 286f, -95f, width - 308f, 18f);
+        PlaceTopLeft(_micLevelMeter.Root, 286f, testY - 27f, width - 308f, 18f);
         _microphoneStatus = AddText(input, _audioPreview.MicrophoneStatus, 23f, SetupTextSecondary,
-            TextAlignmentOptions.Left, FontStyles.Normal, new Vector2(22f, -150f),
-            new Vector2(width - 44f, 108f), wrap: true);
+            TextAlignmentOptions.Left, FontStyles.Normal, new Vector2(22f, statusY),
+            new Vector2(width - 44f, statusHeight), wrap: true);
 
         var divider = VoiceUiKit.Panel("AudioDivider", _pageRoot, VoiceUiKit.Divider, rounded: false);
-        PlaceTopLeft(divider.rectTransform, ContentWidth * 0.5f, ContentTopY - 14f, 1f, 244f);
+        PlaceTopLeft(divider.rectTransform, ContentWidth * 0.5f, top + titleY, 1f, titleY + channelHeight);
         var output = VoiceUiKit.Rect("OutputChannel", _pageRoot);
-        PlaceTopLeft(output, width + 24f, ContentTopY, width, 268f);
+        PlaceTopLeft(output, width + 24f, top, width, channelHeight);
         AddText(output, "Speakers or headphones", 28f, VoiceUiKit.TextBright, TextAlignmentOptions.Left,
-            FontStyles.Bold, new Vector2(22f, -14f), new Vector2(width - 44f, 40f));
-        _speakerTestButton = AddButton(output, "Test output", 240f, 72f, 22f, -68f,
+            FontStyles.Bold, new Vector2(22f, titleY), new Vector2(width - 44f, 40f));
+        _speakerTestButton = AddButton(output, "Test output", 240f, 72f, 22f, testY,
             VoiceUiKit.ButtonKind.Secondary, () => _audioPreview?.PlayTestSound(_draft),
             () => _audioPreview is { IsSpeakerTestBusy: false, IsMicrophoneTestStarting: false });
         _outputStatus = AddText(output, _audioPreview.OutputStatus, 23f, SetupTextSecondary,
-            TextAlignmentOptions.Left, FontStyles.Normal, new Vector2(22f, -150f),
-            new Vector2(width - 44f, 108f), wrap: true);
+            TextAlignmentOptions.Left, FontStyles.Normal, new Vector2(22f, statusY),
+            new Vector2(width - 44f, statusHeight), wrap: true);
 
         AddRow(new VoiceUiKit.SliderRow(
                 () => _draft.MasterVolume, v => _draft.MasterVolume = v,
@@ -171,8 +255,13 @@ internal static partial class VoiceFirstRunSetup
         if (_pageRoot == null || _draft == null) return;
         AddText(_pageRoot, "Review and save", 36f, VoiceUiKit.TextBright, TextAlignmentOptions.Left,
             FontStyles.Bold, new Vector2(22f, 0f), new Vector2(ContentWidth - 44f, 50f));
+        string audio = "Android mic and output";
+#if STARLIGHT
+        if (_builtInputPicker)
+            audio = _draft.MicrophoneIndex() < 0 ? "Mic disconnected" : "Mic: " + _draft.MicrophoneDisplayName();
+#endif
         BuildSummaryRow(-56f, VoiceSettingsCategory.Devices, "Audio",
-            $"Android mic and output\n{AudioVerificationSummary()}",
+            $"{audio}\n{AudioVerificationSummary()}",
             $"Playback volume: {Mathf.RoundToInt(_draft.MasterVolume * 100f)}%",
             () => EditPage(AudioPage));
         bool pushToTalk = _draft.MicMode == VoiceMicMode.PushToTalk;
@@ -208,7 +297,7 @@ internal static partial class VoiceFirstRunSetup
             new Vector2(76f, -36f), new Vector2(150f, 40f));
         float width = (ContentWidth - 428f) * 0.5f;
         AddText(row, left, 23f, SetupTextSecondary, TextAlignmentOptions.Left, FontStyles.Normal,
-            new Vector2(238f, -16f), new Vector2(width, 80f));
+            new Vector2(238f, -16f), new Vector2(width, 80f)).richText = false;
         AddText(row, right, 23f, SetupTextSecondary, TextAlignmentOptions.Left, FontStyles.Normal,
             new Vector2(254f + width, -16f), new Vector2(width, 80f));
         AddButton(row, "Edit", 136f, 72f, ContentWidth - 158f, -20f, VoiceUiKit.ButtonKind.Secondary, edit);

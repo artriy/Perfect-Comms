@@ -128,8 +128,6 @@ public class VoiceChatLocalSettings
         PublishMicDevices(arr);
     }
 
-    // Kept for compatibility with older callers/tests. Desktop helper paths publish structured
-    // entries; Android legitimately uses the Unity microphone name as its selection identifier.
     public static void SetMicDeviceNamesFromSidecar(IReadOnlyList<string> names)
         => SetMicDevicesFromSidecar(ToNameBasedDevices(names));
 
@@ -1487,7 +1485,9 @@ public class VoiceChatLocalSettings
             {
                 new(string.Empty, "Default", true),
             };
-#if ANDROID && !STARLIGHT
+#if STARLIGHT
+            AndroidMicrophone.RefreshInputs(mics);
+#elif ANDROID
             try
             {
                 if (Application.HasUserAuthorization(UserAuthorization.Microphone))

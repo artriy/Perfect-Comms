@@ -21,10 +21,43 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
         NativeCapture.HasRecordAudioPermission,
         NativeCapture.RequestRecordAudioPermission);
     private static long _nextCaptureOwner;
+    private static AndroidMicInputs _inputs = new([]);
+    private static AndroidMicrophone? _current;
+    private string _preference = string.Empty;
 
-    private sealed class CaptureRun
+    internal static bool ShowInputPicker => _inputs.ShowPicker(VoiceSettings.Instance?.MicrophoneDevice ?? string.Empty);
+
+    internal static void RefreshInputs(System.Collections.Generic.List<VoiceDeviceInfo> devices)
+    {
+        var inputs = AndroidDeviceMicrophone.EnumerateInputs() ?? [];
+        if (!_inputs.Matches(inputs)) _inputs = new AndroidMicInputs(inputs);
+        _inputs.AddDevices(devices);
+    }
+
+    internal static string InputStatus
+    {
+        get
+        {
+            var microphone = _current;
+            if (microphone == null) return "Test your mic to check the active input.";
+            if (microphone.InputFailure is { } failure) return failure;
+            var run = microphone._run;
+            if (run?.Recording != true) return "Checking microphone...";
+            return _inputs.Using(run.RouteId, run.RouteType);
+        }
+    }
+
+    internal string? InputFailure => !_inputs.Resolve(_preference).Available
+        ? "Mic unavailable. Reconnect it or select Default."
+        : _run?.Rejection;
+
+    private sealed class CaptureRun(AndroidMicInputs.Route preferred)
     {
         internal readonly long Owner = Interlocked.Increment(ref _nextCaptureOwner);
+        internal readonly AndroidMicInputs.Route Preferred = preferred;
+        internal volatile int RouteId;
+        internal volatile string? Rejection;
+        internal AndroidCaptureEffects Effects;
         internal volatile bool Recording;
         internal volatile bool Finished;
         internal volatile bool RouteChanged;
@@ -44,7 +77,7 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
     private long _nextPermissionCheck;
     private int _revision;
     internal AndroidCaptureEffects RequestedEffects { get; init; }
-    internal AndroidCaptureEffects ActiveEffects => _run is { Recording: true, Device: true } ? RequestedEffects : default;
+    internal AndroidCaptureEffects ActiveEffects => _run is { Recording: true } run ? run.Effects : default;
     internal string Backend => _run is { Recording: true } run ? run.Device ? "AudioRecord" : "starlight" : "off";
     internal int SourceRate => _run?.Rate ?? 0;
     internal int RouteType => _run?.RouteType ?? 0;
@@ -64,6 +97,9 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
     {
         Stop();
         if (!Permission.IsGranted) return false;
+        _preference = deviceName;
+        if (_preference.Length != 0) VoiceChatLocalSettings.MaybeRefreshDeviceLists(resolveSavedIndices: false);
+        _current = this;
         _captureRequested = true;
         _retryLeaseWhenUnavailable = retryLeaseWhenUnavailable;
         _nextPermissionCheck = Environment.TickCount64 + 500;
@@ -77,14 +113,19 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
             _nextRecoveryMs = AndroidEnginePcmSpeaker.ReplayUntil;
             return false;
         }
-        var run = new CaptureRun();
+        var preferred = _inputs.Resolve(_preference);
+        if (!preferred.Available) return false;
+        var run = new CaptureRun(preferred);
         LeaseUnavailable = !CaptureLease.TryAcquire(run.Owner);
         if (LeaseUnavailable)
         {
             if (_retryLeaseWhenUnavailable)
                 ScheduleRecovery(Environment.TickCount64, "capture lease unavailable");
             else
+            {
+                Interlocked.CompareExchange(ref _current, null, this);
                 _captureRequested = false;
+            }
             return false;
         }
         _run = run;
@@ -97,13 +138,14 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
         {
             CaptureLease.Release(run.Owner);
             _run = null;
-            _captureRequested = false;
+            Stop();
             throw;
         }
     }
 
     public void Stop()
     {
+        Interlocked.CompareExchange(ref _current, null, this);
         _run = null;
         _captureRequested = false;
         _nextRecoveryMs = 0;
@@ -126,6 +168,17 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
             _nextPermissionCheck = now + 500;
         }
         var run = _run;
+        if (_preference.Length != 0)
+        {
+            VoiceChatLocalSettings.MaybeRefreshDeviceLists(resolveSavedIndices: false);
+            var preferred = _inputs.Resolve(_preference);
+            if (run != null && run.Preferred != preferred)
+            {
+                run.RouteChanged = true;
+                return;
+            }
+            if (!preferred.Available || run?.Rejection != null) return;
+        }
         if (run != null)
         {
             if (run.Recording) _recoveryAttempt = 0;
@@ -147,7 +200,7 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
             try
             {
                 using var device = new AndroidDeviceMicrophone();
-                device.Start(RequestedEffects);
+                device.Start(RequestedEffects, run.Preferred.Id);
                 ReadLoop(run, device, device.SampleRate);
                 return;
             }
@@ -156,6 +209,12 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
                 run.Recording = false;
                 run.Failure = ex.GetType().Name;
                 if (_run != run || run.RouteChanged) return;
+                if (run.Preferred.Id != 0)
+                {
+                    if (run.LastAdvance == 0 && _recoveryAttempt >= 2)
+                        run.Rejection = "Mic paused: could not open this input. Try Default.";
+                    return;
+                }
             }
 
             try
@@ -185,8 +244,11 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
         long interruptedAt = run.LastAdvance != 0 ? run.LastAdvance : _interruptedAt;
         long lastProgress = Environment.TickCount64;
         long nextHealthCheck = lastProgress + 250;
+        long routeDeadline = lastProgress + StallTimeoutMs;
         run.Rate = rate;
         run.Device = device != null;
+        run.Effects = device?.ActiveEffects ?? default;
+        run.RouteId = 0;
         run.RouteType = 0;
         Interlocked.Increment(ref _revision);
         while (_run == run)
@@ -201,8 +263,9 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
             if (_run != run) return;
             if (device != null)
             {
+                run.RouteId = device.RouteId;
                 run.RouteType = device.RouteType;
-                if (device.RouteChanged)
+                if (device.RouteChanged || run.RouteChanged)
                 {
                     run.RouteChanged = true;
                     return;
@@ -216,6 +279,21 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
                 continue;
             }
 
+            if (!run.Preferred.Accepts(run.RouteId, run.RouteType))
+            {
+                if (run.Recording)
+                {
+                    run.RouteChanged = true;
+                    return;
+                }
+                lastProgress = now;
+                if (now >= routeDeadline)
+                {
+                    run.Rejection = AndroidMicInputs.Rejection(run.RouteType);
+                    return;
+                }
+                continue;
+            }
             long ticks = Stopwatch.GetTimestamp();
             if (interruptedAt != 0)
             {
@@ -256,7 +334,7 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
 
     public void Dispose() => Stop();
 
-    public static string[] GetDeviceNames() => Array.Empty<string>();
+    public static string[] GetDeviceNames() => VoiceChatLocalSettings.MicDeviceNames;
 
     internal static bool ShouldAttemptRecovery(
         bool requested,

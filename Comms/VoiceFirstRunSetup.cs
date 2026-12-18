@@ -219,6 +219,18 @@ internal static partial class VoiceFirstRunSetup
             !_completed && _page == HudPage && _draft?.HideSpeakingBar != true ? 1f : 0f,
             dt / 0.28f);
 
+#if STARLIGHT
+        if (!_completed && (_page == AudioPage || _page == ReadyPage))
+        {
+            VoiceChatLocalSettings.MaybeRefreshDeviceLists(resolveSavedIndices: false);
+            if (_micListVersion != VoiceChatLocalSettings.MicDeviceListVersion ||
+                _builtInputPicker != ShowInputPicker)
+            {
+                InvalidateInputTest();
+                BuildPage();
+            }
+        }
+#endif
         // Keep local audio cleanup and Android tone completion running even while the close
         // confirmation owns input.
         _audioPreview?.Tick();
@@ -318,6 +330,11 @@ internal static partial class VoiceFirstRunSetup
         _outputStatus = null;
 #if ANDROID
         _micModeHelpText = null;
+#endif
+#if STARLIGHT
+        _inputStatus = null;
+        _micListVersion = VoiceChatLocalSettings.MicDeviceListVersion;
+        _builtInputPicker = ShowInputPicker;
 #endif
         _hudDescriptionText = null;
         _micLevelMeter = null;
@@ -899,6 +916,13 @@ internal static partial class VoiceFirstRunSetup
         VoiceChatLocalSettings.MaybeRefreshDeviceLists(resolveSavedIndices: false);
 #endif
         _audioPreview.RefreshMicrophoneSettings(_draft);
+#if STARLIGHT
+        if (_inputStatus != null)
+        {
+            string input = AndroidMicrophone.InputStatus;
+            if (_inputStatus.text != input) _inputStatus.text = input;
+        }
+#endif
         _micLevelMeter?.SetLevel(_audioPreview.LiveLevel, _audioPreview.IsListening);
         _micLevelMeter?.Tick(dt, _audioPreview.IsMicrophoneTestActive);
         if (_audioPreview.MicrophoneSignalDetected)
@@ -1055,7 +1079,11 @@ internal static partial class VoiceFirstRunSetup
             for (int i = 0; i < Rows.Count; i++)
             {
                 if (Rows[i] is VoiceUiKit.StepperRow && _audioPreview?.IsSpeakerTestBusy == true) continue;
+#if STARLIGHT
+                Rows[i].Press();
+#else
                 Rows[i].OnMouseDown();
+#endif
             }
         }
         else
@@ -1321,7 +1349,7 @@ internal static partial class VoiceFirstRunSetup
     private static string? SetupValidationIssue()
     {
         if (_draft == null) return "Setup is still loading.";
-#if !ANDROID
+#if !ANDROID || STARLIGHT
         if (_draft.MicrophoneSelectionChanged &&
             !string.IsNullOrEmpty(_draft.MicrophoneDevice) && _draft.MicrophoneIndex() < 0)
             return "The selected microphone is no longer available. Return to Audio and choose another device or Default.";

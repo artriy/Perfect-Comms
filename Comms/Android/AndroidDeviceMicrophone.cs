@@ -21,6 +21,8 @@ internal sealed unsafe class AndroidDeviceMicrophone : IDisposable
     private const int Mono = 16;
     private const int Pcm16 = 2;
     private const int NonBlocking = 1;
+    private const int Inputs = 1;
+    private const int Outputs = 2;
     private nint _thread;
     private bool _attached;
     private bool _localFrame;
@@ -29,17 +31,19 @@ internal sealed unsafe class AndroidDeviceMicrophone : IDisposable
     private nint _buffer;
     private short* _samples;
     private bool _started;
-    private int _route;
+    private int _preferredInputId;
+    private int _lastKnownRouteId;
     private long _nextRoutePoll;
-    private AndroidCaptureEffects _requested;
 
     internal int SampleRate { get; private set; }
+    internal int RouteId { get; private set; }
     internal int RouteType { get; private set; }
     internal bool RouteChanged { get; private set; }
+    internal AndroidCaptureEffects ActiveEffects { get; private set; }
 
-    internal void Start(AndroidCaptureEffects requested)
+    internal void Start(AndroidCaptureEffects requested, int preferredInputId)
     {
-        _requested = requested;
+        _preferredInputId = preferredInputId;
         _thread = Require(IL2CPP.il2cpp_thread_attach(IL2CPP.il2cpp_domain_get()), checkJava: false);
         _attached = Jni.AttachCurrentThread() == 0;
         if (!_attached) throw new InvalidOperationException("JVM attach failed");
@@ -77,6 +81,7 @@ internal sealed unsafe class AndroidDeviceMicrophone : IDisposable
             Release(ref _record, _release);
         }
         if (_record == 0) throw new InvalidOperationException("AudioRecord unavailable");
+        if (preferredInputId > 0) PreferInput(recorder);
         SampleRate = Int(_record, Method(recorder, "getSampleRate", "()I"));
         if (SampleRate is < 8_000 or > 96_000) throw new InvalidOperationException("Invalid input rate");
         int session = Int(_record, Method(recorder, "getAudioSessionId", "()I"));
@@ -85,9 +90,10 @@ internal sealed unsafe class AndroidDeviceMicrophone : IDisposable
         _releaseEffect = Method(effect, "release", "()V");
         _getEnabled = Method(effect, "getEnabled", "()Z");
         nint enable = Method(effect, "setEnabled", "(Z)I");
-        Configure(ref _echo, "AcousticEchoCanceler", session, enable, requested.Echo);
-        Configure(ref _noise, "NoiseSuppressor", session, enable, requested.Noise);
-        Configure(ref _gain, "AutomaticGainControl", session, enable, requested.Gain);
+        ActiveEffects = new(
+            Configure(ref _echo, "AcousticEchoCanceler", session, enable, requested.Echo),
+            Configure(ref _noise, "NoiseSuppressor", session, enable, requested.Noise),
+            Configure(ref _gain, "AutomaticGainControl", session, enable, requested.Gain));
 
         nint buffer = Require(Jni.FindClass("java/nio/ByteBuffer"));
         nint allocate = Require(Jni.GetStaticMethodID(buffer, "allocateDirect", "(I)Ljava/nio/ByteBuffer;"));
@@ -101,22 +107,55 @@ internal sealed unsafe class AndroidDeviceMicrophone : IDisposable
             throw new InvalidOperationException("AudioRecord did not start");
     }
 
-    private void Configure(ref nint effect, string name, int session, nint enable, bool requested)
+    private void PreferInput(nint recorder)
     {
-        string path = "android/media/audiofx/" + name;
-        nint type = Require(Jni.FindClass(path));
-        nint available = Require(Jni.GetStaticMethodID(type, "isAvailable", "()Z"));
-        bool supported = Jni.CallStaticBooleanMethodUnsafe(type, available, null);
-        CheckJava();
-        if (!supported && !requested) return;
-        if (!supported) throw new NotSupportedException(name);
-        nint create = Require(Jni.GetStaticMethodID(type, "create", "(I)L" + path + ";"));
-        jvalue arg = new() { i = session };
-        effect = Require(Jni.CallStaticObjectMethodUnsafe(type, create, &arg));
-        arg.z = requested;
-        int status = Jni.CallIntMethodUnsafe(effect, enable, &arg);
-        CheckJava();
-        if (status != 0 || Enabled(effect) != requested) throw new NotSupportedException(name);
+        if (!PushDeviceFrame()) throw new InvalidOperationException("No input device frame");
+        try
+        {
+            var inputs = GetDevices(Inputs);
+            for (int i = 0; i < inputs.Count; i++)
+            {
+                nint device = Require(Jni.GetObjectArrayElement(inputs.Array, i));
+                if (Int(device, _deviceId) == _preferredInputId)
+                {
+                    nint prefer = Method(recorder, "setPreferredDevice", "(Landroid/media/AudioDeviceInfo;)Z");
+                    jvalue arg = new() { l = device };
+                    Jni.CallBooleanMethodUnsafe(_record, prefer, &arg);
+                    CheckJava();
+                    return;
+                }
+                Jni.DeleteLocalRef(device);
+            }
+        }
+        finally { Jni.PopLocalFrame(0); }
+        throw new InvalidOperationException("Selected microphone disconnected");
+    }
+
+    private bool Configure(ref nint effect, string name, int session, nint enable, bool requested)
+    {
+        try
+        {
+            string path = "android/media/audiofx/" + name;
+            nint type = Require(Jni.FindClass(path));
+            nint available = Require(Jni.GetStaticMethodID(type, "isAvailable", "()Z"));
+            bool supported = Jni.CallStaticBooleanMethodUnsafe(type, available, null);
+            CheckJava();
+            if (!supported) return false;
+            nint create = Require(Jni.GetStaticMethodID(type, "create", "(I)L" + path + ";"));
+            jvalue arg = new() { i = session };
+            effect = Require(Jni.CallStaticObjectMethodUnsafe(type, create, &arg));
+            arg.z = requested;
+            Jni.CallIntMethodUnsafe(effect, enable, &arg);
+            Jni.ExceptionClear();
+            bool active = Enabled(effect);
+            if (active && !requested) throw new NotSupportedException(name);
+            return active;
+        }
+        catch (InvalidOperationException) when (requested)
+        {
+            Release(ref effect, _releaseEffect);
+            return false;
+        }
     }
 
     private bool Enabled(nint effect)
@@ -133,18 +172,12 @@ internal sealed unsafe class AndroidDeviceMicrophone : IDisposable
         if (now >= _nextRoutePoll)
         {
             _nextRoutePoll = now + 250;
-            nint device = Jni.CallObjectMethodUnsafe(_record, _routedDevice, null);
-            CheckJava();
-            if (device != 0)
+            if (_preferredInputId == 0)
             {
-                int id = Int(device, _deviceId);
-                RouteType = Int(device, _deviceType);
-                Jni.DeleteLocalRef(device);
-                RouteChanged = _route != 0 && id != _route;
-                _route = id;
+                UpdateRoute();
                 if (RouteChanged) return 0;
             }
-            if (_requested != new AndroidCaptureEffects(Enabled(_echo), Enabled(_noise), Enabled(_gain)))
+            if (ActiveEffects != new AndroidCaptureEffects(Enabled(_echo), Enabled(_noise), Enabled(_gain)))
                 throw new InvalidOperationException("Capture effects changed");
         }
         jvalue* args = stackalloc jvalue[3];
@@ -155,41 +188,97 @@ internal sealed unsafe class AndroidDeviceMicrophone : IDisposable
         CheckJava();
         if ((uint)bytes > args[1].i || (bytes & 1) != 0) throw new InvalidOperationException("AudioRecord read failed");
         int count = bytes / sizeof(short);
+        if (count > 0 && _preferredInputId > 0)
+        {
+            UpdateRoute();
+            if (RouteChanged) return 0;
+        }
         for (int i = 0; i < count; i++) destination[i] = _samples[i] * (1f / 32768);
         return count;
+    }
+
+    private void UpdateRoute()
+    {
+        nint device = Jni.CallObjectMethodUnsafe(_record, _routedDevice, null);
+        CheckJava();
+        int id = 0, type = 0;
+        if (device != 0)
+        {
+            try
+            {
+                id = Int(device, _deviceId);
+                type = id == RouteId ? RouteType : Int(device, _deviceType);
+            }
+            finally { Jni.DeleteLocalRef(device); }
+        }
+        RouteChanged = _preferredInputId > 0
+            ? RouteId == _preferredInputId && id != RouteId
+            : id != 0 && _lastKnownRouteId != 0 && id != _lastKnownRouteId;
+        if (id != 0) _lastKnownRouteId = id;
+        RouteId = id;
+        RouteType = type;
+    }
+
+    internal static AndroidMicInput[]? EnumerateInputs()
+    {
+        if (!PushDeviceFrame()) return null;
+        try
+        {
+            nint recorder = Require(Jni.FindClass("android/media/AudioRecord"));
+            Method(recorder, "setPreferredDevice", "(Landroid/media/AudioDeviceInfo;)Z");
+            Method(recorder, "getRoutedDevice", "()Landroid/media/AudioDeviceInfo;");
+            var inputs = GetDevices(Inputs);
+            nint info = Require(Jni.FindClass("android/media/AudioDeviceInfo"));
+            nint getId = Method(info, "getId", "()I");
+            nint getType = Method(info, "getType", "()I");
+            nint getProduct = Method(info, "getProductName", "()Ljava/lang/CharSequence;");
+            nint toString = Method(Require(Jni.FindClass("java/lang/Object")), "toString", "()Ljava/lang/String;");
+            var microphones = new AndroidMicInput[inputs.Count];
+            for (int i = 0; i < inputs.Count; i++)
+            {
+                nint device = Require(Jni.GetObjectArrayElement(inputs.Array, i));
+                microphones[i] = new(Int(device, getId), Int(device, getType), ProductName(device, getProduct, toString));
+                Jni.DeleteLocalRef(device);
+            }
+            return microphones;
+        }
+        catch (InvalidOperationException) { return null; }
+        finally { Jni.PopLocalFrame(0); }
+    }
+
+    private static string ProductName(nint device, nint getProduct, nint toString)
+    {
+        nint name = Jni.CallObjectMethodUnsafe(device, getProduct, null);
+        CheckJava();
+        if (name == 0) return string.Empty;
+        string product = Jni.CallStringMethodUnsafe(name, toString, null) ?? string.Empty;
+        CheckJava();
+        Jni.DeleteLocalRef(name);
+        char[]? sanitized = null;
+        for (int i = 0; i < product.Length; i++)
+        {
+            char c = product[i];
+            if (char.IsControl(c) || c is '<' or '>' or >= '\u2028' and <= '\u202e' or >= '\u2066' and <= '\u2069')
+                (sanitized ??= product.ToCharArray())[i] = ' ';
+        }
+        return (sanitized == null ? product : new string(sanitized)).Trim();
     }
 
     internal static int OutputRoute(out int route)
     {
         route = 0;
-        if (Jni.PushLocalFrame(16) != 0)
-        {
-            Jni.ExceptionClear();
-            return 0;
-        }
+        if (!PushDeviceFrame()) return 0;
         try
         {
-            nint player = Require(Jni.FindClass("com/unity3d/player/UnityPlayer"));
-            nint field = Require(Jni.GetStaticFieldID(player, "currentActivity", "Landroid/app/Activity;"));
-            nint activity = Require(Jni.GetStaticObjectField(player, field));
-            nint context = Require(Jni.GetObjectClass(activity));
-            nint service = Method(context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
-            jvalue arg = new() { l = Require(Jni.NewStringUTF("audio")) };
-            nint manager = Require(Jni.CallObjectMethodUnsafe(activity, service, &arg));
-            nint type = Require(Jni.GetObjectClass(manager));
-            nint devices = Method(type, "getDevices", "(I)[Landroid/media/AudioDeviceInfo;");
-            arg.i = 2;
-            nint outputs = Require(Jni.CallObjectMethodUnsafe(manager, devices, &arg));
+            var outputs = GetDevices(Outputs);
             nint info = Require(Jni.FindClass("android/media/AudioDeviceInfo"));
             nint getType = Method(info, "getType", "()I");
             nint getId = Method(info, "getId", "()I");
             int mask = 0;
             int endpoints = 0;
-            int length = Jni.GetArrayLength(outputs);
-            CheckJava();
-            for (int i = 0; i < length; i++)
+            for (int i = 0; i < outputs.Count; i++)
             {
-                nint device = Require(Jni.GetObjectArrayElement(outputs, i));
+                nint device = Require(Jni.GetObjectArrayElement(outputs.Array, i));
                 mask |= 1 << Math.Min(30, Int(device, getType));
                 endpoints = unchecked(endpoints * 31 + Int(device, getId));
                 Jni.DeleteLocalRef(device);
@@ -200,8 +289,8 @@ internal sealed unsafe class AndroidDeviceMicrophone : IDisposable
             CheckJava();
             if (sdk >= 31)
             {
-                nint current = Method(type, "getCommunicationDevice", "()Landroid/media/AudioDeviceInfo;");
-                nint device = Jni.CallObjectMethodUnsafe(manager, current, null);
+                nint current = Method(outputs.ManagerType, "getCommunicationDevice", "()Landroid/media/AudioDeviceInfo;");
+                nint device = Jni.CallObjectMethodUnsafe(outputs.Manager, current, null);
                 CheckJava();
                 if (device != 0) endpoints = unchecked(endpoints * 31 + Int(device, getId));
             }
@@ -210,6 +299,48 @@ internal sealed unsafe class AndroidDeviceMicrophone : IDisposable
         }
         catch (InvalidOperationException) { return 0; }
         finally { Jni.PopLocalFrame(0); }
+    }
+
+    private static bool PushDeviceFrame()
+    {
+        if (Jni.PushLocalFrame(24) == 0) return true;
+        Jni.ExceptionClear();
+        return false;
+    }
+
+    private static (nint Array, int Count, nint Manager, nint ManagerType) GetDevices(int direction)
+    {
+        nint player = UnityPlayerClass();
+        nint field = Require(Jni.GetStaticFieldID(player, "currentActivity", "Landroid/app/Activity;"));
+        nint activity = Require(Jni.GetStaticObjectField(player, field));
+        nint context = Require(Jni.GetObjectClass(activity));
+        nint service = Method(context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+        jvalue arg = new() { l = Require(Jni.NewStringUTF("audio")) };
+        nint manager = Require(Jni.CallObjectMethodUnsafe(activity, service, &arg));
+        nint type = Require(Jni.GetObjectClass(manager));
+        nint devices = Method(type, "getDevices", "(I)[Landroid/media/AudioDeviceInfo;");
+        arg.i = direction;
+        nint array = Require(Jni.CallObjectMethodUnsafe(manager, devices, &arg));
+        int count = Jni.GetArrayLength(array);
+        CheckJava();
+        return (array, count, manager, type);
+    }
+
+    private static nint UnityPlayerClass()
+    {
+        nint player = Jni.FindClass("com/unity3d/player/UnityPlayer");
+        if (player != 0) return player;
+        Jni.ExceptionClear();
+        nint looper = Require(Jni.FindClass("android/os/Looper"));
+        nint getMain = Require(Jni.GetStaticMethodID(looper, "getMainLooper", "()Landroid/os/Looper;"));
+        nint main = Require(Jni.CallStaticObjectMethodUnsafe(looper, getMain, null));
+        nint getThread = Method(looper, "getThread", "()Ljava/lang/Thread;");
+        nint thread = Require(Jni.CallObjectMethodUnsafe(main, getThread, null));
+        nint getLoader = Method(Require(Jni.GetObjectClass(thread)), "getContextClassLoader", "()Ljava/lang/ClassLoader;");
+        nint loader = Require(Jni.CallObjectMethodUnsafe(thread, getLoader, null));
+        nint loadClass = Method(Require(Jni.GetObjectClass(loader)), "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+        jvalue arg = new() { l = Require(Jni.NewStringUTF("com.unity3d.player.UnityPlayer")) };
+        return Require(Jni.CallObjectMethodUnsafe(loader, loadClass, &arg));
     }
 
     private static nint Method(nint type, string name, string signature)

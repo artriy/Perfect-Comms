@@ -13,10 +13,10 @@ internal sealed class AndroidMicrophoneMonitor
     internal Test? Current => _current;
     internal bool Recording => _current?.Recording == true;
 
-    internal Test Begin(float gain)
+    internal Test Begin(float gain, bool replay = true)
     {
         Cancel();
-        return _current = new Test(gain);
+        return _current = new Test(gain, replay);
     }
 
     internal void Cancel()
@@ -28,14 +28,21 @@ internal sealed class AndroidMicrophoneMonitor
     internal sealed class Test
     {
         private const int Capture = 0, Replay = 1, Drain = 2, Complete = 3, Cancelled = 4;
-        private readonly float[] _samples = new float[RecordingSamples];
+        private readonly float[] _samples;
         private int _state;
         private int _written;
         private int _played;
         private long _drainUntil;
         private volatile float _gain;
 
-        internal Test(float gain) => SetGain(gain);
+        internal Test(float gain, bool replay)
+        {
+            _samples = replay ? new float[RecordingSamples] : Array.Empty<float>();
+            SetGain(gain);
+        }
+
+        private string? _failure;
+        internal bool MeterOnly => _samples.Length == 0;
         internal bool Recording => Volatile.Read(ref _state) == Capture;
         internal bool Playing => Volatile.Read(ref _state) is Replay or Drain;
         internal bool Completed => Volatile.Read(ref _state) == Complete;
@@ -43,10 +50,10 @@ internal sealed class AndroidMicrophoneMonitor
         internal long DrainUntil => Volatile.Read(ref _drainUntil);
         internal string Status => Volatile.Read(ref _state) switch
         {
-            Capture => "Recording for 3 seconds...",
+            Capture => MeterOnly ? "Listening - speak normally" : "Recording for 3 seconds...",
             Replay or Drain => "Playing your recording...",
             Complete => "Microphone test complete",
-            _ => "Microphone test stopped"
+            _ => _failure ?? "Microphone test stopped"
         };
 
         internal void SetGain(float gain)
@@ -54,7 +61,7 @@ internal sealed class AndroidMicrophoneMonitor
 
         internal void Write(ReadOnlySpan<float> mono)
         {
-            if (!Recording) return;
+            if (!Recording || MeterOnly) return;
             int count = Math.Min(mono.Length, RecordingSamples - _written);
             var destination = _samples.AsSpan(_written, count);
             mono[..count].CopyTo(destination);
@@ -85,6 +92,12 @@ internal sealed class AndroidMicrophoneMonitor
         {
             if (Volatile.Read(ref _state) == Drain && now >= DrainUntil)
                 Interlocked.CompareExchange(ref _state, Complete, Drain);
+        }
+
+        internal void Fail(string reason)
+        {
+            _failure = reason;
+            Cancel();
         }
 
         internal void Cancel()
