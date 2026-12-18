@@ -694,7 +694,11 @@ public static class VoiceSettingsPanel
                 i => DeviceName(VoiceChatLocalSettings.MicDeviceNames, i),
                 fullWidthValue: true)
                 .Build(pane, "Microphone", paneW, y, DeviceRowH,
+#if STARLIGHT
+                    "Try Built-in mic to use your phone while wearing a headset. If Android cannot use that mic, select Default to resume voice.")
+#else
                     SettingHelp(s.MicrophoneDeviceIndex))
+#endif
                 .WithReset(s.MicrophoneDeviceIndex, device => SetMicrophoneDeviceIndex(s, (int)device))
         });
     }

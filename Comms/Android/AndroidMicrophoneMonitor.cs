@@ -34,6 +34,7 @@ internal sealed class AndroidMicrophoneMonitor
         private int _played;
         private long _drainUntil;
         private volatile float _gain;
+        private string? _failure;
 
         internal Test(float gain, bool replay)
         {
@@ -41,7 +42,6 @@ internal sealed class AndroidMicrophoneMonitor
             SetGain(gain);
         }
 
-        private string? _failure;
         internal bool MeterOnly => _samples.Length == 0;
         internal bool Recording => Volatile.Read(ref _state) == Capture;
         internal bool Playing => Volatile.Read(ref _state) is Replay or Drain;

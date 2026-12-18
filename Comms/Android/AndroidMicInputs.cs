@@ -10,6 +10,7 @@ internal readonly record struct AndroidMicInput(int Id, int Type, string Product
 internal sealed class AndroidMicInputs
 {
     private const int BuiltIn = 15;
+
     internal readonly record struct Route(int Id, int Type)
     {
         internal bool Available => Id >= 0;

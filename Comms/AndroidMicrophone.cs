@@ -51,9 +51,10 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
         ? "Mic unavailable. Reconnect it or select Default."
         : _run?.Rejection;
 
-    private sealed class CaptureRun(AndroidMicInputs.Route preferred)
+    private sealed class CaptureRun(AndroidMicInputs inputs, AndroidMicInputs.Route preferred)
     {
         internal readonly long Owner = Interlocked.Increment(ref _nextCaptureOwner);
+        internal readonly AndroidMicInputs Inputs = inputs;
         internal readonly AndroidMicInputs.Route Preferred = preferred;
         internal volatile int RouteId;
         internal volatile string? Rejection;
@@ -115,7 +116,7 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
         }
         var preferred = _inputs.Resolve(_preference);
         if (!preferred.Available) return false;
-        var run = new CaptureRun(preferred);
+        var run = new CaptureRun(_inputs, preferred);
         LeaseUnavailable = !CaptureLease.TryAcquire(run.Owner);
         if (LeaseUnavailable)
         {
@@ -172,12 +173,17 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
         {
             VoiceChatLocalSettings.MaybeRefreshDeviceLists(resolveSavedIndices: false);
             var preferred = _inputs.Resolve(_preference);
-            if (run != null && run.Preferred != preferred)
+            if (run != null && (run.Preferred != preferred || (run.Rejection != null && run.Inputs != _inputs)))
             {
                 run.RouteChanged = true;
                 return;
             }
             if (!preferred.Available || run?.Rejection != null) return;
+            if (run is { Finished: true, RouteChanged: false, LastAdvance: 0 } && _recoveryAttempt >= 2)
+            {
+                run.Rejection = "Mic paused: could not open this input. Try Default.";
+                return;
+            }
         }
         if (run != null)
         {
@@ -208,13 +214,7 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
             {
                 run.Recording = false;
                 run.Failure = ex.GetType().Name;
-                if (_run != run || run.RouteChanged) return;
-                if (run.Preferred.Id != 0)
-                {
-                    if (run.LastAdvance == 0 && _recoveryAttempt >= 2)
-                        run.Rejection = "Mic paused: could not open this input. Try Default.";
-                    return;
-                }
+                if (_run != run || run.RouteChanged || run.Preferred.Id != 0) return;
             }
 
             try

@@ -919,7 +919,11 @@ internal static partial class VoiceFirstRunSetup
 #if STARLIGHT
         if (_inputStatus != null)
         {
-            string input = AndroidMicrophone.InputStatus;
+            string input = _draft.MicrophoneIndex() < 0
+                ? "Reconnect the mic or choose Default."
+                : _draft.MicrophoneSelectionChanged && !_audioPreview.IsMicrophoneTestActive
+                    ? "Test to check the selected mic."
+                    : AndroidMicrophone.InputStatus;
             if (_inputStatus.text != input) _inputStatus.text = input;
         }
 #endif
