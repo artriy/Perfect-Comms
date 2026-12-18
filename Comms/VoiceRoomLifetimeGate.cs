@@ -81,7 +81,8 @@ internal static class VoiceRoomLifetimeGate
         int retainedSnapshotGameId,
         VoiceGamePhase? retainedPhase,
         bool explicitDisconnectLatched,
-        bool retainedSessionConfirmed)
+        bool retainedSessionConfirmed,
+        bool continuingEndGameLobby = false)
     {
         if (currentGameId != 0)
             return currentGameId;
@@ -89,7 +90,8 @@ internal static class VoiceRoomLifetimeGate
         return !explicitDisconnectLatched
                && retainedSessionConfirmed
                && retainedSnapshotGameId != 0
-               && retainedPhase == VoiceGamePhase.EndGame
+               && (retainedPhase == VoiceGamePhase.EndGame ||
+                   continuingEndGameLobby && retainedPhase == VoiceGamePhase.Lobby)
             ? retainedSnapshotGameId
             : 0;
     }

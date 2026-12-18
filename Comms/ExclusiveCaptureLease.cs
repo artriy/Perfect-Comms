@@ -12,6 +12,11 @@ internal sealed class ExclusiveCaptureLease
     private readonly object _sync = new();
     private long _owner;
 
+    internal bool IsHeld
+    {
+        get { lock (_sync) return _owner != 0; }
+    }
+
     internal bool TryAcquire(long owner)
     {
         if (owner <= 0) throw new ArgumentOutOfRangeException(nameof(owner));

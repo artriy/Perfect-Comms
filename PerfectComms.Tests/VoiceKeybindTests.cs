@@ -17,6 +17,52 @@ public sealed class VoiceKeybindTests
     }
 
     [Fact]
+    public void FailedSetupSaveRestoresJoinDefaultsWithoutReopeningLiveAudio()
+    {
+        WithTemporaryConfig((config, path) =>
+        {
+            config.SaveOnConfigSet = false;
+            VoiceChatKeybinds.Initialize(config);
+            float softness = VoiceAudioOcclusion.ProximitySoftness01;
+            bool muted = VoiceChatHudState.IsMuted;
+            bool deafened = VoiceChatHudState.IsSpeakerMuted;
+            VoiceChatLocalSettings? settings = null;
+            try
+            {
+                settings = new VoiceChatLocalSettings(config);
+                settings.StartMuted.Value = settings.StartDeafened.Value = true;
+                VoiceChatHudState.ApplySessionPreferences(settings);
+                settings.StartMuted.Value = settings.StartDeafened.Value = false;
+                settings.WireRuntimeHandlers();
+                var draft = FirstRunSetupDraft.CaptureExisting(settings);
+                draft.StartMuted = draft.StartDeafened = true;
+                if (File.Exists(path)) File.Move(path, path + ".original");
+                Directory.CreateDirectory(path);
+
+                var error = Record.Exception(() => settings.CommitFirstRunSetup(draft));
+                Assert.True(error is IOException or UnauthorizedAccessException, error?.ToString());
+                Assert.False(settings.StartMuted.Value);
+                Assert.False(settings.StartDeafened.Value);
+                Assert.True(VoiceChatHudState.IsMuted);
+                Assert.True(VoiceChatHudState.IsSpeakerMuted);
+                VoiceChatHudState.ApplySessionPreferences(settings);
+                Assert.False(VoiceChatHudState.IsMuted);
+                Assert.False(VoiceChatHudState.IsSpeakerMuted);
+            }
+            finally
+            {
+                VoiceAudioOcclusion.ProximitySoftness01 = softness;
+                if (settings != null)
+                {
+                    settings.StartMuted.Value = muted;
+                    settings.StartDeafened.Value = deafened;
+                    VoiceChatHudState.ApplySessionPreferences(settings);
+                }
+            }
+        });
+    }
+
+    [Fact]
     public void ResetRestoresClearedAndModifiedShortcutsWithoutUndoingMigration()
     {
         WithTemporaryConfig((config, path) =>

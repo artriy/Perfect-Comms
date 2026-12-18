@@ -65,7 +65,7 @@ Ghost listening grants no replies to the living and no Team Radio access, and le
 | **Team Radio** | On | Always | Private hold-to-talk channels for eligible teams and roles. |
 | **Impostor radio** | On | **Team Radio** is on | Impostor channel. |
 | **Radio in meetings** | Off | **Team Radio** is on | Channels usable in meetings. |
-| **Radio during tasks** | On | **Team Radio** and **Radio in meetings** are on | Channels usable during tasks; saved value applies while hidden. |
+| **Radio during tasks** | On | **Team Radio** and **Radio in meetings** are on | Controls whether channels are usable during tasks. With **Team Radio** on and **Radio in meetings** off, task radio stays available regardless of this saved value. |
 
 Controls: [Keybinds](/settings#keybinds-tab-desktop) on desktop, the Team Radio button on Android. Hosts can enable Vampires and Lovers in the [TOU MIRA tab](#tou-mira-tab). Other mods, such as [Endless Host Roles](/compatibility#endless-host-roles-ehr), add channels automatically without a settings tab.
 

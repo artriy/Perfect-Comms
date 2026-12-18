@@ -47,6 +47,45 @@ public sealed class PrivateRadioTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task NewlyConnectedPeerCannotReceiveCaptureFromBeforeAdmission(bool mobile)
+    {
+        using var sender = new RadioSender(mobile);
+        await sender.ConnectAsync("1");
+        float[] previous = Signal(181f, 0.7f);
+        float[] current = Signal(997f, 0.18f);
+        int half = current.Length / 2;
+        sender.Push(previous, half);
+        await sender.ConnectAsync("2");
+        sender.Push(current, half);
+        sender.Push(current[half..], half);
+        await sender.WaitForPacketsAsync("2", 1);
+        using var encoder = new ManagedOpusEncoder();
+        encoder.Configure(1f, 0f, 0f);
+        encoder.Reset();
+        var expected = new byte[ManagedOpusEncoder.MaxPacketBytes];
+        int length = encoder.Encode(current, expected, out _, out _);
+        Assert.True(sender.Packet("2", 0).AsSpan().SequenceEqual(expected.AsSpan(0, length)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RepeatingAnAdmissionPreservesTheCurrentSpeechFrame(bool mobile)
+    {
+        using var sender = new RadioSender(mobile);
+        await sender.ConnectAsync("1");
+        var frame = Signal(997f, 0.18f);
+        int half = frame.Length / 2;
+        sender.Push(frame, half);
+        sender.AddPeer("1");
+        sender.Push(frame[half..], half);
+        await sender.WaitForPacketsAsync("1", 1);
+        sender.AssertConnectionsUnchanged();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task ScopeCutoversDiscardPartialCaptureAndCodecHistory(bool mobile)
     {
         using var sender = new RadioSender(mobile);
@@ -155,6 +194,11 @@ public sealed class PrivateRadioTests
             else _engine!.PushMic(samples, count, 0);
         }
 
+        public void AddPeer(string id)
+            => Assert.True(_mobile is not null
+                ? _mobile.AddPeer(id, true, 1)
+                : _engine!.AddPeer(id, true, 1));
+
         public async Task ConnectAsync(string id)
         {
             var receiver = new Receiver();
@@ -174,9 +218,7 @@ public sealed class PrivateRadioTests
                 if (!accepted) _failures.Enqueue($"Sender rejected {id} candidate.");
             };
             Assert.True(receiver.Peer.Start(createOffer: false));
-            Assert.True(_mobile is not null
-                ? _mobile.AddPeer(id, true, 1)
-                : _engine!.AddPeer(id, true, 1));
+            AddPeer(id);
             await Task.WhenAll(receiver.Connected.Task, receiver.SenderConnected.Task).WaitAsync(
                 TimeSpan.FromSeconds(12), TestContext.Current.CancellationToken);
             Assert.Empty(_failures);

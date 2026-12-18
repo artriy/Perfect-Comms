@@ -43,6 +43,37 @@ public sealed class StarlightCaptureTests
         Assert.Equal(48_000, totalOutput);
     }
 
+    [Theory]
+    [InlineData(44_100)]
+    [InlineData(48_000)]
+    public void AdmissionRejectsInflightAndBufferedMicrophoneReadsUntilTheSourceIsDrained(int rate)
+    {
+        using var mic = new AndroidMicrophone();
+        var resampler = rate == 48_000 ? null : new StarlightCaptureResampler(rate);
+        var output = new float[8];
+        int before = mic.InputGeneration;
+        Assert.True(mic.AcceptRead(before, 3, resampler));
+        resampler?.Convert([-1f, -1f, -1f], output);
+
+        mic.DiscardPendingInput();
+        Assert.False(mic.InputIsCurrent);
+        Assert.False(mic.AcceptRead(before, 3, resampler));
+        Assert.False(mic.AcceptRead(mic.InputGeneration, 3, resampler));
+        int firstDrain = mic.InputGeneration;
+        mic.DiscardPendingInput();
+        Assert.False(mic.AcceptRead(firstDrain, 0, resampler));
+        Assert.False(mic.InputIsCurrent);
+        Assert.False(mic.AcceptRead(mic.InputGeneration, 0, resampler));
+        Assert.True(mic.InputIsCurrent);
+        Assert.True(mic.AcceptRead(mic.InputGeneration, 3, resampler));
+        if (resampler != null)
+        {
+            int count = resampler.Convert([0.25f, 0.25f, 0.25f], output);
+            Assert.Equal(3, count);
+            for (int i = 0; i < count; i++) Assert.Equal(0.25f, output[i]);
+        }
+    }
+
     [Fact]
     public void ResetDiscardsFractionalPhaseAndPriorSample()
     {
@@ -94,6 +125,24 @@ public sealed class StarlightCaptureTests
         int elapsedMs, int rate, int delivered, int expected)
     {
         Assert.Equal(expected, AndroidMicrophone.InterruptedSamples(elapsedMs, 1_000, rate, delivered));
+    }
+
+    [Theory]
+    [InlineData(true, false, true, false)]
+    [InlineData(true, true, false, true)]
+    [InlineData(false, true, false, false)]
+    public void StrongerSuppressionUsesSoftwareWithoutStackingDeviceEffects(
+        bool enabled, bool stronger, bool hardwareNoise, bool softwareNoise)
+    {
+        var requested = new AndroidCaptureEffects(true, enabled, true);
+        var device = requested.ForDevice(stronger);
+        Assert.Equal(hardwareNoise, device.RequestDeviceNoise);
+        Assert.Equal(softwareNoise, device.PreferSoftwareNoise);
+        var active = new AndroidCaptureEffects(device.Echo, device.RequestDeviceNoise, device.Gain);
+        Assert.Equal(new AndroidCaptureEffects(false, softwareNoise, false), requested.Software(active));
+        Assert.Equal(requested, requested.Software(default));
+        if (device.PreferSoftwareNoise)
+            Assert.False(requested.Software(active with { Noise = true }).Noise);
     }
 
     [Fact]

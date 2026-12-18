@@ -17,6 +17,7 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
     private const int MaxRetryDelayMs = 30_000;
     private static readonly long DeadAfterTicks = 15L * Stopwatch.Frequency;
     private static readonly ExclusiveCaptureLease CaptureLease = new();
+    internal static bool CaptureInUse => CaptureLease.IsHeld;
     internal static readonly MicrophonePermission Permission = new(
         NativeCapture.HasRecordAudioPermission,
         NativeCapture.RequestRecordAudioPermission);
@@ -77,6 +78,8 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
     private long _interruptedAt;
     private long _nextPermissionCheck;
     private int _revision;
+    private int _inputGeneration;
+    private int _drainedGeneration;
     internal AndroidCaptureEffects RequestedEffects { get; init; }
     internal AndroidCaptureEffects ActiveEffects => _run is { Recording: true } run ? run.Effects : default;
     internal string Backend => _run is { Recording: true } run ? run.Device ? "AudioRecord" : "starlight" : "off";
@@ -235,6 +238,23 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
         }
     }
 
+    internal int InputGeneration => Volatile.Read(ref _inputGeneration);
+    internal bool InputIsCurrent => _drainedGeneration == InputGeneration;
+
+    internal void DiscardPendingInput() => Interlocked.Increment(ref _inputGeneration);
+
+    internal bool AcceptRead(int generation, int count, StarlightCaptureResampler? resampler)
+    {
+        if (generation != InputGeneration) return false;
+        if (_drainedGeneration == generation) return true;
+        if (count == 0)
+        {
+            resampler?.Reset();
+            _drainedGeneration = generation;
+        }
+        return false;
+    }
+
     private void ReadLoop(CaptureRun run, AndroidDeviceMicrophone? device, int rate)
     {
         if (rate is < 8_000 or > 96_000) throw new InvalidOperationException("Invalid microphone rate");
@@ -259,6 +279,7 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
                 if (!NativeCapture.IsCaptureRunning()) throw new InvalidOperationException("Host capture stopped");
                 nextHealthCheck = now + 250;
             }
+            int generation = InputGeneration;
             int count = device != null ? device.Read(source) : NativeCapture.ReadFloat(source, source.Length);
             if (_run != run) return;
             if (device != null)
@@ -272,6 +293,11 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
                 }
             }
             if ((uint)count > source.Length) throw new InvalidOperationException("Invalid capture read");
+            if (!AcceptRead(generation, count, resampler))
+            {
+                if (count > 0) lastProgress = now;
+                continue;
+            }
             if (count == 0)
             {
                 if (now - lastProgress >= StallTimeoutMs) throw new TimeoutException("Microphone stalled");
@@ -548,6 +574,7 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
     private const int ClipSeconds = 1;     // Nebula uses 1 s looping clip
 
     private static readonly ExclusiveCaptureLease CaptureLease = new();
+    internal static bool CaptureInUse => CaptureLease.IsHeld;
     private static long _nextCaptureOwner;
     private readonly long _captureOwner = Interlocked.Increment(ref _nextCaptureOwner);
 

@@ -9,7 +9,6 @@ namespace VoiceChatPlugin.VoiceChat;
 
 internal sealed class MobileVoiceClient : IDisposable
 {
-    private const int MicFrame = SidecarProtocol.AudioSamples;
     private const int ShutdownTimeoutMs = 2_000;
     private const int InitialStartRetryMs = 500;
     private const int MaximumStartRetryMs = 30_000;
@@ -22,7 +21,6 @@ internal sealed class MobileVoiceClient : IDisposable
     private readonly object _lifecycleLock = new();
     private readonly object _micLock = new();
     private readonly object _controlLock = new();
-    private readonly float[] _micAccum = new float[MicFrame];
     private readonly List<ManagedPeerRoute> _managedRoutes = new(32);
     private readonly List<ManagedPeerNetworkStats> _networkStats = new(32);
     private readonly Dictionary<string, (int Generation, int PairChanges)> _loggedPaths = new(StringComparer.Ordinal);
@@ -35,7 +33,6 @@ internal sealed class MobileVoiceClient : IDisposable
     private int _retiredEngineDisposalCount;
     private int _retiredEngineDisposalQueued;
     private int _micActive;
-    private int _micFill;
     private int _lastDiagnosticsEnabled = -1;
 
     public event Action<string, int, string, string>? OnLocalSdp;
@@ -304,7 +301,6 @@ internal sealed class MobileVoiceClient : IDisposable
         Volatile.Write(ref _micActive, 0);
         lock (_micLock)
         {
-            ResetMicAccumulation();
             if (!TryAcquireEngine(out var engine)) return;
             try
             {
@@ -389,59 +385,22 @@ internal sealed class MobileVoiceClient : IDisposable
         lock (_micLock)
         {
             if (!TryAcquireEngine(out var engine)) return false;
-            try
-            {
-                bool configured = engine.ConfigurePrivateRadio(active, receivers, out bool changed);
-                if (changed) ResetMicAccumulation();
-                return configured;
-            }
+            try { return engine.ConfigurePrivateRadio(active, receivers); }
             finally { ReleaseEngine(); }
         }
     }
 
     public void PushMic(float[] mono, int count)
-        => PushMicInternal(mono, count, skippedBeforeCurrent: 0, gapAware: false);
+        => PushMicWithMediaGap(mono, count, 0);
 
     public void PushMicWithMediaGap(float[] mono, int count, ulong skippedBeforeCurrent)
-        => PushMicInternal(mono, count, skippedBeforeCurrent, gapAware: true);
-
-    private void PushMicInternal(
-        float[] mono,
-        int count,
-        ulong skippedBeforeCurrent,
-        bool gapAware)
     {
         if (mono == null || count <= 0 || Volatile.Read(ref _micActive) == 0) return;
         lock (_micLock)
         {
-            if (Volatile.Read(ref _micActive) == 0) return;
-            if (gapAware && _micFill != 0)
-                ResetMicAccumulation();
-
-            var offset = 0;
-            while (offset < count)
-            {
-                var take = Math.Min(MicFrame - _micFill, count - offset);
-                Array.Copy(mono, offset, _micAccum, _micFill, take);
-                _micFill += take;
-                offset += take;
-                if (_micFill != MicFrame) continue;
-
-                if (TryAcquireEngine(out var engine))
-                {
-                    try
-                    {
-                        engine.PushMic(
-                            _micAccum,
-                            MicFrame,
-                            gapAware ? skippedBeforeCurrent : 0);
-                    }
-                    finally { ReleaseEngine(); }
-                }
-
-                skippedBeforeCurrent = 0;
-                _micFill = 0;
-            }
+            if (Volatile.Read(ref _micActive) == 0 || !TryAcquireEngine(out var engine)) return;
+            try { engine.PushMic(mono, count, skippedBeforeCurrent); }
+            finally { ReleaseEngine(); }
         }
     }
 
@@ -449,7 +408,6 @@ internal sealed class MobileVoiceClient : IDisposable
     {
         lock (_micLock)
         {
-            ResetMicAccumulation();
             if (!TryAcquireEngine(out var engine)) return;
             try { engine.ResetMicInput(); }
             finally { ReleaseEngine(); }
@@ -458,7 +416,7 @@ internal sealed class MobileVoiceClient : IDisposable
 
     internal long PlaybackVersion => Volatile.Read(ref _engine)?.PlaybackVersion ?? -1;
 
-    public void ReadPlayback(float[] interleavedStereo, int count)
+    internal void ReadPlayback(float[] interleavedStereo, int count, int samplesLeft, bool firstBlock)
     {
         if (interleavedStereo == null) throw new ArgumentNullException(nameof(interleavedStereo));
         if ((uint)count > (uint)interleavedStereo.Length)
@@ -469,7 +427,7 @@ internal sealed class MobileVoiceClient : IDisposable
             return;
         }
 
-        try { engine.ReadPlayback(interleavedStereo, count); }
+        try { engine.ReadPlayback(interleavedStereo, count, samplesLeft, firstBlock); }
         finally { ReleaseEngine(); }
     }
 
@@ -481,11 +439,6 @@ internal sealed class MobileVoiceClient : IDisposable
         lock (_lifecycleLock)
         {
             Volatile.Write(ref _micActive, 0);
-            if (Monitor.TryEnter(_micLock))
-            {
-                try { ResetMicAccumulation(); }
-                finally { Monitor.Exit(_micLock); }
-            }
             engine = Interlocked.Exchange(ref _engine, null);
             VoicePeerPaths.Stop(this);
         }
@@ -652,12 +605,6 @@ internal sealed class MobileVoiceClient : IDisposable
             mapped[i] = new SidecarProtocol.PeerLevel(level.PeerId, level.Peak);
         }
         OnPeerLevels?.Invoke(mapped);
-    }
-
-    private void ResetMicAccumulation()
-    {
-        Array.Clear(_micAccum, 0, _micAccum.Length);
-        _micFill = 0;
     }
 
     private bool FailStart(string reason)

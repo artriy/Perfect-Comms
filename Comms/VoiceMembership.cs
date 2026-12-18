@@ -118,6 +118,8 @@ internal static class VoiceMembership
     internal static void SetJoinedVoice(bool joined)
     {
         if (!CanToggleVoice || joined == _intent.Joined) return;
+        if (joined && _intent.Sequence == 1 && VoiceSettings.Instance is { } settings)
+            VoiceChatHudState.ApplySessionPreferences(settings);
         _intent = new VoiceSeat(_intent.Sequence + 1, joined);
         if (_hostId == _localId) _roster.SetParticipation(_localId, _intent);
         Revision++;

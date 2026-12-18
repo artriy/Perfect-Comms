@@ -54,7 +54,7 @@ internal static class VoicePeerPaths
         if (!TryClientId(peerId, out int id)) return;
         lock (Paths)
         {
-            if (_session == session && Paths.TryGetValue(id, out var path) && path.Generation == generation)
+            if (_session == session && Paths.TryGetValue(id, out var path) && path.Generation <= generation)
                 Paths.Remove(id);
         }
     }

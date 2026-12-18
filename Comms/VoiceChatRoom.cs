@@ -130,6 +130,7 @@ public class VoiceChatRoom
     private float _lastCompatibilityRefreshTime = -999f;
     private float _snapshotRefreshTimer;
     private int _snapshotGameId;
+    private int? _endGameLobbyGeneration;
     private bool _retainingTransitionSnapshot;
     private readonly Dictionary<int, float> _missingSnapshotClientSince = new();
     private readonly HashSet<int> _authenticatedSnapshotClientIds = new();
@@ -539,12 +540,7 @@ public class VoiceChatRoom
             };
             var observedGameId = ResolveCurrentGameId();
             var explicitDisconnect = VoiceRoomLifetimeGate.IsExplicitDisconnectLatched;
-            var currentGameId = VoiceRoomLifetimeGate.ResolveSnapshotSessionGameId(
-                observedGameId,
-                _snapshotGameId,
-                CurrentSnapshot?.Phase,
-                explicitDisconnect,
-                VoiceRoomLifetimeGate.IsConfirmedJoinedGame(_snapshotGameId));
+            var currentGameId = ResolveSessionGameId(observedGameId, explicitDisconnect);
             var previousRetainable = VoiceRoomLifetimeGate.CanRetainSnapshot(
                 CurrentSnapshot != null,
                 _snapshotGameId,
@@ -684,6 +680,8 @@ public class VoiceChatRoom
                 _retainingTransitionSnapshot = refreshedSnapshot.RoutingRosterRetained;
                 CurrentSnapshot = refreshedSnapshot;
                 _snapshotGameId = currentGameId;
+                _endGameLobbyGeneration = observedGameId == 0 && refreshedSnapshot.Phase == VoiceGamePhase.Lobby
+                    ? VoiceRoomLifetimeGate.CurrentSessionGeneration : null;
             }
             else if (refreshDecision == VoiceSnapshotRefreshDecision.Clear)
             {
@@ -1723,7 +1721,13 @@ public class VoiceChatRoom
             .Where(IsExpectedRemotePlayer)
             .Select(player => $"{player.ClientId}:{LogSafe(player.PlayerName)}"));
 
-    internal static bool IsCurrentSessionEligible(out string reason)
+    private int ResolveSessionGameId(int observedGameId, bool explicitDisconnect)
+        => VoiceRoomLifetimeGate.ResolveSnapshotSessionGameId(
+            observedGameId, _snapshotGameId, CurrentSnapshot?.Phase, explicitDisconnect,
+            VoiceRoomLifetimeGate.IsConfirmedJoinedGame(_snapshotGameId),
+            _endGameLobbyGeneration == VoiceRoomLifetimeGate.CurrentSessionGeneration);
+
+    internal static bool IsCurrentSessionEligible(out string reason, VoiceChatRoom? continuingRoom = null)
     {
         reason = string.Empty;
         AmongUsClient? client;
@@ -1758,6 +1762,8 @@ public class VoiceChatRoom
             return false;
         }
 
+        if (gameId == 0 && continuingRoom?._voiceBackend != null)
+            gameId = continuingRoom.ResolveSessionGameId(gameId, VoiceRoomLifetimeGate.IsExplicitDisconnectLatched);
         if (gameId == 0)
         {
             reason = "missing-game-id";

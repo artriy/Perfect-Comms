@@ -13,7 +13,7 @@ The project's [privacy statement](https://github.com/artriy/Perfect-Comms/blob/m
 | Voice signaling | While you are in a voice lobby or match | Among Us game server, as custom RPCs | Connection setup messages between Perfect Comms players |
 | Voice audio | While you are in a voice lobby or match | Other players directly (peer-to-peer WebRTC), or a TURN relay | Your microphone audio, plus the IP addresses and connection candidates any real-time connection needs |
 | STUN | While voice connects | Public STUN servers run by Google, Cloudflare, and Twilio | Your public address lookup for peer-to-peer connections |
-| Relay credentials | Only when a direct connection to a player fails and no custom TURN server is set | `https://perfect-comms-lobbies.edgetel.workers.dev/turn-credentials` | A request for short-lived relay credentials |
+| Relay credentials | When voice starts and credentials need refreshing, unless a custom TURN server is set. A direct connection need not fail first. | `https://perfect-comms-lobbies.edgetel.workers.dev/turn-credentials` | A request for short-lived relay credentials |
 | Voice lobby browser | While the **Voice lobbies** browser is open | `wss://perfect-comms-lobbies.edgetel.workers.dev/lobbies/live?role=browser` | The current public lobby list and its updates |
 | Public lobby listing | While you host with **Public Voice Lobby** on | Same directory service | Your lobby's public listing (see below) |
 | Among Us game list details | While the Among Us online game list is open | `https://au-eu.duikbo.at/public_api/games` | A download of public lobby details |

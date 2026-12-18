@@ -8,6 +8,16 @@ public sealed class AndroidVoicePlaybackTests
 {
     [Theory]
     [InlineData(48000, 512)]
+    [InlineData(48000, 4096)]
+    [InlineData(24000, 2048)]
+    [InlineData(24000, 4096)]
+    [InlineData(16000, 2048)]
+    [InlineData(16000, 4096)]
+    [InlineData(22050, 4096)]
+    [InlineData(11025, 2048)]
+    [InlineData(8000, 2048)]
+    [InlineData(44100, 8192)]
+    [InlineData(44100, 4096)]
     [InlineData(44100, 1024)]
     [InlineData(96000, 256)]
     public void ContinuousOpusSpeechHasNoMissingMixerBlocks(int rate, int frames)
@@ -42,6 +52,50 @@ public sealed class AndroidVoicePlaybackTests
     }
 
     [Theory]
+    [InlineData(48000, 4096)]
+    [InlineData(24000, 2048)]
+    [InlineData(24000, 4096)]
+    [InlineData(16000, 4096)]
+    [InlineData(22050, 4096)]
+    public void RecoveringFromAFullQueueKeepsEnoughStereoForTheDeviceCallback(int rate, int frames)
+    {
+        using var engine = new ManagedVoiceEngine();
+        var playback = new AndroidVoicePlayback(new AndroidMicrophoneMonitor(), engine.ReadPlayback, () => engine.PlaybackVersion);
+        var queued = new float[1920 * 16];
+        for (int i = 0; i < queued.Length; i += 2)
+        {
+            queued[i] = i / (float)queued.Length;
+            queued[i + 1] = -queued[i];
+        }
+        engine.QueuePlaybackForTest(queued);
+        var output = new float[frames * 2];
+        playback.Render(output, 2, rate);
+        Assert.Equal(0, engine.PlaybackUnderruns);
+        Assert.Equal(0, engine.PlaybackZeroFilledSamples);
+        Assert.Equal(1920, engine.PlaybackDepthSamples);
+        float onset = 1f - (frames * 96_000 / rate + 1920) / (float)queued.Length;
+        Assert.InRange(output[0], onset, onset + 0.001f);
+        Assert.InRange(output[^2], 0.937f, 0.938f);
+        for (int i = 0; i < output.Length; i += 2)
+            Assert.Equal(-output[i], output[i + 1]);
+
+        var block = queued[^1920..];
+        int produced = 0;
+        for (int callback = 1; callback <= 15; callback++)
+        {
+            while ((produced + 1) * rate <= callback * frames * 50)
+            {
+                engine.QueuePlaybackForTest(block);
+                produced++;
+            }
+            playback.Render(output, 2, rate);
+            Assert.Equal(0, engine.PlaybackUnderruns);
+            Assert.True(output[^2] > 0.93f);
+        }
+    }
+
+    [Theory]
+    [InlineData(15)]
     [InlineData(30)]
     [InlineData(60)]
     public void SenderPacesBatchedMicrophoneReadsAndRecoversAfterAUiStall(int fps)
@@ -125,9 +179,9 @@ public sealed class AndroidVoicePlaybackTests
     {
         using var engine = new ManagedVoiceEngine();
         engine.QueuePlaybackForTest(Enumerable.Repeat(0.5f, 1920 * 4).ToArray());
-        void ReadAndDeafen(float[] samples, int count)
+        void ReadAndDeafen(float[] samples, int count, int samplesLeft, bool firstBlock)
         {
-            engine.ReadPlayback(samples, count);
+            engine.ReadPlayback(samples, count, samplesLeft, firstBlock);
             engine.ConfigureGameState(true, 1f, []);
         }
 
@@ -173,6 +227,9 @@ public sealed class AndroidVoicePlaybackTests
         Assert.All(output, sample => Assert.Equal(0f, sample));
         test.Write(captured.AsSpan(143_999));
         playback.Render(output, 2, 44100);
+        Assert.All(output, sample => Assert.Equal(0f, sample));
+        test.Tick(3_000, captureReleased: true);
+        playback.Render(output, 2, 44100);
         Assert.Contains(output, sample => sample > 0.3f);
         monitor.Cancel();
         playback.Render(output, 2, 44100);
@@ -183,7 +240,7 @@ public sealed class AndroidVoicePlaybackTests
     public void DifferentMixerBlockSizesPreserveStereoPhaseAcrossRateConversion()
     {
         int consumed = 0;
-        void Ramp(float[] samples, int count)
+        void Ramp(float[] samples, int count, int samplesLeft, bool firstBlock)
         {
             for (int i = 0; i < count; i += 2)
             {

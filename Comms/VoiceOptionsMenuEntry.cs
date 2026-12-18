@@ -63,6 +63,9 @@ public static class VoiceOptionsMenuEntry
     internal static bool MenuOpen => _menu != null && _menu.gameObject.activeInHierarchy;
 
     public static bool CursorOverChip => _chip.CursorOver;
+#if ANDROID
+    internal static bool ContainsChip(Vector2 point) => _chip.ContainsScreenPoint(point);
+#endif
 
     public static void TickButton() => _chip.Tick();
 }

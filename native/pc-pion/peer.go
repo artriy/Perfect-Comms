@@ -221,6 +221,9 @@ func (p *peer) start() {
 		}
 		value := ""
 		if candidate != nil {
+			if candidate.TCPType == "active" {
+				return
+			}
 			init := candidate.ToJSON()
 			if !p.isCurrentLocalCandidate(init) {
 				return

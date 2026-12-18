@@ -10,6 +10,12 @@ namespace VoiceChatPlugin.VoiceChat;
 
 internal readonly record struct AndroidCaptureEffects(bool Echo, bool Noise, bool Gain)
 {
+    internal bool PreferSoftwareNoise { get; init; }
+    internal bool RequestDeviceNoise => Noise && !PreferSoftwareNoise;
+
+    internal AndroidCaptureEffects ForDevice(bool strongerNoiseSuppression)
+        => this with { PreferSoftwareNoise = Noise && strongerNoiseSuppression };
+
     internal AndroidCaptureEffects Software(AndroidCaptureEffects active)
         => new(Echo && !active.Echo, Noise && !active.Noise, Gain && !active.Gain);
 }
@@ -92,7 +98,7 @@ internal sealed unsafe class AndroidDeviceMicrophone : IDisposable
         nint enable = Method(effect, "setEnabled", "(Z)I");
         ActiveEffects = new(
             Configure(ref _echo, "AcousticEchoCanceler", session, enable, requested.Echo),
-            Configure(ref _noise, "NoiseSuppressor", session, enable, requested.Noise),
+            Configure(ref _noise, "NoiseSuppressor", session, enable, requested.RequestDeviceNoise, requested.PreferSoftwareNoise),
             Configure(ref _gain, "AutomaticGainControl", session, enable, requested.Gain));
 
         nint buffer = Require(Jni.FindClass("java/nio/ByteBuffer"));
@@ -131,7 +137,7 @@ internal sealed unsafe class AndroidDeviceMicrophone : IDisposable
         throw new InvalidOperationException("Selected microphone disconnected");
     }
 
-    private bool Configure(ref nint effect, string name, int session, nint enable, bool requested)
+    private bool Configure(ref nint effect, string name, int session, nint enable, bool requested, bool allowForced = false)
     {
         try
         {
@@ -148,10 +154,10 @@ internal sealed unsafe class AndroidDeviceMicrophone : IDisposable
             Jni.CallIntMethodUnsafe(effect, enable, &arg);
             Jni.ExceptionClear();
             bool active = Enabled(effect);
-            if (active && !requested) throw new NotSupportedException(name);
+            if (active && !requested && !allowForced) throw new NotSupportedException(name);
             return active;
         }
-        catch (InvalidOperationException) when (requested)
+        catch (InvalidOperationException) when (requested || allowForced)
         {
             Release(ref effect, _releaseEffect);
             return false;

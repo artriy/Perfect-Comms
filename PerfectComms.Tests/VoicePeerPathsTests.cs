@@ -43,6 +43,17 @@ public sealed class VoicePeerPathsTests : IDisposable
     }
 
     [Fact]
+    public void RemovingThePriorGenerationClearsItsPathBeforeAnAnswererRejoins()
+    {
+        VoicePeerPaths.Selected(_session, "451", 7, "host", "relay");
+        Assert.Equal("Relay", VoicePeerPaths.Label(451));
+        VoicePeerPaths.Remove(_session, "451", 8);
+        VoicePeerPaths.Selected(_session, "451", 7, "host", "host");
+        Assert.Equal(string.Empty, VoicePeerPaths.Label(451));
+        Assert.False(VoicePeerPaths.HasPeers(_session));
+    }
+
+    [Fact]
     public void DelayedPathAndRemovalCannotReplaceNewGenerationOrLobby()
     {
         VoicePeerPaths.Selected(_session, "451", 7, "host", "relay");

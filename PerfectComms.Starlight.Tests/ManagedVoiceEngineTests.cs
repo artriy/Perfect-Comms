@@ -36,18 +36,19 @@ public sealed class ManagedVoiceEngineTests
         var engine = new ManagedVoiceEngine();
         using var ready = new CountdownEvent(2);
         using var release = new ManualResetEventSlim();
-        Task<bool> start = Task.Run(() =>
+        var token = TestContext.Current.CancellationToken;
+        Task<bool> start = Task.Factory.StartNew(() =>
         {
             ready.Signal();
-            release.Wait(TestContext.Current.CancellationToken);
+            release.Wait(token);
             return engine.Start();
-        }, TestContext.Current.CancellationToken);
-        Task dispose = Task.Run(() =>
+        }, token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Task dispose = Task.Factory.StartNew(() =>
         {
             ready.Signal();
-            release.Wait(TestContext.Current.CancellationToken);
+            release.Wait(token);
             engine.Dispose();
-        }, TestContext.Current.CancellationToken);
+        }, token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
         bool tasksReady = ready.Wait(
             TimeSpan.FromSeconds(2),
@@ -255,13 +256,16 @@ public sealed class ManagedVoiceEngineTests
         Assert.Equal(0.3f, frames[fresh.Length - 1]);
     }
 
-    [Fact]
-    public void MutingPeerDiscardsIngressDecoderAndAlreadyMixedSpeech()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void MutingPeerDiscardsIngressDecoderAndAlreadyMixedSpeech(int mode)
     {
         using var engine = new ManagedVoiceEngine();
         using var encoder = new ManagedOpusEncoder();
         engine.AddPeerForTest("peer");
-        var audible = new ManagedPeerRoute("peer", 1f, 0f, 0, false);
+        var audible = new ManagedPeerRoute("peer", 1f, 0f, mode, false);
         engine.ConfigureGameState(false, 1f, [audible]);
         var samples = new float[ManagedOpusEncoder.FrameSamples];
         FillSignal(samples, 0, 440f, 0.2f);
@@ -275,8 +279,96 @@ public sealed class ManagedVoiceEngineTests
         Assert.Equal(0, engine.PlaybackDepthSamples);
         Assert.False(engine.IngestOpusForTest("peer", 1, 1, 4, 3840, packet));
         engine.ConfigureGameState(false, 1f, [audible]);
-        engine.PumpPlaybackFrameForTest();
+        for (int i = 0; i < 4; i++) engine.PumpPlaybackFrameForTest();
         Assert.Equal(0f, engine.PeerDecodedPeakForTest("peer"));
+        var output = new float[ManagedOpusEncoder.FrameSamples * 8];
+        Assert.Equal(output.Length, engine.PlaybackDepthSamples);
+        engine.ReadPlayback(output, output.Length);
+        Assert.Equal(0d, Energy(output));
+    }
+
+    [Fact]
+    public void ReplacingAPeerBetweenDecodeAndMixCannotPrimeEffectsWithRetiredSpeech()
+    {
+        using var engine = new ManagedVoiceEngine();
+        using var encoder = new ManagedOpusEncoder();
+        engine.AddPeerForTest("peer");
+        var route = new ManagedPeerRoute("peer", 1f, 0f, 1, false);
+        engine.ConfigureGameState(false, 1f, [route]);
+        var samples = new float[ManagedOpusEncoder.FrameSamples];
+        FillSignal(samples, 0, 440f, 0.2f);
+        var encoded = new byte[ManagedOpusEncoder.MaxPacketBytes];
+        var packet = encoded[..encoder.Encode(samples, encoded, out _, out _)];
+        for (ushort i = 0; i < 4; i++)
+            Assert.True(engine.IngestOpusForTest("peer", 1, 1, i, i * 960u, packet));
+
+        engine.BeforeMixerWorkForTest = () =>
+        {
+            Assert.True(engine.PeerDecodedPeakForTest("peer") > 0);
+            Assert.True(engine.RemovePeer("peer", 2));
+            engine.AddPeerForTest("peer");
+            engine.ConfigureGameState(false, 1f, [route]);
+        };
+        engine.PumpPlaybackFrameForTest();
+        engine.BeforeMixerWorkForTest = null;
+        Assert.Equal(0, engine.PlaybackDepthSamples);
+        for (int i = 0; i < 4; i++) engine.PumpPlaybackFrameForTest();
+        var output = new float[ManagedOpusEncoder.FrameSamples * 8];
+        Assert.Equal(output.Length, engine.PlaybackDepthSamples);
+        engine.ReadPlayback(output, output.Length);
+        Assert.Equal(0d, Energy(output));
+    }
+
+    [Fact]
+    public void MobileRemovalAcceptsAnAdvancedGenerationButCannotRemoveItsReplacement()
+    {
+        using var client = new MobileVoiceClient();
+        Assert.True(client.Start());
+        var gate = new GameStateSendGate();
+        var transport = new MobileVoiceTransport(() => client, gate.Reset);
+        Assert.True(transport.AddPeer(7, false, 1));
+        Assert.True(gate.ShouldSend(1000, 1));
+        Assert.False(gate.ShouldSend(1050, 1));
+        Assert.True(transport.RemovePeer(7, 2));
+        Assert.False(transport.AddIceCandidate(7, 1, ""));
+        Assert.True(transport.RemovePeer(7, 2));
+        Assert.True(transport.AddPeer(7, false, 2));
+        Assert.True(gate.ShouldSend(1050, 1));
+        Assert.False(transport.RemovePeer(7, 1));
+        Assert.False(transport.AddIceCandidate(7, 1, ""));
+        Assert.True(transport.AddIceCandidate(7, 2, ""));
+        Assert.True(transport.RemovePeer(7, 2));
+    }
+
+    [Fact]
+    public void LeavingBeforeTheFirstOfferDoesNotBlockAMobileRejoin()
+    {
+        using var client = new MobileVoiceClient();
+        Assert.True(client.Start());
+        var sender = new LocalSignals();
+        var transport = new MobileVoiceTransport(() => client, new GameStateSendGate().Reset);
+        var manager = new PeerSessionManager(7, transport, sender);
+        manager.OnPlayerJoined(3, 1000);
+        manager.OnPlayerLeft(3);
+        sender.Sent.Clear();
+        manager.OnPlayerJoined(3, 2000);
+        manager.Tick(3000);
+        Assert.Contains(SignalMsgType.Hello, sender.Sent);
+        manager.OnSignal(3, SignalMsgType.Hello,
+            SignalPayload.Hello(PeerSessionManager.ProtocolVersion, PeerSessionManager.MinCompatibleVersion, 123), 3100);
+        Assert.True(manager.TryGetPeerState(3, out var state));
+        Assert.Equal(PeerState.Answering, state);
+    }
+
+    private sealed class LocalSignals : ISignalingSender
+    {
+        internal readonly List<SignalMsgType> Sent = new();
+
+        public bool Send(int targetClientId, SignalMsgType type, byte[] payload)
+        {
+            Sent.Add(type);
+            return true;
+        }
     }
 
     [Fact]
@@ -555,6 +647,7 @@ public sealed class ManagedVoiceEngineTests
         Assert.Contains(descriptions, sdp =>
             sdp.Contains("a=rtpmap:111 opus/48000/2", StringComparison.OrdinalIgnoreCase));
 
+        engineA.SetIceServers([new ManagedIceServer("turn:127.0.0.1:9", "user", "credential")]);
         engineA.SetInput(1f, 0f, 0f);
         engineB.SetInput(1f, 0f, 0f);
         engineA.SetMicActive(true);
@@ -597,6 +690,8 @@ public sealed class ManagedVoiceEngineTests
         Assert.True(engineB.ReceivedPackets >= 8, $"B received {engineB.ReceivedPackets} packets.");
         Assert.True(energyAtA > 0.1d, $"A playback energy was {energyAtA:F6}.");
         Assert.True(energyAtB > 0.1d, $"B playback energy was {energyAtB:F6}.");
+        Assert.DoesNotContain("A:failed", states);
+        Assert.False(engineA.RestartIce("b", 1, createOffer: true));
     }
 
     [Fact]

@@ -23,6 +23,9 @@
   <ItemGroup>
     <Compile Include="*.cs" Exclude="StarlightDependencies*.cs" />
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>PerfectComms</_Parameter1>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>PerfectComms.Starlight.Tests</_Parameter1>
     </AssemblyAttribute>
   </ItemGroup>

@@ -41,8 +41,13 @@ internal sealed class CommsChipButton
 
     public bool Built => Root != null;
     public bool Visible => Root != null && Root.activeInHierarchy;
-    public bool CursorOver => Visible && _rootRt != null && _menuAlive() && _gate() &&
-        !VoiceUiKit.AnyPanelOpen && VoiceUiKit.Contains(_rootRt);
+    private RectTransform? InputTarget => Visible && _rootRt != null && _menuAlive() && _gate() &&
+        !VoiceUiKit.AnyPanelOpen ? _rootRt : null;
+    public bool CursorOver => InputTarget is { } target && VoiceUiKit.Contains(target);
+#if ANDROID
+    internal bool ContainsScreenPoint(Vector2 point)
+        => InputTarget is { } target && RectTransformUtility.RectangleContainsScreenPoint(target, point, null);
+#endif
 
     public void Build(string eyebrowText, string labelText,
         Vector2 anchorMin, Vector2 anchorMax, Vector2 pivot, Vector2 pos,

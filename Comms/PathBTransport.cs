@@ -47,10 +47,12 @@ internal sealed class MobileVoiceTransport : IVoiceTransport
 {
     public bool RequiresNativeOperationAcknowledgements => false;
     private readonly Func<MobileVoiceClient?> _voice;
+    private readonly Action _prepareAdmission;
 
-    public MobileVoiceTransport(Func<MobileVoiceClient?> voice)
+    public MobileVoiceTransport(Func<MobileVoiceClient?> voice, Action prepareAdmission)
     {
         _voice = voice ?? throw new ArgumentNullException(nameof(voice));
+        _prepareAdmission = prepareAdmission ?? throw new ArgumentNullException(nameof(prepareAdmission));
     }
 
     public static string PeerId(int clientId) => clientId.ToString(CultureInfo.InvariantCulture);
@@ -59,7 +61,12 @@ internal sealed class MobileVoiceTransport : IVoiceTransport
         => int.TryParse(peerId, NumberStyles.Integer, CultureInfo.InvariantCulture, out clientId);
 
     public bool AddPeer(int clientId, bool isOfferer, int generation)
-        => _voice()?.AddPeer(PeerId(clientId), isOfferer, generation) == true;
+    {
+        var voice = _voice();
+        if (voice == null) return false;
+        _prepareAdmission();
+        return voice.AddPeer(PeerId(clientId), isOfferer, generation);
+    }
 
     public bool RemovePeer(int clientId, int generation) =>
         _voice()?.RemovePeer(PeerId(clientId), generation) == true;

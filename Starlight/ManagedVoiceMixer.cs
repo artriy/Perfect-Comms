@@ -306,7 +306,7 @@ internal sealed class ManagedVoiceMixer
         };
     }
 
-    private void ResetEffects()
+    internal void ResetEffects()
     {
         _ghostReverb.Reset();
         _wallReverb.Reset();
@@ -317,7 +317,11 @@ internal sealed class ManagedVoiceMixer
         _ghostTail = 0;
         _wallTail = 0;
         _outputLimiter.Reset();
-        foreach (PeerMixState peer in _peers.Values)
+    }
+
+    internal void ResetPeerSignal(string peerId)
+    {
+        if (_peers.TryGetValue(peerId, out var peer))
             peer.ResetSignalState();
     }
 

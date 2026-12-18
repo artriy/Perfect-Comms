@@ -10,7 +10,7 @@ internal sealed class AndroidVoicePlayback
     private const int Rate = AudioHelpers.ClockRate;
     private readonly float[] _stereo = new float[MaxInputFrames * 2];
     private readonly AndroidMicrophoneMonitor _monitor;
-    private readonly Action<float[], int>? _readVoice;
+    private readonly Action<float[], int, int, bool>? _readVoice;
     private readonly Func<long>? _getPlaybackVersion;
     private long _lastPlaybackVersion;
     private int _outputRate;
@@ -27,7 +27,7 @@ internal sealed class AndroidVoicePlayback
         _monitor = monitor;
     }
 
-    internal AndroidVoicePlayback(AndroidMicrophoneMonitor monitor, Action<float[], int> readVoice,
+    internal AndroidVoicePlayback(AndroidMicrophoneMonitor monitor, Action<float[], int, int, bool> readVoice,
         Func<long> getPlaybackVersion) : this(monitor)
     {
         _readVoice = readVoice;
@@ -60,13 +60,15 @@ internal sealed class AndroidVoicePlayback
 
         var rendered = output;
         int maxFrames = Math.Max(1, (int)((long)MaxInputFrames * outputRate / Rate));
-        while (!output.IsEmpty)
+        int framesLeft = output.Length / channels;
+        int samplesLeft = (int)((_phase + (long)framesLeft * Rate) / outputRate) * 2;
+        while (framesLeft > 0)
         {
-            int frames = Math.Min(output.Length / channels, maxFrames);
-            int count = (int)((_phase + (long)frames * Rate) / outputRate) * 2;
+            int frames = Math.Min(framesLeft, maxFrames);
+            int count = frames == framesLeft ? samplesLeft : (int)((_phase + (long)frames * Rate) / outputRate) * 2;
             var stereo = _stereo.AsSpan(0, count);
             if (_readVoice == null) stereo.Clear();
-            else _readVoice(_stereo, count);
+            else _readVoice(_stereo, count, samplesLeft, output.Length == rendered.Length);
             EchoCanceller?.WritePlayback(stereo);
             test?.MixInto(stereo, Environment.TickCount64, drainMs);
 
@@ -76,6 +78,8 @@ internal sealed class AndroidVoicePlayback
             else
                 ConvertOutput(block, channels);
             output = output[block.Length..];
+            framesLeft -= frames;
+            samplesLeft -= count;
         }
         if (test != _monitor.Current || route != RouteRevision || version != PlaybackVersion) rendered.Clear();
     }

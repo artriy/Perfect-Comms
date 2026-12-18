@@ -73,7 +73,7 @@ PerfectCommsApi.RegisterManagedRadioChannel(Mod, ctx =>
 - Each local membership becomes a selector choice after the built-in channels while **Team Radio** is on and the local player is not voice-dead.
 - Perfect Comms owns the keyboard/touch input, opens capture while held (even in Push To Talk), and sends the selected key.
 - While held, only living players holding the same key hear the speaker; dead players and spectators hear nothing. This runs before pair rules and general channels, so they cannot reopen it. A key counts only while the speaker still holds it.
-- Meeting and Exile need **Radio in meetings**; Tasks follows **Radio during tasks**. Not available in Lobby. Speaker mutes, global gates, and pair mutes still apply.
+- Meeting and Exile need **Radio in meetings**. During tasks, **Radio during tasks** applies only when **Radio in meetings** is on. Otherwise task radio stays available. Not available in Lobby. Speaker mutes, global gates, and pair mutes still apply.
 - Keys: not empty or whitespace, at most 160 characters, no control characters. Invalid keys and repeated keys from one mod are ignored.
 - Labels and badges: line breaks and tabs become spaces, cut to 48 and 16 characters. Empty label falls back to the key, empty badge to the label.
 

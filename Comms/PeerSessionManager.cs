@@ -695,6 +695,7 @@ internal sealed class PeerSessionManager
             LogReject("recover", clientId, null, "peer-unknown");
             return false;
         }
+        if (peer.RebootstrapAckPending) return false;
         if (peer.Incompatible)
         {
             LogReject("recover", clientId, peer, "protocol-incompatible");
@@ -761,16 +762,16 @@ internal sealed class PeerSessionManager
         {
             var peer = pair.Value;
             PruneExpiredPendingCandidates(pair.Key, peer, nowMs);
-            if (CheckNativeOperationDeadline(pair.Key, peer, nowMs))
-                continue;
-            RetryPendingTransportCommands(pair.Key, peer, nowMs);
-            if (peer.PendingTransportRemove)
-                continue;
             if (peer.RebootstrapAckPending)
             {
                 RetryPendingRebootstrapAcknowledgement(pair.Key, peer, nowMs);
                 continue;
             }
+            if (CheckNativeOperationDeadline(pair.Key, peer, nowMs))
+                continue;
+            RetryPendingTransportCommands(pair.Key, peer, nowMs);
+            if (peer.PendingTransportRemove)
+                continue;
             if (peer.Incompatible)
                 continue;
             if (peer.IceRestartRequestPending
@@ -887,14 +888,6 @@ internal sealed class PeerSessionManager
         peer.LastProgressMs = 0;
         peer.LastReinitMs = 0;
         peer.DegradedSinceMs = 0;
-        peer.LastRelayRequestMs = 0;
-        peer.RelayRequested = false;
-        peer.IceRestartInProgress = false;
-        peer.IceRestartRequestPending = false;
-        peer.IceRestartRequestStartedMs = 0;
-        peer.LastIceRestartRequestMs = 0;
-        peer.IceRestartRequestSent = false;
-        peer.NextIceRestartRequestRetryMs = 0;
         ResetRecoveryState(peer);
         LogEvent("peer-connected", clientId, peer, "accepted=true");
     }
@@ -951,6 +944,7 @@ internal sealed class PeerSessionManager
             LogReject("relay-request", clientId, null, "peer-unknown");
             return;
         }
+        if (peer.RebootstrapAckPending) return;
         if (peer.Incompatible || !peer.HelloReceived)
         {
             LogReject("relay-request", clientId, peer, peer.Incompatible ? "protocol-incompatible" : "hello-not-received");
@@ -972,6 +966,7 @@ internal sealed class PeerSessionManager
             LogReject("relay-escalate", clientId, null, "peer-unknown");
             return false;
         }
+        if (peer.RebootstrapAckPending) return false;
         if (peer.Incompatible || !peer.HelloReceived)
         {
             LogReject("relay-escalate", clientId, peer, peer.Incompatible ? "protocol-incompatible" : "hello-not-received");
@@ -1009,7 +1004,7 @@ internal sealed class PeerSessionManager
         foreach (var pair in _peers)
         {
             var peer = pair.Value;
-            if (peer.Incompatible || !peer.HelloReceived) continue;
+            if (peer.Incompatible || !peer.HelloReceived || peer.RebootstrapAckPending) continue;
             peer.RelayRequested = false;
             peer.RelayCapable = RelayAvailable();
             LogEvent("rebuild", pair.Key, peer, $"mixedIce=true relayAvailable={Bool(peer.RelayCapable)} nowMs={nowMs}");
@@ -1025,7 +1020,7 @@ internal sealed class PeerSessionManager
         foreach (var pair in _peers)
         {
             var peer = pair.Value;
-            if (peer.Incompatible || !peer.HelloReceived) continue;
+            if (peer.Incompatible || !peer.HelloReceived || peer.RebootstrapAckPending) continue;
             if (excludedClientIds?.Contains(pair.Key) == true) continue;
             if (!peer.RelayCapable) continue;
             refreshed++;
@@ -1044,7 +1039,7 @@ internal sealed class PeerSessionManager
         foreach (var pair in _peers)
         {
             var peer = pair.Value;
-            if (peer.Incompatible || !peer.HelloReceived || !peer.Added) continue;
+            if (peer.Incompatible || !peer.HelloReceived || peer.RebootstrapAckPending || !peer.Added) continue;
             if (peer.State != PeerState.Established) continue;
             if (peer.LastReinitMs != 0 && nowMs >= peer.LastReinitMs && nowMs - peer.LastReinitMs < ReinitThrottleMs)
                 continue;
@@ -1191,6 +1186,12 @@ internal sealed class PeerSessionManager
         peer.RelayRequested = false;
         peer.LastRelayRequestMs = 0;
         peer.RestartRequested = false;
+        peer.IceRestartInProgress = false;
+        peer.IceRestartRequestPending = false;
+        peer.IceRestartRequestStartedMs = 0;
+        peer.LastIceRestartRequestMs = 0;
+        peer.IceRestartRequestSent = false;
+        peer.NextIceRestartRequestRetryMs = 0;
         peer.NextRecoveryEpochMs = 0;
         peer.RecoveryHelloSent = false;
         peer.RecoveryRestartSent = false;
@@ -1964,10 +1965,7 @@ internal sealed class PeerSessionManager
                                    && previousRemoteSessionId > 0
                                    && previousRemoteSessionId != remoteSessionId;
         if (remoteSessionChanged)
-        {
             RetireRemoteSession(peer, previousRemoteSessionId);
-            ResetRecoveryState(peer);
-        }
         peer.Incompatible = false;
         peer.RemoteProtocolVersion = version;
         peer.RemoteSessionId = remoteSessionId;
@@ -2108,7 +2106,7 @@ internal sealed class PeerSessionManager
         peer.Generation = NextGeneration();
         peer.LastReinitMs = nowMs;
         peer.DegradedSinceMs = 0;
-        peer.RestartRequested = false;
+        ResetRecoveryState(peer);
         LogEvent(
             "recover",
             clientId,
@@ -3336,7 +3334,7 @@ internal sealed class PeerSessionManager
 
     private bool TryGetCurrentPeer(int clientId, int generation, out PeerEntry peer)
     {
-        if (_peers.TryGetValue(clientId, out var found) && found.Generation == generation)
+        if (_peers.TryGetValue(clientId, out var found) && found.Generation == generation && !found.RebootstrapAckPending)
         {
             peer = found;
             return true;

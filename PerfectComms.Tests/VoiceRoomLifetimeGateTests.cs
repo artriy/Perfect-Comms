@@ -218,6 +218,20 @@ public sealed class VoiceRoomLifetimeGateTests
     }
 
     [Fact]
+    public void ReturningLobbyCanSpanMultipleMissingIdTicksOnlyWithinTheConfirmedEndGameGeneration()
+    {
+        int endGame = VoiceRoomLifetimeGate.ResolveSnapshotSessionGameId(0, 55, VoiceGamePhase.EndGame, false, true);
+        int lobby = VoiceRoomLifetimeGate.ResolveSnapshotSessionGameId(0, endGame, VoiceGamePhase.Lobby, false, true, true);
+        Assert.Equal(55, lobby);
+        Assert.Equal(55, VoiceRoomLifetimeGate.ResolveSnapshotSessionGameId(55, lobby, VoiceGamePhase.Lobby, false, true, true));
+        Assert.Equal(77, VoiceRoomLifetimeGate.ResolveSnapshotSessionGameId(77, lobby, VoiceGamePhase.Lobby, false, false, true));
+        Assert.Equal(0, VoiceRoomLifetimeGate.ResolveSnapshotSessionGameId(0, lobby, VoiceGamePhase.Lobby, false, true, false));
+        Assert.Equal(0, VoiceRoomLifetimeGate.ResolveSnapshotSessionGameId(0, lobby, VoiceGamePhase.Lobby, true, true, true));
+        Assert.Equal(0, VoiceRoomLifetimeGate.ResolveSnapshotSessionGameId(0, lobby, VoiceGamePhase.Lobby, false, false, true));
+        Assert.Equal(0, VoiceRoomLifetimeGate.ResolveSnapshotSessionGameId(0, lobby, VoiceGamePhase.Tasks, false, true, true));
+    }
+
+    [Fact]
     public void TransitionRefreshPolicyRetainsOnlyAUsableSameSessionPreviousSnapshot()
     {
         Assert.Equal(VoiceSnapshotRefreshDecision.UseRefreshed,

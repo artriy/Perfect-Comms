@@ -753,7 +753,8 @@ internal sealed class FirstRunAudioPreview : IDisposable
         _androidDraft = draft;
         _androidTest?.SetGain(_monitorGain * draft.MicVolume);
 #if STARLIGHT
-        if (_androidMicrophone != null && _androidMicrophone.RequestedEffects != PreviewEffects(draft))
+        if (_androidMicrophone != null &&
+            _androidMicrophone.RequestedEffects != PreviewEffects(draft).ForDevice(draft.StrongerNoiseSuppression))
         {
             if (_monitorPlayback) StopMicrophone();
             else StartMicrophone(draft);
@@ -1868,7 +1869,7 @@ internal sealed class FirstRunAudioPreview : IDisposable
             {
                 ReuseBuffer = true,
 #if STARLIGHT
-                RequestedEffects = PreviewEffects(activeDraft),
+                RequestedEffects = PreviewEffects(activeDraft).ForDevice(activeDraft.StrongerNoiseSuppression),
 #endif
             };
             _androidMicrophone = microphone;
@@ -1938,10 +1939,10 @@ internal sealed class FirstRunAudioPreview : IDisposable
                 EndAndroidPreview("Microphone unavailable - restart the microphone test");
                 return;
             }
-            if (test?.Playing == true && mic != null) StopAndroidCaptureOnly();
+            if (test?.WaitingForCaptureStop == true && mic != null) StopAndroidCaptureOnly();
+            test?.Tick(now, _androidMicrophone == null && !AndroidMicrophone.CaptureInUse);
         }
         if (test == null || test.MeterOnly) return;
-        test.Tick(now);
         if (test.Ended || now >= _androidDeadlineMs)
             EndAndroidPreview(test.Ended ? test.Status : "Microphone test timed out");
     }

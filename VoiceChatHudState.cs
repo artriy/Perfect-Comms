@@ -305,7 +305,7 @@ public static partial class VoiceChatHudState
         try { RefreshButtonVisuals(); } catch { }
     }
 
-    private static void ApplySessionPreferences(VoiceChatLocalSettings settings)
+    internal static void ApplySessionPreferences(VoiceChatLocalSettings settings)
     {
         _micMuted = settings.MicMode.Value == VoiceMicMode.PushToTalk
             ? false

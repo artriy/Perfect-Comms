@@ -163,6 +163,7 @@ internal class VCManager : MonoBehaviour
     {
 #if ANDROID
         AndroidMicrophone.Permission.SetPaused(paused, System.Environment.TickCount64);
+        if (paused) FirstRunAudioPreview.CancelStandaloneCapture();
 #endif
         if (paused)
         {

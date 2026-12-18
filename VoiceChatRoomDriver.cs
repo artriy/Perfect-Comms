@@ -31,7 +31,7 @@ internal static class VoiceChatRoomDriver
             hasAmongUsClient: AmongUsClient.Instance != null,
             isLocalServer: localOrFreeplay,
             explicitDisconnectLatched: VoiceRoomLifetimeGate.IsExplicitDisconnectLatched)
-            || (VoiceChatRoom.Current != null && !VoiceChatRoom.IsCurrentSessionEligible(out _));
+            || (VoiceChatRoom.Current is { } room && !VoiceChatRoom.IsCurrentSessionEligible(out _, room));
     }
 
     private static bool ShouldHaveRoom()

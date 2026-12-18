@@ -1055,6 +1055,26 @@ public sealed class VoiceModApiRuntimeParityTests : IDisposable
     }
 
     [Fact]
+    public void FirstLocalTraitsAfterExileObserveTheNewRoundBeforeSnapshotRefresh()
+    {
+        var player = FakePlayer();
+        VoiceModRegistry.NotifyPhase(VoicePhaseKind.Exile, player);
+        int commits = 0;
+        PerfectCommsApi.RegisterVoicePhaseObserver(NewModId("entry"), context =>
+        {
+            if (context.PreviousPhase == VoicePhaseKind.Exile && context.Phase == VoicePhaseKind.Tasks)
+                commits++;
+        });
+        PerfectCommsApi.RegisterVoicePlayerTraits(NewModId("round-role"),
+            _ => commits == 1 ? VoicePlayerTraits.VoiceDead : VoicePlayerTraits.None);
+
+        var traits = VoiceModRegistry.ResolvePlayerTraits(player, VoicePhaseKind.Tasks, isLocal: true, isDead: false);
+        Assert.Equal(VoicePlayerTraits.VoiceDead, traits);
+        VoiceModRegistry.NotifyPhase(VoicePhaseKind.Tasks, player);
+        Assert.Equal(1, commits);
+    }
+
+    [Fact]
     public void PhaseObserverReportsNormalMeetingExileTasksLifecycle()
     {
         var transitions = new List<VoicePhaseChangedContext>();

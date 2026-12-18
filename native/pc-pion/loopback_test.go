@@ -446,6 +446,21 @@ func TestPionDirectICETCPCarriesRTP(t *testing.T) {
 			leftTrace.eoc > 0 && rightTrace.eoc > 0
 	})
 
+	for _, trace := range []*signalingTrace{leftTrace, rightTrace} {
+		listener := false
+		for _, candidate := range trace.candidates {
+			if strings.Contains(candidate, " tcptype active") {
+				t.Fatal("outgoing TCP socket was signaled as a remote candidate")
+			}
+			if strings.Contains(candidate, " tcptype passive") {
+				listener = true
+			}
+		}
+		if !listener {
+			t.Fatal("missing TCP listener candidate")
+		}
+	}
+
 	for name, peer := range map[string]*peer{"left": leftPeer, "right": rightPeer} {
 		transport := peer.sender.Transport()
 		if transport == nil || transport.ICETransport() == nil {

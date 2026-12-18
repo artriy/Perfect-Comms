@@ -27,7 +27,7 @@ internal sealed class AndroidMicrophoneMonitor
 
     internal sealed class Test
     {
-        private const int Capture = 0, Replay = 1, Drain = 2, Complete = 3, Cancelled = 4;
+        private const int Capture = 0, Stopping = 1, Replay = 2, Drain = 3, Complete = 4, Cancelled = 5;
         private readonly float[] _samples;
         private int _state;
         private int _written;
@@ -44,6 +44,7 @@ internal sealed class AndroidMicrophoneMonitor
 
         internal bool MeterOnly => _samples.Length == 0;
         internal bool Recording => Volatile.Read(ref _state) == Capture;
+        internal bool WaitingForCaptureStop => Volatile.Read(ref _state) == Stopping;
         internal bool Playing => Volatile.Read(ref _state) is Replay or Drain;
         internal bool Completed => Volatile.Read(ref _state) == Complete;
         internal bool Ended => Volatile.Read(ref _state) >= Complete;
@@ -51,6 +52,7 @@ internal sealed class AndroidMicrophoneMonitor
         internal string Status => Volatile.Read(ref _state) switch
         {
             Capture => MeterOnly ? "Listening - speak normally" : "Recording for 3 seconds...",
+            Stopping => "Stopping microphone...",
             Replay or Drain => "Playing your recording...",
             Complete => "Microphone test complete",
             _ => _failure ?? "Microphone test stopped"
@@ -67,7 +69,7 @@ internal sealed class AndroidMicrophoneMonitor
             mono[..count].CopyTo(destination);
             _written += count;
             if (!Recording) destination.Clear();
-            else if (_written == RecordingSamples) Interlocked.CompareExchange(ref _state, Replay, Capture);
+            else if (_written == RecordingSamples) Interlocked.CompareExchange(ref _state, Stopping, Capture);
         }
 
         internal void MixInto(Span<float> stereo, long now, int drainMs)
@@ -88,8 +90,10 @@ internal sealed class AndroidMicrophoneMonitor
             if (_played == RecordingSamples) Interlocked.CompareExchange(ref _state, Drain, Replay);
         }
 
-        internal void Tick(long now)
+        internal void Tick(long now, bool captureReleased)
         {
+            if (captureReleased && WaitingForCaptureStop)
+                Interlocked.CompareExchange(ref _state, Replay, Stopping);
             if (Volatile.Read(ref _state) == Drain && now >= DrainUntil)
                 Interlocked.CompareExchange(ref _state, Complete, Drain);
         }

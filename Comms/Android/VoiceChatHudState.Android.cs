@@ -310,8 +310,7 @@ public static partial class VoiceChatHudState
         for (int i = 0; i < Input.touchCount; i++)
         {
             var touch = Input.GetTouch(i);
-            if (touch.phase != TouchPhase.Began || touch.fingerId == _radioTouchFingerId) continue;
-            if (!VoiceHudLayout.Contains(_buttonLayout.Mic, touch.position.x, touch.position.y)) continue;
+            if (!StartsVoiceHold(touch, _radioTouchFingerId, _buttonLayout.Mic)) continue;
 
             _micTouchFingerId = touch.fingerId;
             _touchPushToTalkHeld = true;
@@ -360,14 +359,21 @@ public static partial class VoiceChatHudState
         for (int i = 0; i < Input.touchCount; i++)
         {
             var touch = Input.GetTouch(i);
-            if (touch.phase != TouchPhase.Began || touch.fingerId == _micTouchFingerId) continue;
-            if (!VoiceHudLayout.Contains(_buttonLayout.Radio, touch.position.x, touch.position.y)) continue;
+            if (!StartsVoiceHold(touch, _micTouchFingerId, _buttonLayout.Radio)) continue;
 
             _radioTouchFingerId = touch.fingerId;
             _radioTouchStartTime = Time.unscaledTime;
             _radioTouchTransmitStarted = false;
             break;
         }
+    }
+
+    private static bool StartsVoiceHold(Touch touch, int otherFinger, VoiceHudRect control)
+    {
+        if (touch.phase != TouchPhase.Began || touch.fingerId == otherFinger) return false;
+        var point = touch.position;
+        return VoiceHudLayout.Contains(control, point.x, point.y)
+            && !VoiceOptionsMenuEntry.ContainsChip(point) && !VoiceHostMenuEntry.ContainsChip(point);
     }
 
     private static bool TryFindTouch(int fingerId, out Touch touch)

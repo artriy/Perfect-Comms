@@ -195,7 +195,7 @@ public sealed class ManagedVoiceEngine : IDisposable
         try { peer = new ManagedWebRtcPeer(peerId, generation, servers); }
         catch { return false; }
 
-        var context = new PeerContext(peer);
+        var context = new PeerContext(peer, servers);
         peer.LocalSdp += context.OnLocalSdp = (type, sdp) =>
             Enqueue(EngineEvent.ForSdp(peerId, generation, type, sdp));
         peer.LocalCandidate += context.OnLocalCandidate = candidate =>
@@ -243,6 +243,7 @@ public sealed class ManagedVoiceEngine : IDisposable
                             }
                             else if (current.Peer.Generation < generation)
                             {
+                                ResetMicInputLocked();
                                 _encoder!.Reset();
                                 _peers[peerId] = context;
                                 replaced = current;
@@ -252,6 +253,7 @@ public sealed class ManagedVoiceEngine : IDisposable
                         else if (_peers.Count < MaximumPeers)
                         {
                             EnsureSendSnapshotCapacity(_peers.Count + 1);
+                            ResetMicInputLocked();
                             _encoder!.Reset();
                             _peers.Add(peerId, context);
                             added = true;
@@ -267,8 +269,11 @@ public sealed class ManagedVoiceEngine : IDisposable
         }
         if (replaced != null)
         {
-            DiscardPlayback();
-            lock (_mixerGate) _mixer.RemovePeer(peerId);
+            lock (_mixerGate)
+            {
+                _mixer.ResetPeerSignal(peerId);
+                DiscardPlayback();
+            }
             replaced.Dispose();
         }
 
@@ -289,7 +294,9 @@ public sealed class ManagedVoiceEngine : IDisposable
         {
             lock (_peerGate)
             {
-                if (!_peers.TryGetValue(peerId, out removed) || removed.Peer.Generation != generation)
+                if (!_peers.TryGetValue(peerId, out removed))
+                    return true;
+                if (removed.Peer.Generation > generation)
                     return false;
                 _peers.Remove(peerId);
                 _audiblePeers.Remove(peerId);
@@ -298,13 +305,17 @@ public sealed class ManagedVoiceEngine : IDisposable
             if (transmissionClosed) _encoder?.Reset();
         }
 
-        lock (_mixerGate) _mixer.RemovePeer(peerId);
-        DiscardPlayback();
+        lock (_mixerGate)
+        {
+            _mixer.RemovePeer(peerId);
+            DiscardPlayback();
+        }
         removed.Dispose();
         return true;
     }
 
-    public bool RestartIce(string peerId, int generation, bool createOffer) => FindPeer(peerId, generation)?.RestartIce(createOffer) == true;
+    public bool RestartIce(string peerId, int generation, bool createOffer) =>
+        FindPeer(peerId, generation, requireCurrentServers: true)?.RestartIce(createOffer) == true;
     public bool SetRemoteSdp(string peerId, int generation, string sdpType, string sdp) => FindPeer(peerId, generation)?.SetRemoteSdp(sdpType, sdp) == true;
     public bool AddIceCandidate(string peerId, int generation, string candidate) => FindPeer(peerId, generation)?.AddIceCandidate(candidate) == true;
 
@@ -314,21 +325,24 @@ public sealed class ManagedVoiceEngine : IDisposable
         var copy = new ManagedIceServer[servers.Count];
         for (int i = 0; i < servers.Count; i++) copy[i] = servers[i];
 
-        ManagedWebRtcPeer[] affectedPeers;
+        List<ManagedWebRtcPeer>? affectedPeers = null;
         lock (_peerGate)
         {
             if (IceServersEqual(_iceServers, copy))
                 return;
             _iceServers = copy;
-            if (_peers.Count == 0)
-                return;
-            affectedPeers = new ManagedWebRtcPeer[_peers.Count];
-            int index = 0;
             foreach (PeerContext context in _peers.Values)
-                affectedPeers[index++] = context.Peer;
+            {
+                foreach (var server in context.IceServers)
+                {
+                    if (string.IsNullOrEmpty(server.Credential) || Array.IndexOf(copy, server) >= 0) continue;
+                    (affectedPeers ??= new()).Add(context.Peer);
+                    break;
+                }
+            }
         }
-        for (int i = 0; i < affectedPeers.Length; i++)
-            affectedPeers[i].FailForIceServerChange();
+        if (affectedPeers != null)
+            foreach (var peer in affectedPeers) peer.FailForIceServerChange();
     }
 
     public void SetDiagnostics(bool enabled) => Volatile.Write(ref _diagnosticsEnabled, enabled ? 1 : 0);
@@ -409,8 +423,9 @@ public sealed class ManagedVoiceEngine : IDisposable
         }
     }
 
-    private void DiscardPlayback()
+    private void DiscardPlayback(bool resetEffects = true)
     {
+        if (resetEffects) _mixer.ResetEffects();
         lock (_playbackGate)
         {
             _playback.DiscardQueued();
@@ -422,9 +437,9 @@ public sealed class ManagedVoiceEngine : IDisposable
     {
         ArgumentNullException.ThrowIfNull(routes);
         bool muted = deafened || !float.IsFinite(master) || master <= 0f;
-        bool discard = muted && !_deafened;
         lock (_mixerGate)
         {
+            bool discard = muted && !_deafened;
             lock (_peerGate)
             {
                 _audiblePeers.Clear();
@@ -451,8 +466,8 @@ public sealed class ManagedVoiceEngine : IDisposable
             }
             _mixer.Configure(muted, master, routes);
             _deafened = muted;
+            if (discard) DiscardPlayback(resetEffects: !muted);
         }
-        if (discard) DiscardPlayback();
     }
 
     public void PushMic(float[] samples, int count, ulong skippedBeforeCurrent)
@@ -487,13 +502,16 @@ public sealed class ManagedVoiceEngine : IDisposable
     }
 
     public void ReadPlayback(float[] buffer, int count)
+        => ReadPlayback(buffer, count, count, firstBlock: true);
+
+    internal void ReadPlayback(float[] buffer, int count, int samplesLeft, bool firstBlock)
     {
         ArgumentNullException.ThrowIfNull(buffer);
         if ((uint)count > (uint)buffer.Length)
             throw new ArgumentOutOfRangeException(nameof(count));
         if (count <= 0) return;
         lock (_playbackGate)
-            if (_playback.Read(buffer.AsSpan(0, count))) Interlocked.Increment(ref _playbackEmptyPulls);
+            if (_playback.Read(buffer.AsSpan(0, count), samplesLeft, firstBlock)) Interlocked.Increment(ref _playbackEmptyPulls);
     }
 
     internal void QueuePlaybackForTest(float[] samples)
@@ -509,7 +527,7 @@ public sealed class ManagedVoiceEngine : IDisposable
     internal void AddPeerForTest(string peerId)
     {
         var peer = new ManagedWebRtcPeer(peerId, 1, Array.Empty<ManagedIceServer>());
-        lock (_peerGate) _peers.Add(peerId, new PeerContext(peer));
+        lock (_peerGate) _peers.Add(peerId, new PeerContext(peer, _iceServers));
     }
     internal bool IngestOpusForTest(
         string peerId,
@@ -600,8 +618,8 @@ public sealed class ManagedVoiceEngine : IDisposable
             {
                 _mixer.Reset();
                 _deafened = false;
+                DiscardPlayback(resetEffects: false);
             }
-            DiscardPlayback();
             lock (_shutdownGate)
             {
                 if (playbackStopped)
@@ -614,11 +632,17 @@ public sealed class ManagedVoiceEngine : IDisposable
         }
     }
 
-    private ManagedWebRtcPeer? FindPeer(string peerId, int generation)
+    private ManagedWebRtcPeer? FindPeer(string peerId, int generation, bool requireCurrentServers = false)
     {
         if (string.IsNullOrEmpty(peerId) || generation <= 0 || !IsRunning) return null;
         lock (_peerGate)
-            return _peers.TryGetValue(peerId, out PeerContext? context) && context.Peer.Generation == generation ? context.Peer : null;
+        {
+            if (!_peers.TryGetValue(peerId, out PeerContext? context) || context.Peer.Generation != generation)
+                return null;
+            if (requireCurrentServers && !ReferenceEquals(context.IceServers, _iceServers))
+                return null;
+            return context.Peer;
+        }
     }
 
     private void EnsureSendSnapshotCapacity(int required)
@@ -797,6 +821,11 @@ public sealed class ManagedVoiceEngine : IDisposable
         lock (_mixerGate)
         {
             BeforeMixerWorkForTest?.Invoke();
+            if (playbackVersion != PlaybackVersion)
+            {
+                _peerLevels.Clear();
+                return;
+            }
             _mixer.Mix(_decodedFrames, _mixedStereo, _peerLevels);
         }
         BeforePlaybackWriteForTest?.Invoke();
@@ -996,6 +1025,7 @@ public sealed class ManagedVoiceEngine : IDisposable
     private sealed class PeerContext : IDisposable
     {
         public readonly ManagedWebRtcPeer Peer;
+        public readonly ManagedIceServer[] IceServers;
         public bool Audible;
         public long FecFrames, PlcFrames;
         public readonly ManagedOpusDecoder Decoder = new();
@@ -1014,7 +1044,11 @@ public sealed class ManagedVoiceEngine : IDisposable
         private readonly HashSet<uint> _retiredSources = new();
         private uint _activeSource;
         private bool _hasActiveSource;
-        public PeerContext(ManagedWebRtcPeer peer) => Peer = peer;
+        public PeerContext(ManagedWebRtcPeer peer, ManagedIceServer[] iceServers)
+        {
+            Peer = peer;
+            IceServers = iceServers;
+        }
         public bool TryAcceptOpus(
             uint ssrc,
             ushort sequence,
@@ -1175,29 +1209,40 @@ public sealed class ManagedVoiceEngine : IDisposable
             if (sourceOffset != 0 || evicted != 0) Interlocked.Add(ref _dropped, sourceOffset + evicted);
             UpdateHighWater((int)Math.Clamp(write + count - read, 0, _samples.Length));
         }
-        public bool Read(Span<float> destination)
+        public bool Read(Span<float> destination, int samplesLeft, bool firstBlock)
         {
             long read = Volatile.Read(ref _read), write = Volatile.Read(ref _write);
             int depth = (int)Math.Clamp(write - read, 0, _samples.Length);
-            if (Volatile.Read(ref _primed) == 0)
+            if (Volatile.Read(ref _primed) == 0 || depth == _samples.Length)
             {
-                if (depth < PlaybackPrimeSamples) { destination.Clear(); Interlocked.Add(ref _zeroFilled, destination.Length); Interlocked.Add(ref _primingZeroFilled, destination.Length); return true; }
+                int reserve = samplesLeft % StereoFrameSamples == 0 ? 0 : StereoFrameSamples;
+                int target = Math.Clamp(samplesLeft + reserve, PlaybackPrimeSamples, _samples.Length);
+                if (depth < target)
+                {
+                    int silence = depth < PlaybackPrimeSamples ? destination.Length : Math.Min(destination.Length, target - depth);
+                    destination[..silence].Clear();
+                    Interlocked.Add(ref _zeroFilled, silence);
+                    Interlocked.Add(ref _primingZeroFilled, silence);
+                    if (silence == destination.Length) return true;
+                    destination = destination[silence..];
+                    samplesLeft -= silence;
+                }
                 Volatile.Write(ref _primed, 1);
-            }
-            if (depth == _samples.Length)
-            {
-                int skip = depth - PlaybackPrimeSamples;
-                read += skip;
-                depth -= skip;
-                Interlocked.Add(ref _skipped, skip);
+                if (depth == _samples.Length)
+                {
+                    int skip = (depth - target) & ~1;
+                    read += skip;
+                    depth -= skip;
+                    Interlocked.Add(ref _skipped, skip);
+                }
             }
             int frames = destination.Length / 2;
             int correction = 0;
             if (frames >= 32 && (destination.Length & 1) == 0 && (read & 1) == 0)
             {
-                if (depth > PlaybackMaximumLatencySamples && depth > destination.Length)
-                    correction = Math.Min(frames / 50 + 1, (depth - destination.Length) / 2);
-                else if (depth < StereoFrameSamples * 2 && depth >= destination.Length - 2 * (frames / 50 + 1))
+                if (depth > PlaybackMaximumLatencySamples && depth - samplesLeft > StereoFrameSamples)
+                    correction = Math.Min(frames / 50 + 1, (depth - samplesLeft - StereoFrameSamples) / 2);
+                else if (firstBlock && depth < StereoFrameSamples * 2 && depth >= destination.Length - 2 * (frames / 50 + 1))
                     correction = -(frames / 50 + 1);
             }
             if (correction != 0)

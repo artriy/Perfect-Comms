@@ -54,6 +54,9 @@ public static class VoiceHostMenuEntry
     internal static bool MenuOpen => _chip.Visible;
 
     public static bool CursorOverChip => _chip.CursorOver;
+#if ANDROID
+    internal static bool ContainsChip(Vector2 point) => _chip.ContainsScreenPoint(point);
+#endif
 
     public static void TickHostButton() => _chip.Tick();
 }

@@ -560,9 +560,10 @@ internal static class VoiceModRegistry
         bool isDead,
         bool? localIsDead = null)
     {
-        if (player == null || _playerTraits.Count == 0)
+        if (player == null || _resolvingPlayerTraits)
             return VoicePlayerTraits.None;
-        if (_resolvingPlayerTraits)
+        if (isLocal) NotifyPhase(phase, player);
+        if (_playerTraits.Count == 0)
             return VoicePlayerTraits.None;
 
         VoicePlayerTraits effective = VoicePlayerTraits.None;

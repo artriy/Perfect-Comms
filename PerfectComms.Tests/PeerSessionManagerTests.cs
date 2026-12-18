@@ -707,6 +707,45 @@ public sealed class PeerSessionManagerTests
         Xunit.Assert.Equal(PeerState.Offering, StateOf(manager, 7));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReplacementSessionDuringAnIceRestartReceivesAnInitialOffer(bool failFirstAck)
+    {
+        var transport = new MockTransport();
+        var sender = new MockSender();
+        var manager = new PeerSessionManager(3, transport, sender);
+        manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
+        int original = transport.LatestGeneration(7);
+        manager.OnPeerConnected(7, original);
+        Xunit.Assert.Equal(1, manager.RestartIceAfterNetworkChange(5000));
+        manager.OnLocalSdp(7, original, "offer", "RESTART", 5100);
+        Xunit.Assert.Contains(sender.Sent, message => message.Type == SignalMsgType.IceRestartOffer);
+        sender.Sent.Clear();
+        sender.TrySend = (_, type, _) => !failFirstAck || type != SignalMsgType.Hello;
+
+        manager.OnSignal(7, SignalMsgType.Hello,
+            SignalPayload.Hello(PeerSessionManager.ProtocolVersion, PeerSessionManager.MinCompatibleVersion, TestRemoteSessionId + 1),
+            5200);
+        if (failFirstAck)
+        {
+            sender.TrySend = null;
+            manager.OnLocalSdp(7, original, "offer", "LATE RESTART", 5300);
+            manager.OnLocalCandidate(7, original, "late candidate", 5400);
+            Xunit.Assert.All(sender.Sent, message => Xunit.Assert.Equal(SignalMsgType.Hello, message.Type));
+            manager.Tick(5700);
+        }
+        int replacement = transport.LatestGeneration(7);
+        Xunit.Assert.NotEqual(original, replacement);
+        manager.OnLocalSdp(7, original, "offer", "STALE", 5800);
+        manager.OnLocalSdp(7, replacement, "offer", "FRESH", 5900);
+
+        Xunit.Assert.DoesNotContain(sender.Sent, message => message.Type == SignalMsgType.IceRestartOffer);
+        var offer = Xunit.Assert.Single(sender.Sent, message => message.Type == SignalMsgType.Offer);
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(offer.Payload, out _, out _, out _, out var sdp));
+        Xunit.Assert.Equal("FRESH", sdp);
+    }
+
     [Fact]
     public void ReplacementHelloLetsAnEstablishedAnswererAcceptAResetNegotiationCounter()
     {
@@ -2248,20 +2287,27 @@ public sealed class PeerSessionManagerTests
         Xunit.Assert.Equal(addsAfterReplacement + 1, transport.Added.Count);
     }
 
-    [Fact]
-    public void FailedReplacementHelloAcknowledgementRetriesBeforeRebootstrap()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FailedReplacementHelloAcknowledgementRetriesBeforeRebootstrap(bool relayAvailable)
     {
         const long firstSession = 0x1111;
         const long replacementSession = 0x2222;
         var transport = new MockTransport();
         var sender = new MockSender();
-        var manager = new PeerSessionManager(3, transport, sender);
+        var manager = new PeerSessionManager(3, transport, sender, relayAvailable: () => relayAvailable);
         manager.OnSignal(
             7,
             SignalMsgType.Hello,
             SignalPayload.Hello(PeerSessionManager.ProtocolVersion, PeerSessionManager.MinCompatibleVersion, firstSession),
             1000);
         manager.OnPeerConnected(7, transport.LatestGeneration(7));
+        if (!relayAvailable)
+        {
+            manager.RequestRelayForPeer(7, 3100);
+            relayAvailable = true;
+        }
         var failNextHello = true;
         sender.TrySend = (_, type, _) =>
         {
@@ -2283,6 +2329,14 @@ public sealed class PeerSessionManagerTests
         Xunit.Assert.Equal(addsBeforeReplacement, transport.Added.Count);
         Xunit.Assert.Equal(removesBeforeReplacement, transport.Removed.Count);
 
+        manager.OnPeerConnectionLost(7, transport.LatestGeneration(7), 4100);
+        Xunit.Assert.Equal(0, manager.RestartIceAfterNetworkChange(4200));
+        Xunit.Assert.False(manager.EscalatePeer(7, 4250));
+        Xunit.Assert.Equal(0, manager.RefreshRelayPeers(4275));
+        manager.RebuildAll(4300);
+        manager.RequestRelayForPeer(7, 4350);
+        Xunit.Assert.Empty(transport.IceRestarts);
+        Xunit.Assert.Equal(PeerState.Established, StateOf(manager, 7));
         manager.Tick(4499);
         Xunit.Assert.Equal(addsBeforeReplacement, transport.Added.Count);
         manager.Tick(4500);

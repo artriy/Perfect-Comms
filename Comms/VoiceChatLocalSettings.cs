@@ -1840,14 +1840,6 @@ public class VoiceChatLocalSettings
         {
             VoiceChatHudState.ApplyOverlayScale(OverlayScale.Value);
         }
-        else if (configEntry == StartMuted)
-        {
-            VoiceChatHudState.SetMuted(StartMuted.Value);
-        }
-        else if (configEntry == StartDeafened)
-        {
-            VoiceChatHudState.SetSpeakerMuted(StartDeafened.Value);
-        }
         else if (configEntry == TurnServerUrl || configEntry == TurnUsername ||
                  configEntry == TurnCredential)
         {
