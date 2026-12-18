@@ -239,7 +239,6 @@ def configure(helper: Helper, remote_id: str, servers: list[dict[str, Any]]) -> 
             "peers": [{"id": remote_id, "gain": 1.0, "pan": 0.0, "mode": 0}],
         }
     )
-    helper.send({"op": "start"})
 
 
 def route_signal(source: Helper, target: Helper, target_peer_id: str, message: dict[str, Any]) -> None:
@@ -311,6 +310,7 @@ def main() -> int:
 
             deadline = time.monotonic() + args.timeout
             last_ping = 0.0
+            tone_started = False
             success_since: float | None = None
             required_relay_paths = 2 if relay_only else 0
             while time.monotonic() < deadline:
@@ -374,6 +374,10 @@ def main() -> int:
                                 relay_paths.discard(source.name)
                         elif operation == "error":
                             errors.append(f"{source.name}:{message.get('code', 'error')}")
+                if not tone_started and len(connected) == 2 and not errors:
+                    for helper in helpers:
+                        helper.send({"op": "start"})
+                    tone_started = True
                 healthy_helpers = all(
                     helper.process.poll() is None and helper._reader_error is None
                     for helper in helpers

@@ -5,6 +5,58 @@ public sealed class VoiceQuickActionsTests
 {
     private static readonly VoiceHudRect Safe = new(74, 18, 1568, 706);
 
+    [Fact]
+    public void RoutePrivacyHidesAliasSourceAndTargetEvenWhenTargetAlsoPresentsNormally()
+    {
+        bool[] hidden = new bool[256];
+        VoiceVolumeMenu.HidePrivateRoutes(hidden, new(3, VoiceIdentityPrivacyDecision.Alias, 7));
+        VoiceVolumeMenu.HidePrivateRoutes(hidden, new(7, VoiceIdentityPrivacyDecision.Normal, 7));
+        VoiceVolumeMenu.HidePrivateRoutes(hidden, new(8, VoiceIdentityPrivacyDecision.HideSource, null));
+        VoiceVolumeMenu.HidePrivateRoutes(hidden, new(9, VoiceIdentityPrivacyDecision.Normal, 9));
+        Assert.True(hidden[3]);
+        Assert.True(hidden[7]);
+        Assert.True(hidden[8]);
+        Assert.False(hidden[9]);
+    }
+
+    [Fact]
+    public void CompactStatusStaysUnderLauncherWhenSideMenuOpens()
+    {
+        var safe = new VoiceHudRect(0, 0, 1, 1);
+        var launcher = new VoiceHudRect(0.6f, 0.6f, 0.1f, 0.1f);
+        var group = new VoiceHudRect(0.6f, 0.6f, 0.34f, 0.1f);
+        var menu = new VoiceHudRect(0.15f, 0.25f, 0.33f, 0.6f);
+        var closed = VoiceChatHudState.StatusPosition(safe, group, launcher, default, 0.2f, 0.08f);
+        var open = VoiceChatHudState.StatusPosition(safe, group, launcher, menu, 0.2f, 0.08f);
+        Assert.Equal(launcher.CenterX, open.X + 0.1f, 4);
+        Assert.True(open.Y + 0.08f < launcher.YMin);
+        Assert.Equal(closed, open);
+    }
+
+    [Fact]
+    public void CompactStatusClearsBottomEdgeHoldButtonsAndPopup()
+    {
+        var safe = new VoiceHudRect(0, 0, 1, 1);
+        var launcher = new VoiceHudRect(0.9f, 0.13f, 0.1f, 0.1f);
+        var group = new VoiceHudRect(0.9f, 0.01f, 0.1f, 0.34f);
+        var popup = new VoiceHudRect(0.65f, 0.4f, 0.34f, 0.45f);
+        var position = VoiceChatHudState.StatusPosition(safe, group, launcher, popup, 0.28f, 0.09f);
+        var status = new VoiceHudRect(position.X, position.Y, 0.28f, 0.09f);
+        Assert.False(Overlap(status, group));
+        Assert.False(Overlap(status, popup));
+        Assert.InRange(status.X, 0f, 0.72f);
+        Assert.InRange(status.Y, 0f, 0.91f);
+    }
+
+    [Theory]
+    [InlineData(0.996f, 1f)]
+    [InlineData(1.004f, 1f)]
+    [InlineData(1.006f, 1.006f)]
+    public void SliderSnapsOnlyWhenDisplayedAsDefault(float raw, float expected)
+    {
+        Assert.Equal(expected, VoiceUiKit.SliderRow.SnapDefault(raw, 1f, "100%", $"{MathF.Round(raw * 100f)}%"));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

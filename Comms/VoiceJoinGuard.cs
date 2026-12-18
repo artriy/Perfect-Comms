@@ -341,7 +341,30 @@ internal static class VoiceJoinGuard
         }
     }
 
-    // ---- Client side: show the stored reason on the disconnect screen ----
+    [HarmonyPatch(typeof(PlayerControl), nameof(PlayerControl.HandleRpc))]
+    private static class RoleRpcFailurePatch
+    {
+        [HarmonyFinalizer]
+        private static void Finalizer(PlayerControl __instance, byte __0, Exception? __exception)
+        {
+            if (__exception == null) return;
+            try
+            {
+                if (!__exception.Message.Contains("PlayerControl.HandleRoleRpc", StringComparison.Ordinal)
+                    && __exception.StackTrace?.Contains("PlayerControl.HandleRoleRpc", StringComparison.Ordinal) != true)
+                    return;
+                var data = __instance == null ? null : __instance.Data;
+                var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+                VoiceChatPluginMain.Logger.LogWarning(
+                    $"[VC] PlayerControl.HandleRoleRpc failed: rpc={__0} dataReady={data != null} roleReady={data != null && data.Role != null} scene={scene}");
+            }
+            catch (Exception)
+            {
+                VoiceChatPluginMain.Logger.LogWarning($"[VC] PlayerControl.HandleRpc failed: rpc={__0} readiness unavailable");
+            }
+        }
+    }
+
     [HarmonyPatch(typeof(InnerNetClient), nameof(InnerNetClient.DisconnectInternal))]
     private static class DisconnectInternalPatch
     {

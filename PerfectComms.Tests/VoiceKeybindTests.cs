@@ -7,6 +7,37 @@ using Xunit;
 public sealed class VoiceKeybindTests
 {
     [Theory]
+    [InlineData(VoiceMicMode.OpenMic, true, true)]
+    [InlineData(VoiceMicMode.OpenMic, false, false)]
+    [InlineData(VoiceMicMode.PushToTalk, false, true)]
+    [InlineData(VoiceMicMode.PushToTalk, true, true)]
+    public void ResetNeverOpensAPreviouslyClosedMic(VoiceMicMode previousMode, bool muted, bool expected)
+    {
+        Assert.Equal(expected, VoiceChatHudState.KeepMicClosedOnReset(previousMode, muted));
+    }
+
+    [Fact]
+    public void ResetRestoresClearedAndModifiedShortcutsWithoutUndoingMigration()
+    {
+        WithTemporaryConfig((config, path) =>
+        {
+            VoiceChatKeybinds.Initialize(config);
+            VoiceChatKeybinds.ToggleMute.Clear();
+            VoiceChatKeybinds.ToggleSpeaker.SetBinding(KeyCode.A, KeyCode.LeftShift, VoiceModifierMatch.EitherSide);
+            VoiceChatKeybinds.ToggleSpeaker.SetAllowWhileChatOpen(false);
+            VoiceChatKeybinds.RestoreDefaults();
+            config.Save();
+            var saved = new ConfigFile(path, saveOnInit: false, Metadata);
+            Assert.True(saved.Bind("Keybinds", "RightModifierDefaultsMigrated", false).Value);
+            VoiceChatKeybinds.Initialize(saved);
+            Assert.Equal(KeyCode.RightAlt, VoiceChatKeybinds.ToggleMute.Value);
+            Assert.Equal(KeyCode.RightControl, VoiceChatKeybinds.ToggleSpeaker.Value);
+            Assert.Equal(KeyCode.None, VoiceChatKeybinds.ToggleSpeaker.Modifier);
+            Assert.False(VoiceChatKeybinds.ToggleSpeaker.IsModified);
+        });
+    }
+
+    [Theory]
     [InlineData((int)KeyCode.LeftShift, "Left Shift")]
     [InlineData((int)KeyCode.RightShift, "Right Shift")]
     [InlineData((int)KeyCode.LeftControl, "Left Ctrl")]

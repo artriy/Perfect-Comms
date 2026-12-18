@@ -16,6 +16,10 @@ public sealed class ManagedWebRtcPeer : IDisposable
     private readonly object _negotiationQueueGate = new();
     private readonly SemaphoreSlim _negotiationGate = new(1, 1);
     private readonly RTCPeerConnection _connection;
+    private ChecklistEntry? _observedPair;
+    private DateTime _observedResponse;
+    private double? _iceRttMilliseconds;
+    private int _pairChanges;
     private readonly string?[] _pendingRemoteCandidates = new string[MaximumPendingCandidates];
     private readonly string?[] _pendingLocalCandidates = new string[MaximumPendingCandidates];
     private readonly string?[] _pendingLocalCandidateUfrags = new string[MaximumPendingCandidates];
@@ -69,6 +73,38 @@ public sealed class ManagedWebRtcPeer : IDisposable
     public int Generation { get; }
     public bool IsConnected => Volatile.Read(ref _sendFailed) == 0 &&
         Volatile.Read(ref _connected) != 0;
+
+    internal (string? Local, string? Remote, int Changes, double? RttMilliseconds) SelectedPath()
+    {
+        var channel = _connection.GetRtpChannel();
+        var pair = IsConnected && channel.IceConnectionState == RTCIceConnectionState.connected
+            ? channel.NominatedEntry : null;
+        if (!ReferenceEquals(pair, _observedPair))
+        {
+            _observedPair = pair;
+            _observedResponse = pair?.LastConnectedResponseAt ?? default;
+            _iceRttMilliseconds = null;
+            if (pair != null) _pairChanges++;
+        }
+        if (pair == null || !pair.Nominated) return (null, null, _pairChanges, null);
+        var response = pair.LastConnectedResponseAt;
+        var sent = pair.LastCheckSentAt;
+        if (response > _observedResponse && sent >= _observedResponse && response > sent)
+        {
+            _iceRttMilliseconds = (response - sent).TotalMilliseconds;
+            _observedResponse = response;
+        }
+        return (CandidateType(pair.LocalCandidate), CandidateType(pair.RemoteCandidate), _pairChanges, _iceRttMilliseconds);
+    }
+
+    private static string? CandidateType(RTCIceCandidate candidate) => candidate.type switch
+    {
+        RTCIceCandidateType.host => "host",
+        RTCIceCandidateType.srflx => "srflx",
+        RTCIceCandidateType.prflx => "prflx",
+        RTCIceCandidateType.relay => "relay",
+        _ => null
+    };
 
     public bool Start(bool createOffer)
     {

@@ -45,8 +45,9 @@ The OBS settings appear at the bottom of **Audio** on native Windows only. While
 
 - On desktop, **Microphone** and **Speaker** select devices. **Default** follows the system device. A saved device stays listed while temporarily unavailable.
 - On Android, the system chooses both devices.
-- Under **Microphone test**, select **Start test** to hear yourself. Use headphones to avoid feedback.
-- **Delayed Playback** adds a one-second delay to that test so you can speak, then listen. It is off each time Voice settings opens, and the test stops when you leave the tab or close settings.
+- On Android, choose **Microphone test > Start test**, allow microphone access if prompted, and speak for three seconds. Starlight records a private clip, stops recording, then plays it back once. Choose **Start test** again to repeat.
+- On desktop, **Start test** monitors your microphone through the selected speaker. Use headphones to avoid feedback. **Delayed Playback** adds a one-second delay and starts off each time you open settings.
+- **Stop test**, leaving Devices, or closing settings ends the test.
 
 ## Keybinds tab (desktop)
 
@@ -99,13 +100,15 @@ Releasing restores both groups to 100%. Holding both bindings is neutral.
 | Setting | Default | What it controls |
 | :--- | :---: | :--- |
 | **Voice controls** | On | Shows the mic, deafen, and Android Team Radio buttons. Keep them on to use Push to Talk or Team Radio by touch. Desktop shortcuts work even when the buttons are hidden. |
-| **Compact mode** | Off | Tap the floating microphone for quick actions. Drag it to move the group. If both the microphone and speaker are crossed out, your mic will stay muted when you undeafen. |
+| **Compact mode** | Off | Tap the floating microphone for quick actions. Drag it to move the group. Status text stays near the launcher when the menu opens. |
 | **Button position X / Y** | PC: 99% / 10%<br>Android: 5% / 64% | Measured from the bottom left. On Android, choose **Move controls**, drag or tap in the preview, then **Save position**. You can place voice controls over game buttons. |
 | **Button opacity** | 75% | Adjust idle controls from 25% to 100%. |
 | **Button scale** | 1.30 | Button size, 0.75 to 3.00. |
 | **Controls layout** | Vertical | Arrange the buttons vertically or horizontally. Hidden in desktop compact mode. |
 | **Mute and deafen reminder** | On | Small persistent reminder while muted or deafened. |
 | **Connection status** | On | Shows lobby connection progress and retry status in any phase; device warnings still show when off. |
+
+In either layout, a red crossed speaker means you are deafened. A gray crossed mic means deafen paused your mic automatically. Undeafening restores your usual mic mode. A red crossed mic means manual mute, so if both icons are red, undeafening alone does not unmute you.
 
 ### Speaking bar
 
@@ -132,12 +135,16 @@ Manual layout adds **Speaking Bar Layout** (Vertical or Horizontal, default Hori
 ![The Advanced tab of Perfect Comms voice settings](../assets/readme/settings/advanced.png)
 
 - **First-Time Setup > Run setup again** reopens guided setup. Settings change only if you finish with changes; **Use existing settings** keeps everything and marks setup complete.
+- **Reset personal settings > Review reset** opens a confirmation. **Cancel** or Back keeps your settings. **Confirm reset** restores audio, devices, shortcuts, HUD, and advanced preferences, including hidden controls. It stops tests and previews. This cannot be undone.
+- Reset does not join or leave voice, unmute you, or undeafen you. If you use Push To Talk in a live session, it switches to Open Mic with the mic muted. It keeps host rules, integrations, player volumes, microphone permission, and setup progress.
 - **Show 15 sample players** fills the speaking bar with a test roster. Hidden while the bar is disabled; resets off each launch.
 - **Diagnostics** writes detailed voice and mic-calibration logs. Resets off each launch; leave it off unless investigating a problem.
 
 ## Player volume mixer
 
 Press <kbd>Shift</kbd>+<kbd>B</kbd> on desktop, tap **Audio > Open mixer** in an Android voice session, or choose **Player volumes** from the compact menu. Each player has a saved slider (0% to 200%), a reset arrow and a live speaking meter. Only affects what you hear. On desktop, use the arrow keys to select a player and adjust their volume. <kbd>Backspace</kbd> resets the selected player to 100%.
+
+On desktop and Android, **Direct** means voice travels between the two players without a relay. **Relay** means a server forwards it. **Connecting** means a path is not established yet. The label updates in place. No label appears when the route is unavailable or hidden for privacy.
 
 ## Android touch controls
 

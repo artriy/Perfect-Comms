@@ -24,6 +24,10 @@ internal sealed class MobileVoiceClient : IDisposable
     private readonly object _controlLock = new();
     private readonly float[] _micAccum = new float[MicFrame];
     private readonly List<ManagedPeerRoute> _managedRoutes = new(32);
+    private readonly List<ManagedPeerNetworkStats> _networkStats = new(32);
+    private readonly Dictionary<string, (int Generation, int PairChanges)> _loggedPaths = new(StringComparer.Ordinal);
+    private long _nextNetworkPoll;
+    private long _nextNetworkLog;
     private ManagedVoiceEngine? _engine;
     private int _activeEngineCalls;
     private int _disposed;
@@ -192,6 +196,7 @@ internal sealed class MobileVoiceClient : IDisposable
                     return FailStart("client disposed during managed engine start");
                 }
 
+                VoicePeerPaths.Start(this);
                 Interlocked.Exchange(ref _engine, engine);
                 engine = null;
             }
@@ -225,7 +230,12 @@ internal sealed class MobileVoiceClient : IDisposable
         lock (_micLock)
         {
             if (!TryAcquireEngine(out var engine)) return false;
-            try { return engine.AddPeer(peerId, isOfferer, generation); }
+            try
+            {
+                if (!engine.AddPeer(peerId, isOfferer, generation)) return false;
+                VoicePeerPaths.Add(this, peerId, generation);
+                return true;
+            }
             finally { ReleaseEngine(); }
         }
     }
@@ -233,7 +243,13 @@ internal sealed class MobileVoiceClient : IDisposable
     public bool RemovePeer(string peerId, int generation)
     {
         if (!TryAcquireEngine(out var engine)) return false;
-        try { return engine.RemovePeer(peerId, generation); }
+        try
+        {
+            if (!engine.RemovePeer(peerId, generation)) return false;
+            VoicePeerPaths.Remove(this, peerId, generation);
+            lock (_controlLock) _loggedPaths.Remove(peerId);
+            return true;
+        }
         finally { ReleaseEngine(); }
     }
 
@@ -336,8 +352,34 @@ internal sealed class MobileVoiceClient : IDisposable
             }
 
             if (!TryAcquireEngine(out var engine)) return;
-            try { engine.ConfigureGameState(deaf, master, _managedRoutes); }
+            try
+            {
+                engine.ConfigureGameState(deaf, master, _managedRoutes);
+                PollNetwork(engine);
+            }
             finally { ReleaseEngine(); }
+        }
+    }
+
+    private void PollNetwork(ManagedVoiceEngine engine)
+    {
+        long now = Environment.TickCount64;
+        if (now < _nextNetworkPoll) return;
+        _nextNetworkPoll = now + 500;
+        engine.ReadNetworkStats(_networkStats);
+        bool logging = Volatile.Read(ref _lastDiagnosticsEnabled) == 1 && VoiceDiagnostics.IsEnabled;
+        bool periodic = logging && now >= _nextNetworkLog;
+        if (periodic) _nextNetworkLog = now + 5_000;
+        foreach (var path in _networkStats)
+        {
+            bool changed = VoicePeerPaths.Selected(this, path.PeerId, path.Generation, path.LocalType, path.RemoteType);
+            if (!logging || !MobileVoiceTransport.TryParseClientId(path.PeerId, out int clientId)) continue;
+            var identity = (path.Generation, path.PairChanges);
+            if (!periodic && !changed && _loggedPaths.TryGetValue(path.PeerId, out var last) && last == identity) continue;
+            _loggedPaths[path.PeerId] = identity;
+            VoiceDiagnostics.Log("voice.mobile.network-path",
+                $"client={clientId} generation={path.Generation} localType={path.LocalType ?? "na"} remoteType={path.RemoteType ?? "na"} selectedPairChanges={path.PairChanges} iceRttMs={path.IceRttMilliseconds?.ToString("0.##") ?? "na"} " +
+                $"jitterMs={path.JitterMilliseconds:0.##} target={path.TargetPackets} depth={path.Depth} loss={path.Lost} late={path.Late} drops={path.Dropped} starved={path.Starved} fec={path.Fec} plc={path.Plc} playbackUnderruns={engine.PlaybackUnderruns}");
         }
     }
 
@@ -443,6 +485,7 @@ internal sealed class MobileVoiceClient : IDisposable
                 finally { Monitor.Exit(_micLock); }
             }
             engine = Interlocked.Exchange(ref _engine, null);
+            VoicePeerPaths.Stop(this);
         }
 
         var deadline = Stopwatch.GetTimestamp() + ShutdownTimeoutMs * Stopwatch.Frequency / 1000;
@@ -586,8 +629,9 @@ internal sealed class MobileVoiceClient : IDisposable
 
     private void HandlePeerState(string peerId, int generation, string state)
     {
-        if (Volatile.Read(ref _disposed) == 0)
-            OnPeerState?.Invoke(peerId, generation, state);
+        if (Volatile.Read(ref _disposed) != 0) return;
+        VoicePeerPaths.State(this, peerId, generation, state);
+        OnPeerState?.Invoke(peerId, generation, state);
     }
 
     private void HandleLocalLevel(float peak, bool speaking)

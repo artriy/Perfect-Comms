@@ -99,10 +99,13 @@ every native target. The Pion module and its transitive Go dependencies are
 locked in `native/pc-pion/go.sum`; CI also verifies the generated license
 inventory.
 
-Android is not part of the native gate. Starlight owns Android capture through
-its approved interop surface, while the net10.0 managed media project owns
-Opus, mixing, and peer transport. The Starlight distribution has no Android
-Pion, NDK-built library, or other native payload.
+Android is not part of the native gate. Capture runs independently of Unity frames.
+The plugin uses the host's `UnityEngine.AndroidJNIModule` to open `AudioRecord`
+with `VOICE_COMMUNICATION` and the requested session effects. If the recorder or
+requested effects are unavailable, capture falls back to Starlight's approved
+`libstarlight.so` interface with software processing. The net10.0 managed media
+project owns Opus, mixing, and peer transport. The Starlight distribution has no
+Android Pion, NDK-built library, or other native payload.
 
 The Starlight/Pion probe drives capture and playback on fixed 20 ms ticks.
 Encoding and correlation work do not add drift to the simulated audio clock;

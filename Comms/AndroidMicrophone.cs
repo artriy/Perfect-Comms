@@ -11,9 +11,7 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
 {
     private const int OutputSampleRate = 48_000;
     private const int RequestedBufferFrames = 960;
-    private const int HostRingMilliseconds = 120;
-    private const int HostReadMilliseconds = 10;
-    private const int MaterialGapMilliseconds = 20;
+    private const int PollMilliseconds = 4;
     private const int StallTimeoutMs = 1_500;
     private const int InitialRetryDelayMs = 250;
     private const int MaxRetryDelayMs = 30_000;
@@ -24,315 +22,216 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
         NativeCapture.RequestRecordAudioPermission);
     private static long _nextCaptureOwner;
 
-    private readonly long _captureOwner = Interlocked.Increment(ref _nextCaptureOwner);
-    private string _device = "";
-    private bool _recording;
-    private bool _physicalCaptureNeedsStop;
+    private sealed class CaptureRun
+    {
+        internal readonly long Owner = Interlocked.Increment(ref _nextCaptureOwner);
+        internal volatile bool Recording;
+        internal volatile bool Finished;
+        internal volatile bool RouteChanged;
+        internal volatile int RouteType;
+        internal volatile int Rate;
+        internal volatile bool Device;
+        internal string? Failure;
+        internal long LastAdvance;
+    }
+
+    private volatile CaptureRun? _run;
     private bool _captureRequested;
     private bool _retryLeaseWhenUnavailable;
-    private long _lastAdvanceTicks;
-    private long _lastPollTicks;
-    private long _lastProgressMs;
     private long _nextRecoveryMs;
     private int _recoveryAttempt;
-    private int _sourceSampleRate = OutputSampleRate;
-    private int _hostBufferFrames;
-    private float[] _nativeReadBuffer = Array.Empty<float>();
-    private float[] _nativeDrainBuffer = Array.Empty<float>();
-    private float[] _resampledBuffer = Array.Empty<float>();
-    private StarlightCaptureResampler? _resampler;
+    private long _interruptedAt;
+    private long _nextPermissionCheck;
+    private int _revision;
+    internal AndroidCaptureEffects RequestedEffects { get; init; }
+    internal AndroidCaptureEffects ActiveEffects => _run is { Recording: true, Device: true } ? RequestedEffects : default;
+    internal string Backend => _run is { Recording: true } run ? run.Device ? "AudioRecord" : "starlight" : "off";
+    internal int SourceRate => _run?.Rate ?? 0;
+    internal int RouteType => _run?.RouteType ?? 0;
+    internal bool RouteChanged => _run?.RouteChanged == true;
+    internal int Revision => Volatile.Read(ref _revision);
 
     public event Action<float[], int>? DataAvailable;
     public event Action<int>? SamplesDropped;
     public event Action<float[], int>? OnFrame;
 
     public bool ReuseBuffer { get; set; }
-    public bool IsCapturing => _recording && IsNativeCaptureRunning();
+    public bool IsCapturing => _run?.Recording == true;
     public bool CaptureRequested => _captureRequested;
     public bool LeaseUnavailable { get; private set; }
-
-    internal bool IsRecovering => _captureRequested && !_recording;
 
     public bool Start(string deviceName, bool retryLeaseWhenUnavailable = false)
     {
         Stop();
-
-        _device = string.Empty;
+        if (!Permission.IsGranted) return false;
         _captureRequested = true;
         _retryLeaseWhenUnavailable = retryLeaseWhenUnavailable;
-        _recoveryAttempt = 0;
-        _nextRecoveryMs = 0;
-        if (!CaptureLease.TryAcquire(_captureOwner))
+        _nextPermissionCheck = Environment.TickCount64 + 500;
+        return StartWorker();
+    }
+
+    private bool StartWorker()
+    {
+        if (Environment.TickCount64 < AndroidEnginePcmSpeaker.ReplayUntil)
         {
-            LeaseUnavailable = true;
-            VoiceDiagnostics.Log(
-                "voice.starlight.capture.lease",
-                $"acquired=false device=\"{DescribeDevice()}\" reason=already-owned retry={retryLeaseWhenUnavailable.ToString().ToLowerInvariant()}");
-            if (retryLeaseWhenUnavailable)
+            _nextRecoveryMs = AndroidEnginePcmSpeaker.ReplayUntil;
+            return false;
+        }
+        var run = new CaptureRun();
+        LeaseUnavailable = !CaptureLease.TryAcquire(run.Owner);
+        if (LeaseUnavailable)
+        {
+            if (_retryLeaseWhenUnavailable)
                 ScheduleRecovery(Environment.TickCount64, "capture lease unavailable");
             else
                 _captureRequested = false;
             return false;
         }
-
-        LeaseUnavailable = false;
-        return TryStartCapture(Environment.TickCount64, "initial");
+        _run = run;
+        try
+        {
+            new Thread(() => Drain(run)) { IsBackground = true, Name = "PerfectComms.Microphone" }.Start();
+            return true;
+        }
+        catch
+        {
+            CaptureLease.Release(run.Owner);
+            _run = null;
+            _captureRequested = false;
+            throw;
+        }
     }
 
     public void Stop()
     {
+        _run = null;
         _captureRequested = false;
-        EndCurrentCapture(releaseLease: true);
-        _recording = false;
-        _nativeReadBuffer = Array.Empty<float>();
-        _nativeDrainBuffer = Array.Empty<float>();
-        _resampledBuffer = Array.Empty<float>();
-        _resampler = null;
         _nextRecoveryMs = 0;
         _recoveryAttempt = 0;
-        _retryLeaseWhenUnavailable = false;
+        _interruptedAt = 0;
         LeaseUnavailable = false;
     }
 
     public void Tick()
     {
         if (!_captureRequested) return;
-        if (!_recording)
+        long now = Environment.TickCount64;
+        if (now >= _nextPermissionCheck)
         {
-            MaybeRetryCapture();
-            return;
-        }
-
-        if (!IsNativeCaptureRunning())
-        {
-            RecoverFromReadFailure("host capture is not running");
-            return;
-        }
-
-        var pollTicks = Stopwatch.GetTimestamp();
-        var elapsedTicks = Math.Max(0, pollTicks - _lastPollTicks);
-        _lastPollTicks = pollTicks;
-        int delivered = 0;
-        int drainLimit = _nativeDrainBuffer.Length;
-
-        try
-        {
-            while (delivered < drainLimit)
+            if (!Permission.IsGranted)
             {
-                int capacity = Math.Min(_nativeReadBuffer.Length, drainLimit - delivered);
-                if (capacity <= 0) break;
-                int count = NativeCapture.ReadFloat(_nativeReadBuffer, capacity);
-                if (count < 0)
-                    throw new InvalidOperationException(
-                        $"host read failed ({count}): {GetLastNativeError()}");
-                if (count == 0) break;
-                count = Math.Min(count, capacity);
-                Array.Copy(
-                    _nativeReadBuffer,
-                    0,
-                    _nativeDrainBuffer,
-                    delivered,
-                    count);
-                delivered += count;
-            }
-
-            if (delivered > 0)
-            {
-                int droppedSourceSamples = InferMaterialGapSamples(
-                    elapsedTicks,
-                    Stopwatch.Frequency,
-                    _sourceSampleRate,
-                    delivered);
-                if (droppedSourceSamples > 0)
-                {
-                    _resampler?.Reset();
-                    SamplesDropped?.Invoke(ScaleToOutputSamples(
-                        droppedSourceSamples,
-                        _sourceSampleRate));
-                }
-
-                PublishSourceSamples(_nativeDrainBuffer, delivered);
-            }
-        }
-        catch (Exception ex)
-        {
-            RecoverFromReadFailure(ex.Message);
-            return;
-        }
-
-        if (delivered <= 0)
-        {
-            MaybeRecoverFromStall();
-            return;
-        }
-
-        Volatile.Write(ref _lastAdvanceTicks, pollTicks);
-        _lastProgressMs = Environment.TickCount64;
-        _recoveryAttempt = 0;
-        _nextRecoveryMs = 0;
-    }
-
-    private void PublishSourceSamples(float[] source, int count)
-    {
-        if (count <= 0) return;
-
-        if (_sourceSampleRate == OutputSampleRate)
-        {
-            Publish(source, count);
-            return;
-        }
-
-        var resampler = _resampler;
-        if (resampler == null) return;
-        int required = resampler.GetMaximumOutputSamples(count);
-        if (_resampledBuffer.Length < required)
-            _resampledBuffer = new float[required];
-        int outputCount = resampler.Convert(
-            source.AsSpan(0, count),
-            _resampledBuffer);
-        Publish(_resampledBuffer, outputCount);
-    }
-
-    private void Publish(float[] source, int count)
-    {
-        if (count <= 0) return;
-        float[] published = ReuseBuffer ? source : source.AsSpan(0, count).ToArray();
-
-        DataAvailable?.Invoke(published, count);
-        OnFrame?.Invoke(published, count);
-    }
-
-    private void MaybeRetryCapture()
-    {
-        var now = Environment.TickCount64;
-        if (!ShouldAttemptRecovery(_captureRequested, _recording, now, _nextRecoveryMs))
-            return;
-
-        if (!CaptureLease.IsOwnedBy(_captureOwner))
-        {
-            if (!CaptureLease.TryAcquire(_captureOwner))
-            {
-                LeaseUnavailable = true;
-                if (_retryLeaseWhenUnavailable)
-                    ScheduleRecovery(now, "capture lease unavailable");
-                else
-                    _captureRequested = false;
+                Stop();
                 return;
             }
-
-            LeaseUnavailable = false;
-            _recoveryAttempt = 0;
-            _nextRecoveryMs = 0;
-            VoiceDiagnostics.Log(
-                "voice.starlight.capture.lease",
-                $"acquired=true device=\"{DescribeDevice()}\" reason=retry");
+            _nextPermissionCheck = now + 500;
         }
-
-        TryStartCapture(now, "retry");
+        var run = _run;
+        if (run != null)
+        {
+            if (run.Recording) _recoveryAttempt = 0;
+            if (!run.Finished || run.RouteChanged) return;
+            _run = null;
+            if (run.LastAdvance != 0) _interruptedAt = run.LastAdvance;
+            ScheduleRecovery(now, run.Failure ?? "input ended");
+        }
+        if (now < _nextRecoveryMs) return;
+        if (Permission.IsGranted) StartWorker();
+        else Stop();
     }
 
-    private bool TryStartCapture(long now, string reason)
+    private void Drain(CaptureRun run)
     {
-        if (!CaptureLease.IsOwnedBy(_captureOwner))
-        {
-            LeaseUnavailable = true;
-            if (_retryLeaseWhenUnavailable)
-                ScheduleRecovery(now, "capture lease lost");
-            else
-                _captureRequested = false;
-            return false;
-        }
-
-        int actualRate = -1;
-        int hostBufferFrames = 0;
-        string failure;
         try
         {
-            if (!NativeCapture.HasRecordAudioPermission())
+            if (_run != run) return;
+            try
             {
-                failure = "record audio permission is not granted";
+                using var device = new AndroidDeviceMicrophone();
+                device.Start(RequestedEffects);
+                ReadLoop(run, device, device.SampleRate);
+                return;
             }
-            else
+            catch (Exception ex)
             {
-                _physicalCaptureNeedsStop = true;
-                actualRate = NativeCapture.StartCapture(
-                    OutputSampleRate,
-                    RequestedBufferFrames);
-                failure = actualRate > 0
-                    ? string.Empty
-                    : $"host start failed ({actualRate}): {GetLastNativeError()}";
-                if (actualRate > 0)
+                run.Recording = false;
+                run.Failure = ex.GetType().Name;
+                if (_run != run || run.RouteChanged) return;
+            }
+
+            try
+            {
+                int rate = NativeCapture.StartCapture(OutputSampleRate, RequestedBufferFrames);
+                if (rate <= 0) throw new InvalidOperationException("Host capture unavailable");
+                int reported = NativeCapture.GetSampleRate();
+                ReadLoop(run, null, reported > 0 ? reported : rate);
+            }
+            finally { NativeCapture.StopCapture(); }
+        }
+        catch (Exception ex) { run.Failure = ex.GetType().Name; }
+        finally
+        {
+            run.Recording = false;
+            CaptureLease.Release(run.Owner);
+            run.Finished = true;
+        }
+    }
+
+    private void ReadLoop(CaptureRun run, AndroidDeviceMicrophone? device, int rate)
+    {
+        if (rate is < 8_000 or > 96_000) throw new InvalidOperationException("Invalid microphone rate");
+        var source = new float[(rate + 99) / 100];
+        var resampler = rate == OutputSampleRate ? null : new StarlightCaptureResampler(rate);
+        var output = resampler == null ? source : new float[resampler.GetMaximumOutputSamples(source.Length)];
+        long interruptedAt = run.LastAdvance != 0 ? run.LastAdvance : _interruptedAt;
+        long lastProgress = Environment.TickCount64;
+        long nextHealthCheck = lastProgress + 250;
+        run.Rate = rate;
+        run.Device = device != null;
+        run.RouteType = 0;
+        Interlocked.Increment(ref _revision);
+        while (_run == run)
+        {
+            long now = Environment.TickCount64;
+            if (device == null && now >= nextHealthCheck)
+            {
+                if (!NativeCapture.IsCaptureRunning()) throw new InvalidOperationException("Host capture stopped");
+                nextHealthCheck = now + 250;
+            }
+            int count = device != null ? device.Read(source) : NativeCapture.ReadFloat(source, source.Length);
+            if (_run != run) return;
+            if (device != null)
+            {
+                run.RouteType = device.RouteType;
+                if (device.RouteChanged)
                 {
-                    int reportedRate = NativeCapture.GetSampleRate();
-                    if (reportedRate > 0)
-                        actualRate = reportedRate;
-                    hostBufferFrames = Math.Max(0, NativeCapture.GetBufferFrames());
+                    run.RouteChanged = true;
+                    return;
                 }
             }
+            if ((uint)count > source.Length) throw new InvalidOperationException("Invalid capture read");
+            if (count == 0)
+            {
+                if (now - lastProgress >= StallTimeoutMs) throw new TimeoutException("Microphone stalled");
+                Thread.Sleep(PollMilliseconds);
+                continue;
+            }
+
+            long ticks = Stopwatch.GetTimestamp();
+            if (interruptedAt != 0)
+            {
+                int lost = InterruptedSamples(ticks - interruptedAt, Stopwatch.Frequency, rate, count);
+                if (lost > 0) SamplesDropped?.Invoke(lost);
+                interruptedAt = 0;
+            }
+            lastProgress = now;
+            Volatile.Write(ref run.LastAdvance, ticks);
+            run.Recording = true;
+            if (resampler != null) count = resampler.Convert(source.AsSpan(0, count), output);
+            if (count == 0 || _run != run) continue;
+            var published = ReuseBuffer ? output : output.AsSpan(0, count).ToArray();
+            DataAvailable?.Invoke(published, count);
+            OnFrame?.Invoke(published, count);
         }
-        catch (Exception ex)
-        {
-            actualRate = -1;
-            failure = $"{ex.GetType().Name}: {ex.Message}";
-        }
-
-        if (actualRate > 0 && IsSupportedSourceRate(actualRate))
-        {
-            _sourceSampleRate = actualRate;
-            _hostBufferFrames = hostBufferFrames;
-            _nativeReadBuffer = new float[
-                SourceSamplesForMilliseconds(actualRate, HostRingMilliseconds)];
-            _nativeDrainBuffer = new float[
-                SourceSamplesForMilliseconds(
-                    actualRate,
-                    HostRingMilliseconds + HostReadMilliseconds)];
-            _resampledBuffer = Array.Empty<float>();
-            _resampler = actualRate == OutputSampleRate
-                ? null
-                : new StarlightCaptureResampler(actualRate);
-            _lastProgressMs = now;
-            _lastPollTicks = Stopwatch.GetTimestamp();
-            Volatile.Write(ref _lastAdvanceTicks, _lastPollTicks);
-            _recording = true;
-            _nextRecoveryMs = 0;
-            VoiceDiagnostics.Log(
-                "voice.starlight.capture.restart",
-                $"started device=\"{DescribeDevice()}\" reason={reason} attempt={_recoveryAttempt} rate={actualRate} bufferFrames={_hostBufferFrames}");
-            return true;
-        }
-
-        if (actualRate > 0)
-            failure = $"unsupported host sample rate {actualRate}";
-        EndCurrentCapture(releaseLease: false);
-        ScheduleRecovery(now, failure);
-        return false;
-    }
-
-    private void RecoverFromReadFailure(string failure)
-    {
-        var now = Environment.TickCount64;
-        VoiceDiagnostics.Log(
-            "voice.starlight.capture.restart",
-            $"read-failed device=\"{DescribeDevice()}\" attempt={_recoveryAttempt + 1} error=\"{SafeDiagnostic(failure)}\"");
-        EndCurrentCapture(releaseLease: false);
-        _recording = false;
-        _resampler?.Reset();
-        ScheduleRecovery(now, "read failed");
-    }
-
-    private void MaybeRecoverFromStall()
-    {
-        if (!_captureRequested || !_recording) return;
-        long now = Environment.TickCount64;
-        if (now - _lastProgressMs < StallTimeoutMs) return;
-
-        VoiceDiagnostics.Log(
-            "voice.starlight.capture.restart",
-            $"stalled device=\"{DescribeDevice()}\" attempt={_recoveryAttempt + 1} stallMs={now - _lastProgressMs}");
-        EndCurrentCapture(releaseLease: false);
-        _recording = false;
-        _resampler?.Reset();
-        ScheduleRecovery(now, "stalled");
     }
 
     private void ScheduleRecovery(long now, string failure)
@@ -345,38 +244,15 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
         _nextRecoveryMs = now + delayMs;
         VoiceDiagnostics.Log(
             "voice.starlight.capture.restart",
-            $"retry-scheduled device=\"{DescribeDevice()}\" attempt={_recoveryAttempt} delayMs={delayMs} error=\"{SafeDiagnostic(failure)}\"");
-    }
-
-    private void EndCurrentCapture(bool releaseLease)
-    {
-        if (!CaptureLease.IsOwnedBy(_captureOwner)) return;
-
-        try
-        {
-            if (_physicalCaptureNeedsStop)
-                NativeCapture.StopCapture();
-        }
-        catch
-        {
-        }
-        finally
-        {
-            _physicalCaptureNeedsStop = false;
-            _recording = false;
-            if (releaseLease)
-                CaptureLease.Release(_captureOwner);
-        }
+            $"retry-scheduled attempt={_recoveryAttempt} delayMs={delayMs} reason={failure}");
     }
 
     bool ICaptureSource.Start(string? deviceId) => Start(deviceId ?? string.Empty);
 
     public CaptureHealth Health
-        => ClassifyPosition(
-            _recording,
-            Stopwatch.GetTimestamp(),
-            Volatile.Read(ref _lastAdvanceTicks),
-            DeadAfterTicks);
+        => _run is { } run
+            ? ClassifyPosition(run.Recording, Stopwatch.GetTimestamp(), Volatile.Read(ref run.LastAdvance), DeadAfterTicks)
+            : CaptureHealth.Dead;
 
     public void Dispose() => Stop();
 
@@ -429,71 +305,12 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
             : CaptureHealth.Healthy;
     }
 
-    internal static int InferMaterialGapSamples(
-        long elapsedTicks,
-        long tickFrequency,
-        int sourceSampleRate,
-        int deliveredSourceSamples)
+    internal static int InterruptedSamples(long elapsedTicks, long tickFrequency, int sourceRate, int delivered)
     {
-        if (elapsedTicks <= 0 ||
-            tickFrequency <= 0 ||
-            sourceSampleRate <= 0 ||
-            deliveredSourceSamples < 0)
-            return 0;
-
-        long expected = (long)Math.Floor(
-            elapsedTicks * (double)sourceSampleRate / tickFrequency);
-        long missing = expected - deliveredSourceSamples;
-        int material = SourceSamplesForMilliseconds(
-            sourceSampleRate,
-            MaterialGapMilliseconds);
-        if (missing < material) return 0;
-        return (int)Math.Min(missing, int.MaxValue);
-    }
-
-    internal static int ScaleToOutputSamples(int sourceSamples, int sourceSampleRate)
-    {
-        if (sourceSamples <= 0 || sourceSampleRate <= 0) return 0;
-        long scaled =
-            ((long)sourceSamples * OutputSampleRate + sourceSampleRate - 1) /
-            sourceSampleRate;
-        return (int)Math.Min(scaled, int.MaxValue);
-    }
-
-    private static int SourceSamplesForMilliseconds(int sampleRate, int milliseconds)
-        => Math.Max(1, (int)(((long)sampleRate * milliseconds + 999) / 1_000));
-
-    private static bool IsSupportedSourceRate(int sampleRate)
-        => sampleRate is 48_000 or 44_100 or 32_000 or 16_000;
-
-    private bool IsNativeCaptureRunning()
-    {
-        if (!_recording || !CaptureLease.IsOwnedBy(_captureOwner)) return false;
-        try { return NativeCapture.IsCaptureRunning(); }
-        catch { return false; }
-    }
-
-    private string DescribeDevice() => VoiceDiagnostics.DescribeDevice(_device);
-
-    private static string SafeDiagnostic(string value)
-        => (value ?? string.Empty)
-            .Replace('"', '\'')
-            .Replace('\r', ' ')
-            .Replace('\n', ' ');
-
-    private static string GetLastNativeError()
-    {
-        try
-        {
-            IntPtr value = NativeCapture.GetLastError();
-            return value == IntPtr.Zero
-                ? string.Empty
-                : Marshal.PtrToStringUTF8(value) ?? string.Empty;
-        }
-        catch
-        {
-            return string.Empty;
-        }
+        if (elapsedTicks <= 0 || tickFrequency <= 0 || sourceRate <= 0 || delivered < 0) return 0;
+        double elapsed = elapsedTicks * (double)OutputSampleRate / tickFrequency;
+        double received = delivered * (double)OutputSampleRate / sourceRate;
+        return (int)Math.Clamp(Math.Floor(elapsed - received), 0, int.MaxValue);
     }
 
     private static class NativeCapture
@@ -571,7 +388,7 @@ internal sealed class StarlightCaptureResampler
 
     internal StarlightCaptureResampler(int sourceSampleRate)
     {
-        if (sourceSampleRate is not (44_100 or 32_000 or 16_000))
+        if (sourceSampleRate is < 8_000 or > 96_000)
             throw new ArgumentOutOfRangeException(nameof(sourceSampleRate));
         _sourceSampleRate = sourceSampleRate;
     }

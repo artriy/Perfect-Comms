@@ -6,6 +6,67 @@ namespace PerfectComms.Starlight.Tests;
 
 public sealed class ManagedOpusCodecTests
 {
+    [Theory]
+    [InlineData(64_000)]
+    [InlineData(80_000)]
+    [InlineData(96_000)]
+    public void SpeechContinuityAndPayloadCost(int bitrate)
+    {
+        using var encoder = new ManagedOpusEncoder(bitrate);
+        using var decoder = new ManagedOpusDecoder();
+        using var withFec = new ManagedOpusDecoder();
+        using var withPlc = new ManagedOpusDecoder();
+        var recovered = new float[ManagedOpusEncoder.FrameSamples];
+        var concealed = new float[recovered.Length];
+        int distinctRecoveries = 0;
+        encoder.Configure(1f, 0f, 0f);
+        const int frames = 50;
+        var speech = new float[ManagedOpusEncoder.FrameSamples];
+        var decoded = new float[speech.Length];
+        var packet = new byte[ManagedOpusEncoder.MaxPacketBytes];
+        int totalBytes = 0, largest = 0;
+        double phase = 0, minRms = double.MaxValue, maxBoundary = 0;
+        float previous = 0;
+        for (int frame = 0; frame < frames; frame++)
+        {
+            for (int i = 0; i < speech.Length; i++)
+            {
+                double seconds = (frame * speech.Length + i) / (double)ManagedOpusEncoder.SampleRate;
+                phase += Math.Tau * (162 + 38 * Math.Sin(13 * seconds)) / ManagedOpusEncoder.SampleRate;
+                double envelope = 0.15 + 0.07 * Math.Sin(31 * seconds);
+                speech[i] = (float)(envelope * (Math.Sin(phase) + 0.45 * Math.Sin(3 * phase) + 0.3 * Math.Sin(7 * phase)));
+            }
+            int length = encoder.Encode(speech, packet, out _, out _);
+            Assert.InRange(length, 1, packet.Length);
+            totalBytes += length;
+            largest = Math.Max(largest, length);
+            Assert.Equal(speech.Length, decoder.Decode(packet.AsSpan(0, length), decoded));
+            if (frame % 10 == 9)
+            {
+                Assert.Equal(speech.Length, withFec.DecodeFec(packet.AsSpan(0, length), recovered));
+                Assert.Equal(speech.Length, withPlc.DecodePlc(concealed));
+                if (!recovered.AsSpan().SequenceEqual(concealed)) distinctRecoveries++;
+                withFec.Reset();
+                withPlc.Reset();
+            }
+            else if (frame % 10 != 8)
+            {
+                withFec.Decode(packet.AsSpan(0, length), recovered);
+                withPlc.Decode(packet.AsSpan(0, length), concealed);
+            }
+            double energy = 0;
+            foreach (float sample in decoded) energy += sample * sample;
+            minRms = Math.Min(minRms, Math.Sqrt(energy / decoded.Length));
+            maxBoundary = Math.Max(maxBoundary, Math.Abs(decoded[0] - previous));
+            previous = decoded[^1];
+        }
+        TestContext.Current.TestOutputHelper!.WriteLine(
+            $"target={bitrate} payloadBytes/s={totalBytes} actualKbps={totalBytes * 0.008:F2} largestPacket={largest} minRms={minRms:F4} maxFrameStep={maxBoundary:F4} fecDifferentFromPlc={distinctRecoveries}/5");
+        Assert.InRange(minRms, 0.02, 0.5);
+        Assert.InRange(maxBoundary, 0, 0.12);
+        Assert.InRange(totalBytes, bitrate / 24, bitrate / 5);
+    }
+
     [Fact]
     public void ManagedCodecRoundTripsContinuousSpeech()
     {

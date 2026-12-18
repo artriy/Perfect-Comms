@@ -51,8 +51,10 @@ public sealed class VoiceModApiRuntimeParityTests : IDisposable
             VoiceApiCapability.ListenerTaskGateBypass |
             VoiceApiCapability.ListenerSightObscuration;
 
-        Assert.Equal("1.2", PerfectCommsApi.ApiVersion);
-        Assert.Equal(expected, PerfectCommsApi.Capabilities);
+        Assert.True(Version.Parse(PerfectCommsApi.RuntimeApiVersion) >= new Version(1, 3));
+        Assert.Equal(VoiceApiCapability.None, expected & VoiceApiCapability.InputBlocking);
+        Assert.True(PerfectCommsApi.Supports(expected | VoiceApiCapability.InputBlocking));
+        Assert.Equal(VoiceUiKit.BlockGameInput, PerfectCommsApi.IsInputBlocked);
         Assert.True(PerfectCommsApi.Supports(expected));
         Assert.False(PerfectCommsApi.Supports(VoiceApiCapability.None));
     }

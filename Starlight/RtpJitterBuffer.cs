@@ -62,6 +62,22 @@ public sealed class RtpJitterBuffer
     private long _firstArrivalMilliseconds;
     private long _missingSinceMilliseconds = NoDeadline;
     private bool _backlogExceeded;
+    private long _lastArrival = NoDeadline;
+    private uint _lastTimestamp;
+    private long _lastPlayed = NoDeadline;
+    private long _lastPacketSequence;
+    private int _playedPackets;
+    private int _starvedFrames;
+    private int _stablePackets;
+    private int _extraPackets;
+    private int _pendingExpansion;
+    private bool _resumeImmediately;
+    internal double JitterMilliseconds { get; private set; }
+    internal long LateDrops { get; private set; }
+    internal long QueueDrops { get; private set; }
+    internal long StarvedFrames { get; private set; }
+    internal long LostPackets { get; private set; }
+    internal int TargetPackets => Math.Min(_capacity, _primePackets + _extraPackets);
 
     public RtpJitterBuffer(
         int capacity = DefaultCapacity,
@@ -116,7 +132,15 @@ public sealed class RtpJitterBuffer
 
         if (_started && extendedSequence < _expectedSequence)
         {
-            return false;
+            bool resumedAfterPause = _playedPackets == 0 && _lastPlayed != NoDeadline &&
+                arrivalMilliseconds - _lastPlayed >= 250;
+            if (_starvedFrames == 0 || extendedSequence <= _lastPacketSequence ||
+                (!resumedAfterPause && unchecked(timestamp - _nextTimestamp) >= 0x80000000u))
+            {
+                LateDrops++;
+                return false;
+            }
+            _expectedSequence = extendedSequence;
         }
 
         if (FindSequence(extendedSequence) >= 0)
@@ -128,6 +152,7 @@ public sealed class RtpJitterBuffer
             int oldestSlot = FindLowestSequenceSlot();
             if (extendedSequence <= _sequences[oldestSlot])
                 return false;
+            QueueDrops++;
             Remove(oldestSlot);
             _backlogExceeded = true;
         }
@@ -142,6 +167,25 @@ public sealed class RtpJitterBuffer
 
         if (!_hasHighestSequence || extendedSequence > _highestSequence)
         {
+            if (_lastArrival != NoDeadline)
+            {
+                long elapsed = arrivalMilliseconds - _lastArrival;
+                uint mediaElapsed = unchecked(timestamp - _lastTimestamp);
+                if (elapsed is >= 0 and < 250 && mediaElapsed is > 0 and <= TimestampStep * 10)
+                {
+                    double variation = Math.Abs(elapsed - mediaElapsed / 48d);
+                    JitterMilliseconds += (variation - JitterMilliseconds) / 16d;
+                    if (_playedPackets >= 2 && JitterMilliseconds > 7 + _extraPackets * 6)
+                        IncreaseCushion();
+                    else if (_extraPackets > 0 && ++_stablePackets >= 150)
+                    {
+                        _extraPackets--;
+                        _stablePackets = 0;
+                    }
+                }
+            }
+            _lastArrival = arrivalMilliseconds;
+            _lastTimestamp = timestamp;
             _hasHighestSequence = true;
             _highestSequence = extendedSequence;
         }
@@ -154,12 +198,36 @@ public sealed class RtpJitterBuffer
         return true;
     }
 
+    private void IncreaseCushion()
+    {
+        _stablePackets = 0;
+        if (_extraPackets >= 3 || TargetPackets >= _capacity) return;
+        _extraPackets++;
+        _pendingExpansion = 1;
+    }
+
     public RtpJitterDecision GetDecision(long nowMilliseconds, Span<byte> payload)
     {
         if (_count == 0)
         {
             _missingSinceMilliseconds = NoDeadline;
             _backlogExceeded = false;
+            if (_playedPackets >= 3 && _starvedFrames < 2 &&
+                nowMilliseconds - _lastPlayed >= _starvedFrames * 20 + 10 &&
+                nowMilliseconds - _lastPlayed <= 60)
+            {
+                if (_starvedFrames == 0) IncreaseCushion();
+                _starvedFrames++;
+                StarvedFrames++;
+                var recovery = new RtpJitterDecision(RtpJitterDecisionKind.Plc, _expectedSequence, _nextTimestamp, 0);
+                AdvanceMissing(nowMilliseconds);
+                return recovery;
+            }
+            if (_playedPackets >= 2 && nowMilliseconds - _lastPlayed > 60)
+            {
+                _playedPackets = 0;
+                _pendingExpansion = 0;
+            }
             return new RtpJitterDecision(
                 RtpJitterDecisionKind.Wait,
                 _started ? _expectedSequence : -1,
@@ -167,7 +235,7 @@ public sealed class RtpJitterBuffer
                 0);
         }
 
-        if (_backlogExceeded || _count > _primePackets + MaximumRecoveryFrames)
+        if (_backlogExceeded || _count > TargetPackets + MaximumRecoveryFrames)
         {
             FastForwardBacklog(nowMilliseconds);
             return new RtpJitterDecision(
@@ -179,17 +247,27 @@ public sealed class RtpJitterBuffer
 
         if (!_started)
         {
-            if (_count < _primePackets &&
-                !DeadlineReached(nowMilliseconds, _firstArrivalMilliseconds, _primeDeadlineMilliseconds))
+            if (!_resumeImmediately && _count < TargetPackets &&
+                !DeadlineReached(nowMilliseconds, _firstArrivalMilliseconds, _primeDeadlineMilliseconds + _extraPackets * 20))
             {
                 return new RtpJitterDecision(RtpJitterDecisionKind.Wait, -1, 0, 0);
             }
 
+            _resumeImmediately = false;
             int firstSlot = FindLowestSequenceSlot();
             _expectedSequence = _sequences[firstSlot];
             _nextTimestamp = _timestamps[firstSlot];
             _started = true;
             _missingSinceMilliseconds = nowMilliseconds;
+        }
+
+        if (_playedPackets == 0 && _lastPlayed != NoDeadline)
+        {
+            if (_count < TargetPackets &&
+                !DeadlineReached(nowMilliseconds, _firstArrivalMilliseconds, _primeDeadlineMilliseconds + _extraPackets * 20))
+                return new RtpJitterDecision(RtpJitterDecisionKind.Wait, _expectedSequence, _nextTimestamp, 0);
+            FastForwardBacklog(nowMilliseconds);
+            return new RtpJitterDecision(RtpJitterDecisionKind.Discontinuity, _expectedSequence, _nextTimestamp, 0);
         }
 
         int packetSlot = FindSequence(_expectedSequence);
@@ -233,6 +311,19 @@ public sealed class RtpJitterBuffer
                     0);
             }
 
+            if (_pendingExpansion != 0 && _playedPackets >= 2 && _starvedFrames == 0 &&
+                _count < TargetPackets && nowMilliseconds - _lastPlayed >= 20)
+            {
+                _pendingExpansion = 0;
+                return new RtpJitterDecision(RtpJitterDecisionKind.Plc, _expectedSequence, _nextTimestamp, 0);
+            }
+            if (_starvedFrames == 0) _pendingExpansion = 0;
+            if (_lastPlayed != NoDeadline && _expectedSequence > _lastPacketSequence + 1)
+                LostPackets += _expectedSequence - _lastPacketSequence - 1;
+            _lastPacketSequence = _expectedSequence;
+            _playedPackets++;
+            _lastPlayed = nowMilliseconds;
+            _starvedFrames = 0;
             int length = _lengths[packetSlot];
             CopyPayload(packetSlot, payload, length);
             long sequence = _expectedSequence;
@@ -261,7 +352,8 @@ public sealed class RtpJitterBuffer
             _missingSinceMilliseconds = nowMilliseconds;
         }
 
-        if (!DeadlineReached(nowMilliseconds, _missingSinceMilliseconds, _missingDeadlineMilliseconds))
+        if (_playedPackets < 3 && _count == 1 &&
+            !DeadlineReached(nowMilliseconds, _missingSinceMilliseconds, _missingDeadlineMilliseconds))
         {
             return new RtpJitterDecision(
                 RtpJitterDecisionKind.Wait,
@@ -303,12 +395,17 @@ public sealed class RtpJitterBuffer
 
     private void FastForwardBacklog(long nowMilliseconds)
     {
-        while (_count > _primePackets)
+        while (_count > TargetPackets)
+        {
+            QueueDrops++;
             Remove(FindLowestSequenceSlot());
+        }
         int firstSlot = FindLowestSequenceSlot();
         _expectedSequence = _sequences[firstSlot];
         _nextTimestamp = _timestamps[firstSlot];
         _started = true;
+        _lastPlayed = NoDeadline;
+        _playedPackets = _starvedFrames = _pendingExpansion = 0;
         _missingSinceMilliseconds = nowMilliseconds;
         _backlogExceeded = false;
     }
@@ -406,6 +503,13 @@ public sealed class RtpJitterBuffer
             _missingSinceMilliseconds = NoDeadline;
     }
 
+    internal void DiscardForPrivacy()
+    {
+        bool resume = _started;
+        ClearState();
+        _resumeImmediately = resume;
+    }
+
     private void ClearState()
     {
         Array.Clear(_occupied);
@@ -415,6 +519,10 @@ public sealed class RtpJitterBuffer
         _hasHighestSequence = false;
         _highestSequence = 0;
         _started = false;
+        _lastArrival = _lastPlayed = NoDeadline;
+        _playedPackets = _starvedFrames = _stablePackets = _extraPackets = _pendingExpansion = 0;
+        _resumeImmediately = false;
+        JitterMilliseconds = 0;
         _expectedSequence = 0;
         _nextTimestamp = 0;
         _firstArrivalMilliseconds = 0;

@@ -248,11 +248,6 @@ internal sealed class FirstRunDesktopAudioLease : IFirstRunDesktopAudioLease
 }
 #endif
 
-/// <summary>
-/// Local-only setup probe. Desktop capture owns a peerless sidecar lease and never adds ICE or
-/// peers; Android reads Unity's microphone directly. Output tests use the exact selected sidecar
-/// output on desktop and Unity's current platform route on Android.
-/// </summary>
 internal sealed class FirstRunAudioPreview : IDisposable
 {
     private enum MicrophoneRouteResolution
@@ -462,10 +457,10 @@ internal sealed class FirstRunAudioPreview : IDisposable
     private string _desktopOutputDevice = string.Empty;
 #endif
 #if ANDROID
-    private AndroidMicrophone? _androidMicrophone;
-    private readonly AndroidVoiceFilter _androidVoiceFilter = new();
-    private readonly float[] _androidMicFrame = new float[AudioHelpers.FrameSize];
-    private int _androidMicFill;
+    private static FirstRunAudioPreview? _standalone;
+    private volatile AndroidMicrophone? _androidMicrophone;
+    private AndroidMicrophoneMonitor.Test? _androidTest;
+    private long _androidDeadlineMs;
     private FirstRunToneGenerator.Playback? _tonePlayback;
     private AudioSource? _toneSource;
     private AudioClip? _toneClip;
@@ -473,7 +468,8 @@ internal sealed class FirstRunAudioPreview : IDisposable
     private AndroidEnginePcmSpeaker? _androidMonitorOutput;
     private readonly MicrophonePermission _permission;
     private VoiceChatRoom? _requestedMonitorRoom;
-    private FirstRunSetupDraft? _androidDraft;
+    private VoiceChatRoom? _standaloneRoom;
+    private volatile FirstRunSetupDraft? _androidDraft;
 #endif
 
 #if WINDOWS
@@ -525,6 +521,9 @@ internal sealed class FirstRunAudioPreview : IDisposable
     {
         get
         {
+#if ANDROID
+            if (_androidTest != null) return _androidTest.Status;
+#endif
             long now = Environment.TickCount64;
             if (!IsListening || now < Volatile.Read(ref _microphonePriorityStatusUntilTick))
                 return _microphoneStatus;
@@ -569,6 +568,7 @@ internal sealed class FirstRunAudioPreview : IDisposable
 
     internal void Tick()
     {
+#if WINDOWS
         if (_monitorRoom != null)
         {
             var room = _monitorRoom;
@@ -595,7 +595,6 @@ internal sealed class FirstRunAudioPreview : IDisposable
                 }
             }
         }
-#if WINDOWS
         TickDesktopCompletions();
         while (_desktopFailures.TryDequeue(out var failure))
         {
@@ -618,9 +617,7 @@ internal sealed class FirstRunAudioPreview : IDisposable
         TickDesktopToneCompletions();
 #endif
 #if ANDROID
-        _androidMicrophone?.Tick();
-        _androidMonitorOutput?.Tick();
-        if (_androidMicrophone?.IsRecovering == true) ResetAndroidPreviewFrame(0);
+        TickAndroidMicrophone();
         if (IsPlayingTone && (_toneSource == null || !_toneSource.isPlaying))
         {
             bool completed = _toneSource != null && _tonePlayback!.Complete;
@@ -635,11 +632,17 @@ internal sealed class FirstRunAudioPreview : IDisposable
     {
         if (!_monitorPlayback || VoiceChatRoom.Current is not { } room) return false;
         if (!room.SetLoopBack(true, _monitorDelayed, _monitorGain)) return false;
+#if ANDROID
+        _androidTest = room.MicrophoneTest;
+        if (_androidTest == null) return false;
+#endif
         _monitorRoom = room;
         MarkListening();
+#if WINDOWS
         SetMicrophoneStatus(_monitorDelayed
             ? "Microphone test is on with a one-second delay"
             : "Microphone test is on - use headphones to avoid feedback");
+#endif
         return true;
     }
 
@@ -651,7 +654,9 @@ internal sealed class FirstRunAudioPreview : IDisposable
         if (_disposed) return;
         StopMicrophone();
         _monitorPlayback = monitorPlayback;
+#if WINDOWS
         _monitorDelayed = monitorPlayback && delayedPlayback;
+#endif
         _monitorGain = float.IsFinite(draft.MasterVolume)
             ? Math.Clamp(draft.MasterVolume, 0f, 2f)
             : 1f;
@@ -719,6 +724,9 @@ internal sealed class FirstRunAudioPreview : IDisposable
             : 1f;
         if (_monitorRoom != null)
         {
+#if ANDROID
+            if (_androidTest != _monitorRoom.MicrophoneTest || _androidTest?.Ended != false) return;
+#endif
             if (!_monitorRoom.SetLoopBack(true, _monitorDelayed, _monitorGain))
             {
                 _monitorRoom = null;
@@ -739,15 +747,26 @@ internal sealed class FirstRunAudioPreview : IDisposable
         ScheduleDesktopSettings(lease, configuration);
 #elif ANDROID
         _androidDraft = draft;
-        _androidMonitor?.Configure(
-            _monitorPlayback,
-            _monitorDelayed,
-            draft.MasterVolume);
+        _androidTest?.SetGain(_monitorGain * draft.MicVolume);
+#if STARLIGHT
+        if (_androidMicrophone != null && _androidMicrophone.RequestedEffects != PreviewEffects(draft))
+        {
+            if (_monitorPlayback) StopMicrophone();
+            else StartMicrophone(draft);
+        }
+#endif
 #endif
     }
 
     internal void RestartForDeviceChange(FirstRunSetupDraft draft)
     {
+#if ANDROID
+        if (_monitorPlayback)
+        {
+            StopMicrophone();
+            return;
+        }
+#endif
         if (IsMicrophoneTestActive && !IsPlayingTone) StartMicrophone(draft);
     }
 
@@ -755,6 +774,11 @@ internal sealed class FirstRunAudioPreview : IDisposable
     {
         var monitorRoom = _monitorRoom;
         _monitorRoom = null;
+#if ANDROID
+        if (monitorRoom?.MicrophoneTest != _androidTest) monitorRoom = null;
+        _androidTest?.Cancel();
+        _androidTest = null;
+#endif
         try { monitorRoom?.SetLoopBack(false); } catch { }
         lock (_microphoneStateGate)
         {
@@ -769,9 +793,12 @@ internal sealed class FirstRunAudioPreview : IDisposable
 #elif ANDROID
         _permission.Cancel(CompleteMicrophonePermission);
         _requestedMonitorRoom = null;
+        if (_standalone == this) _standalone = null;
+        _standaloneRoom = null;
         StopAndroidCaptureOnly();
-        try { _androidMonitor?.Configure(false, false, 1f); } catch { }
-        try { _androidMonitorOutput?.Dispose(); } catch { }
+        _androidDraft = null;
+        _androidMonitor?.Cancel();
+        _androidMonitorOutput?.Dispose();
         _androidMonitorOutput = null;
         _androidMonitor = null;
 #endif
@@ -883,21 +910,16 @@ internal sealed class FirstRunAudioPreview : IDisposable
     {
         _micPausedForTone = IsMicrophoneTestActive;
         if (!_micPausedForTone) return;
+#if ANDROID
+        StopMicrophone();
+#else
         var monitorRoom = _monitorRoom;
         _monitorRoom = null;
         try { monitorRoom?.SetLoopBack(false); } catch { }
-#if ANDROID
-        _permission.Cancel(CompleteMicrophonePermission);
-        _requestedMonitorRoom = null;
-        StopAndroidCaptureOnly();
-        try { _androidMonitor?.Configure(false, false, 1f); } catch { }
-        try { _androidMonitorOutput?.Dispose(); } catch { }
-        _androidMonitorOutput = null;
-        _androidMonitor = null;
-#endif
         _monitorPlayback = false;
         _monitorDelayed = false;
         _monitorGain = 1f;
+#endif
         lock (_microphoneStateGate)
         {
             Volatile.Write(ref _microphoneTestActive, 0);
@@ -1797,92 +1819,157 @@ internal sealed class FirstRunAudioPreview : IDisposable
         Interlocked.Exchange(ref _uiRefreshPending, 1);
         var room = _requestedMonitorRoom;
         _requestedMonitorRoom = null;
+        _androidDeadlineMs = Environment.TickCount64 + 12_000;
         if (!granted)
         {
             FailMicrophone(MicrophonePermission.DeniedMessage);
             return;
         }
-        if (room != null)
+        if (!ReferenceEquals(room, VoiceChatRoom.Current))
         {
-            if (!ReferenceEquals(room, VoiceChatRoom.Current) || !TryStartRoomMonitor())
-                FailMicrophone("Voice room changed - restart the microphone test");
+            FailMicrophone("Voice room changed - restart the microphone test");
+            return;
+        }
+        if (room?.HasVoiceBackend == true)
+        {
+            if (!TryStartRoomMonitor()) FailMicrophone("Could not start the microphone test in this room");
             return;
         }
         var activeDraft = _androidDraft;
-        if (VoiceChatRoom.Current != null)
-        {
-            FailMicrophone("Mic Check is available from the main menu, outside a voice room");
-            StopAndroidCaptureOnly();
-            return;
-        }
         VoiceChatLocalSettings.RefreshDeviceLists();
         var microphoneRoute = ResolveMicrophoneRoute(activeDraft);
         StopAndroidCaptureOnly();
-        _androidMicrophone = new AndroidMicrophone { ReuseBuffer = true };
-        _androidMicrophone.DataAvailable += OnAndroidSamples;
-        _androidMicrophone.SamplesDropped += ResetAndroidPreviewFrame;
-        if (!_androidMicrophone.Start(activeDraft.MicrophoneDevice))
+        CancelStandaloneCapture();
+        _standalone = this;
+        _standaloneRoom = room;
+        try
         {
-            FailMicrophone(_androidMicrophone.LeaseUnavailable
-                ? "Mic Check is unavailable while voice chat is using the microphone"
-                : "Could not open the Android microphone");
-            StopAndroidCaptureOnly();
-            return;
-        }
-        if (_monitorPlayback)
-        {
-            _androidMonitor = new AndroidMicrophoneMonitor();
-            _androidMonitor.Configure(
-                true,
-                _monitorDelayed,
-                activeDraft.MasterVolume);
-            _androidMonitorOutput = new AndroidEnginePcmSpeaker(_androidMonitor);
-        }
-        MarkListening();
-        if (microphoneRoute == MicrophoneRouteResolution.FellBackToDefault)
-            SetMicrophonePriorityStatus(
-                "The saved microphone is unavailable - Mic Check is using Default", 6500);
-    }
-
-    private void ResetAndroidPreviewFrame(int dropped)
-    {
-        _androidMicFill = 0;
-        _androidVoiceFilter.Reset();
-    }
-
-    private void OnAndroidSamples(float[] samples, int count)
-    {
-        var draft = _androidDraft!;
-        int offset = 0;
-        while (offset < count)
-        {
-            int take = Math.Min(_androidMicFrame.Length - _androidMicFill, count - offset);
-            Array.Copy(samples, offset, _androidMicFrame, _androidMicFill, take);
-            offset += take;
-            _androidMicFill += take;
-            if (_androidMicFill < _androidMicFrame.Length) continue;
-            _androidMicFill = 0;
-            _androidVoiceFilter.Process(_androidMicFrame, draft.NoiseSuppression,
-                draft.StrongerNoiseSuppression, draft.AutomaticMicGain);
-            float peak = 0f;
-            for (int i = 0; i < _androidMicFrame.Length; i++)
+            if (_monitorPlayback)
             {
-                _androidMicFrame[i] *= draft.MicVolume;
-                peak = Math.Max(peak, Math.Abs(_androidMicFrame[i]));
+                _androidMonitor = new AndroidMicrophoneMonitor();
+                _androidTest = _androidMonitor.Begin(_monitorGain * activeDraft.MicVolume);
+                _androidMonitorOutput = new AndroidEnginePcmSpeaker(_androidMonitor, onPreviewPaused: StopMicrophone);
             }
-            _androidMonitor?.Write(_androidMicFrame, _androidMicFrame.Length);
-            OnLevel(peak, peak >= EffectiveVadThreshold(draft));
+            var microphone = new AndroidMicrophone
+            {
+                ReuseBuffer = true,
+#if STARLIGHT
+                RequestedEffects = PreviewEffects(activeDraft),
+#endif
+            };
+            _androidMicrophone = microphone;
+            AttachPreviewInput(microphone, _androidTest);
+            microphone.Start(activeDraft.MicrophoneDevice, retryLeaseWhenUnavailable: true);
+            if (!microphone.CaptureRequested)
+            {
+                EndAndroidPreview(MicrophonePermission.DeniedMessage);
+                return;
+            }
+            MarkListening();
+            if (microphoneRoute == MicrophoneRouteResolution.FellBackToDefault)
+                SetMicrophonePriorityStatus(
+                    "The saved microphone is unavailable - Mic Check is using Default", 6500);
         }
+        catch (Exception ex)
+        {
+            EndAndroidPreview("Could not start the Android microphone test");
+            VoiceDiagnostics.Log("voice.android.preview", $"errorType={ex.GetType().Name}");
+        }
+    }
+
+    internal static void CancelStandaloneCapture() => _standalone?.StopMicrophone();
+
+    private void EndAndroidPreview(string status)
+    {
+        StopMicrophone();
+        SetMicrophoneStatus(status);
+        Interlocked.Exchange(ref _uiRefreshPending, 1);
+    }
+
+    private void TickAndroidMicrophone()
+    {
+        if (!IsListening) return;
+        long now = Environment.TickCount64;
+        var test = _androidTest;
+        var room = _monitorRoom;
+        if (room != null)
+        {
+            if (!ReferenceEquals(room, VoiceChatRoom.Current) || room.MicrophoneTest != test)
+            {
+                EndAndroidPreview(test?.Completed == true ? test.Status : "Voice room changed - restart the microphone test");
+                return;
+            }
+            OnLevel(room.LocalMicLevel, room.LocalMicLevel >= 0.035f);
+        }
+        else
+        {
+            var mic = _androidMicrophone;
+            mic?.Tick();
+            _androidMonitorOutput?.Tick();
+            if (!ReferenceEquals(VoiceChatRoom.Current, _standaloneRoom) || mic?.CaptureRequested == false ||
+#if STARLIGHT
+                mic?.RouteChanged == true ||
+#endif
+                (mic != null && !mic.IsCapturing && now >= _androidDeadlineMs))
+            {
+                EndAndroidPreview("Microphone unavailable - restart the microphone test");
+                return;
+            }
+            if (test?.Playing == true && mic != null) StopAndroidCaptureOnly();
+        }
+        if (test == null) return;
+        test.Tick(now);
+        if (test.Ended || now >= _androidDeadlineMs)
+            EndAndroidPreview(test.Ended ? test.Status : "Microphone test timed out");
+    }
+
+    private static AndroidCaptureEffects PreviewEffects(FirstRunSetupDraft draft)
+        => new(draft.EchoCancellation, draft.NoiseSuppression, draft.AutomaticMicGain);
+
+    private void AttachPreviewInput(AndroidMicrophone microphone, AndroidMicrophoneMonitor.Test? test)
+    {
+        var filter = new AndroidVoiceFilter();
+        var frame = new float[AudioHelpers.FrameSize];
+        int fill = 0;
+#if STARLIGHT
+        int revision = 0;
+#endif
+        microphone.DataAvailable += (samples, count) =>
+        {
+            var draft = _androidDraft;
+            if (microphone != _androidMicrophone || draft == null || test?.Recording == false) return;
+            var software = PreviewEffects(draft);
+#if STARLIGHT
+            if (revision != microphone.Revision)
+            {
+                revision = microphone.Revision;
+                filter.Reset();
+                fill = 0;
+            }
+            software = software.Software(microphone.ActiveEffects);
+#endif
+            int offset = 0;
+            while (offset < count)
+            {
+                int take = Math.Min(frame.Length - fill, count - offset);
+                Array.Copy(samples, offset, frame, fill, take);
+                offset += take;
+                fill += take;
+                if (fill < frame.Length) continue;
+                fill = 0;
+                filter.Process(frame, software.Noise, draft.StrongerNoiseSuppression, software.Gain);
+                test?.Write(frame);
+                float peak = AudioHelpers.MeasurePeak(frame, frame.Length) * draft.MicVolume;
+                if (microphone == _androidMicrophone) OnLevel(peak, peak >= EffectiveVadThreshold(draft));
+            }
+        };
     }
 
     private void StopAndroidCaptureOnly()
     {
-        if (_androidMicrophone == null) return;
-        _androidMicrophone.DataAvailable -= OnAndroidSamples;
-        _androidMicrophone.SamplesDropped -= ResetAndroidPreviewFrame;
-        ResetAndroidPreviewFrame(0);
-        _androidMicrophone.Dispose();
+        var mic = _androidMicrophone;
         _androidMicrophone = null;
+        mic?.Dispose();
     }
 
     private void StartAndroidTone(float volume)

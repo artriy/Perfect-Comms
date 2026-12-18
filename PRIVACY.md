@@ -22,6 +22,11 @@ Opus packets may carry up to 100 ms of encrypted speech redundancy so an authori
 short network loss. This history is transient, and the encoder is reset at microphone stop/start and before
 a newly authorized peer is added so that peer cannot recover speech from before its authorization boundary.
 
+On Android, the microphone test in settings pauses transmission, records up to three seconds in memory
+and plays the clip locally once. The test buffer is cleared as it plays or when the test is cancelled.
+The clip is not sent to other players or written to disk. The first-run microphone meter does not record
+a playback clip.
+
 ## Optional local OBS recording
 
 **OBS Recording Integration** is off by default and available only on native Windows with the separately

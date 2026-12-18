@@ -1,17 +1,17 @@
-# Mod Integration (API 1.2 quickstart)
+# Mod Integration (API 1.3 quickstart)
 
-Perfect Comms API 1.2 lets a role mod add voice policy without forking Perfect Comms. Compile against the reference-only `PerfectComms.Api` package, treat Perfect Comms as a soft runtime dependency, and register only after plugin id `com.edgetel.perfectcomms` is present.
+Perfect Comms API 1.3 lets a role mod add voice policy without forking Perfect Comms. Compile against the reference-only `PerfectComms.Api` package, treat Perfect Comms as a soft runtime dependency, and register only after plugin id `com.edgetel.perfectcomms` is present.
 
 > Full guide: <https://artriy.github.io/Perfect-Comms/api/>
 
 ## Build-time package
 
-API 1.2 starts with Perfect Comms 4.1.7 and is unchanged since. The API package is versioned separately: package `4.1.7.1` works with Perfect Comms 4.1.7 and later.
+Package `4.1.14` targets API 1.3, introduced in Perfect Comms 4.1.14. Package `4.1.7.1` targets API 1.2, introduced in Perfect Comms 4.1.7.
 
 ```xml
 <ItemGroup>
   <PackageReference Include="PerfectComms.Api"
-                    Version="4.1.7.1"
+                    Version="4.1.14"
                     PrivateAssets="all" />
 </ItemGroup>
 ```
@@ -70,11 +70,11 @@ Register once. Call `Unregister(Mod)` before a supported dynamic unload or reloa
 
 ## Compatibility and capability checks
 
-API 1.2 preserves all API 1.0 and 1.1 enum values, positional record constructors, and registration signatures. Existing integrations using gates, channels, listener callbacks, host options, tabs, or overlay privacy can run unchanged.
+API 1.3 adds only `PerfectCommsApi.IsInputBlocked` and `VoiceApiCapability.InputBlocking`. Existing integrations need no rebuild.
 
 Between Perfect Comms 4.1.6 (API 1.1) and API 1.2 the public API only gained members: Managed Team Radio, `RegisterAnimatedColorRule`, host-option `LegacyBinding` and `TeamRadioEnabled`, `BypassTaskVoiceGates`, `SightObscured`, and their capability flags.
 
-`PerfectCommsApi.ApiVersion` is the compile-time constant `"1.2"`; a consuming compiler embeds it, so it cannot identify the installed runtime. Current builds expose:
+`PerfectCommsApi.ApiVersion` is the compile-time constant `"1.3"`; a consuming compiler embeds it, so it cannot identify the installed runtime. Current builds expose:
 
 ```csharp
 string runtime = PerfectCommsApi.RuntimeApiVersion;
@@ -89,7 +89,23 @@ bool hasManagedRoleParity = PerfectCommsApi.Supports(
     VoiceApiCapability.ListenerSightObscuration);
 ```
 
-`Supports` requires every requested flag and returns `false` for `None`. Perfect Comms 4.1.0 to 4.1.6 (API 1.1) also expose `RuntimeApiVersion`, `Capabilities`, and `Supports`, but not the API 1.2 members or flags; older builds have no probe members at all. If a bridge must also run on older builds, probe new members by reflection before entering code that references them. Otherwise state Perfect Comms 4.1.7 as the minimum release.
+`Supports` requires every requested flag and returns `false` for `None`. Perfect Comms 4.1.0 to 4.1.6 (API 1.1) expose the probes but not API 1.2 features. Builds before 4.1.0 have no probes: check for them by reflection before entering a bridge that calls `Supports`.
+
+### Guard wheel controls and hotkeys
+
+For an EHR-style input handler, check plugin presence first. Before consuming wheel input or hotkeys, return if the plugin is present and `PerfectCommsBridge.BlocksInput()` is true. Add these methods to the lazy bridge above for Perfect Comms 4.1.0 and later:
+
+```csharp
+[MethodImpl(MethodImplOptions.NoInlining)]
+internal static bool BlocksInput() =>
+    PerfectCommsApi.Supports(VoiceApiCapability.InputBlocking) &&
+    ReadInputBlock();
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+private static bool ReadInputBlock() => PerfectCommsApi.IsInputBlocked;
+```
+
+Keep the getter in its own method so runtimes before 4.1.14 can skip it. Read the current state on each input pass. See the [input handler example](api/reference.md#input-blocking).
 
 ## Implemented primitives
 
@@ -146,7 +162,7 @@ The full TOU-Mira parity matrix and copyable recipes are in [Examples](https://a
 
 ## Current status / limitations
 
-**Currently broken:** None of the documented API 1.2 primitives on this page.
+**Currently broken:** None of the documented API 1.3 primitives on this page.
 
 - Perfect Comms synchronizes registered host-option values and persists the local host's values in its global BepInEx config. It does not discover your roles, modifiers, channel membership, phase bookkeeping, temporary permissions, aliases, or role RPCs. Managed Team Radio owns only Perfect Comms' existing selector/input/capture/wire path; your mod still supplies current membership keys and gameplay policy.
 - Host-option snapshots and locally evaluated callbacks are cooperative lobby policy, not hostile-client security. A modified client can ignore or forge local behavior.

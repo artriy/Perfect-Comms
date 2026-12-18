@@ -1625,7 +1625,7 @@ internal static partial class VoiceUiKit
             if (!_resetVisible) return;
             float shift = Mathf.Max(0f, title.anchoredPosition.y - (Height - HelpHit) * 0.5f);
             _resetHit!.anchoredPosition = new Vector2(x, -shift);
-            _resetGlyph!.rectTransform.anchoredPosition = new Vector2(0f, shift);
+            _resetGlyph!.rectTransform.anchoredPosition = new Vector2(help ? -(HelpHit - HelpBadge) * 0.125f : 0f, shift);
         }
 
         private void TickReset(bool overRow)
@@ -1989,6 +1989,9 @@ internal static partial class VoiceUiKit
         private readonly Action<float> _set;
         private readonly float _min, _max;
         private readonly Func<float, string> _fmt;
+        private float _defaultValue;
+        private string? _defaultLabel;
+        private string? _displayLabel;
         private RectTransform _hitBand = null!;
         private RectTransform _track = null!;
         private RectTransform _fill = null!;
@@ -2010,6 +2013,16 @@ internal static partial class VoiceUiKit
             _max = max;
             _fmt = fmt;
         }
+
+        internal Row WithSliderReset(float original)
+        {
+            _defaultValue = original;
+            _defaultLabel = _fmt(original);
+            return WithReset(() => _displayLabel != _defaultLabel, () => _set(original));
+        }
+
+        internal static float SnapDefault(float value, float original, string? defaultLabel, string displayLabel)
+            => displayLabel == defaultLabel ? original : value;
 
         public SliderRow Build(
             RectTransform pane,
@@ -2094,7 +2107,7 @@ internal static partial class VoiceUiKit
         private float Normalized() => Mathf.Approximately(_max, _min) ? 0f : Mathf.Clamp01((_get() - _min) / (_max - _min));
 
         private float _lastRaw = float.NaN;
-        private void ApplyVisual(float t)
+        private void ApplyVisual(float t, float? input = null, string? label = null)
         {
             float w = _track.sizeDelta.x;
             _fill.sizeDelta = new Vector2(w * t, SliderThickness);
@@ -2103,7 +2116,8 @@ internal static partial class VoiceUiKit
             if (raw != _lastRaw)
             {
                 _lastRaw = raw;
-                _value.text = _fmt(raw);
+                string display = raw == input && label != null ? label : _fmt(raw);
+                if (_displayLabel != display) _value.text = _displayLabel = display;
             }
         }
 
@@ -2129,8 +2143,11 @@ internal static partial class VoiceUiKit
             if (!LocalPoint(_track, out var lp)) return;
             float w = _track.sizeDelta.x;
             float t = Mathf.Clamp01(lp.x / w);
-            _set(_min + t * (_max - _min));
-            ApplyVisual(t);
+            float raw = _min + t * (_max - _min);
+            string label = _fmt(raw);
+            float value = SnapDefault(raw, _defaultValue, _defaultLabel, label);
+            if (_get() != value) _set(value);
+            ApplyVisual(Normalized(), value, label);
         }
 
         public override void Tick(float dt)
@@ -3008,6 +3025,8 @@ internal static partial class VoiceUiKit
         private RectTransform _knob = null!;
         private LiveLevelMeter _levelMeter = null!;
         private Image _avatarGlow = null!;
+        private TextMeshProUGUI _route = null!;
+        private string _routeLabel = string.Empty;
         private RectTransform _resetRt = null!;
         private Image _resetImg = null!;
         private TextMeshProUGUI _value = null!;
@@ -3071,10 +3090,17 @@ internal static partial class VoiceUiKit
             Title.richText = false;
             Title.rectTransform.sizeDelta = new Vector2(textColW, 42f);
             Title.rectTransform.anchoredPosition = new Vector2(textLeft, 14f);
-            _levelMeter = new LiveLevelMeter(Root, "MeterTrack", textColW, 9f, trackColor: ControlBg);
+            const float routeWidth = 112f;
+            _route = Text("Route", Root, "", 20f, TextMuted, TextAlignmentOptions.Right);
+            _route.richText = false;
+            _route.enableWordWrapping = false;
+            _route.rectTransform.Anchor(new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(1f, 0.5f));
+            _route.rectTransform.sizeDelta = new Vector2(routeWidth, 30f);
+            _route.rectTransform.anchoredPosition = new Vector2(textLeft + textColW, -19f);
+            _levelMeter = new LiveLevelMeter(Root, "MeterTrack", textColW - routeWidth - 8f, 9f, trackColor: ControlBg);
             _levelMeter.Root.Anchor(
                 new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f));
-            _levelMeter.Root.anchoredPosition = new Vector2(textLeft, -15f);
+            _levelMeter.Root.anchoredPosition = new Vector2(textLeft, -19f);
 
 #if ANDROID
             const float resetD = 88f;
@@ -3202,6 +3228,11 @@ internal static partial class VoiceUiKit
                 _lastPct = pct;
                 _value.text = $"{pct}%";
             }
+        }
+
+        internal void SetRoute(string route)
+        {
+            if (_routeLabel != route) _route.text = _routeLabel = route;
         }
 
         public void SetLevel(float level, bool speaking)

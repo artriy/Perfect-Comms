@@ -7,6 +7,11 @@ using System.Threading;
 
 namespace PerfectComms.Starlight.Media;
 
+public readonly record struct ManagedPeerNetworkStats(
+    string PeerId, int Generation, string? LocalType, string? RemoteType, int PairChanges,
+    double? IceRttMilliseconds, double JitterMilliseconds, int TargetPackets, int Depth,
+    long Lost, long Late, long Dropped, long Starved, long Fec, long Plc);
+
 public sealed class ManagedVoiceEngine : IDisposable
 {
     private const int FrameSamples = ManagedOpusEncoder.FrameSamples;
@@ -26,6 +31,7 @@ public sealed class ManagedVoiceEngine : IDisposable
     private readonly object _micGate = new();
     private readonly object _mixerGate = new();
     private readonly Dictionary<string, PeerContext> _peers = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _audiblePeers = new(StringComparer.Ordinal);
     private readonly HashSet<string> _privateRadioReceivers = new(StringComparer.Ordinal);
     private readonly ManagedVoiceMixer _mixer = new();
     private readonly PlaybackRing _playback = new(PlaybackCapacitySamples);
@@ -90,6 +96,7 @@ public sealed class ManagedVoiceEngine : IDisposable
     public long PlaybackClockCorrectionCallbacks => _playback.ClockCorrectionCallbacks;
     public long PlaybackPumpLateCycles => Interlocked.Read(ref _playbackPumpLateCycles);
     public long PlaybackEmptyPulls => Interlocked.Read(ref _playbackEmptyPulls);
+    public long PlaybackUnderruns => _playback.Underruns;
     public bool DiagnosticsEnabled => Volatile.Read(ref _diagnosticsEnabled) != 0;
     internal static int MaximumPendingEvents => EventQueueCapacity;
     internal int PendingEventCount => Volatile.Read(ref _eventCount);
@@ -200,13 +207,14 @@ public sealed class ManagedVoiceEngine : IDisposable
         };
         peer.OpusPacketReceived += context.OnOpusPacket = (ssrc, sequence, timestamp, payload) =>
         {
+            long arrival = Environment.TickCount64;
             bool accepted;
             bool dropped = false;
             lock (_peerGate)
             {
                 accepted = _peers.TryGetValue(peerId, out PeerContext? current) &&
                     ReferenceEquals(current, context) &&
-                    context.TryAcceptOpus(ssrc, sequence, timestamp, payload, out dropped);
+                    context.TryAcceptOpus(ssrc, sequence, timestamp, payload, arrival, out dropped);
             }
             if (accepted)
                 Interlocked.Increment(ref _receivedPackets);
@@ -225,6 +233,7 @@ public sealed class ManagedVoiceEngine : IDisposable
                 {
                     if (ReferenceEquals(servers, _iceServers))
                     {
+                        context.Audible = _audiblePeers.Contains(peerId);
                         if (_peers.TryGetValue(peerId, out PeerContext? current))
                         {
                             if (current.Peer.Generation == generation)
@@ -255,7 +264,12 @@ public sealed class ManagedVoiceEngine : IDisposable
             context.Dispose();
             return duplicate;
         }
-        replaced?.Dispose();
+        if (replaced != null)
+        {
+            DiscardPlayback();
+            lock (_mixerGate) _mixer.RemovePeer(peerId);
+            replaced.Dispose();
+        }
 
         if (peer.Start(isOfferer))
             return true;
@@ -277,12 +291,14 @@ public sealed class ManagedVoiceEngine : IDisposable
                 if (!_peers.TryGetValue(peerId, out removed) || removed.Peer.Generation != generation)
                     return false;
                 _peers.Remove(peerId);
+                _audiblePeers.Remove(peerId);
                 transmissionClosed = !AnyConnectedPeerLocked();
             }
             if (transmissionClosed) _encoder?.Reset();
         }
 
         lock (_mixerGate) _mixer.RemovePeer(peerId);
+        DiscardPlayback();
         removed.Dispose();
         return true;
     }
@@ -374,17 +390,68 @@ public sealed class ManagedVoiceEngine : IDisposable
         }
     }
 
+    public void ReadNetworkStats(List<ManagedPeerNetworkStats> snapshots)
+    {
+        snapshots.Clear();
+        lock (_peerGate)
+        {
+            foreach (var context in _peers.Values)
+            {
+                var path = context.Peer.SelectedPath();
+                var jitter = context.Jitter;
+                snapshots.Add(new ManagedPeerNetworkStats(context.Peer.PeerId, context.Peer.Generation,
+                    path.Local, path.Remote, path.Changes, path.RttMilliseconds, jitter.JitterMilliseconds,
+                    jitter.TargetPackets, jitter.Count, jitter.LostPackets, jitter.LateDrops,
+                    jitter.QueueDrops + context.Ingress.DroppedPackets, jitter.StarvedFrames,
+                    context.FecFrames, context.PlcFrames));
+            }
+        }
+    }
+
+    private void DiscardPlayback()
+    {
+        lock (_playbackGate)
+        {
+            _playback.DiscardQueued();
+            Interlocked.Increment(ref _playbackVersion);
+        }
+    }
+
     public void ConfigureGameState(bool deafened, float master, IReadOnlyList<ManagedPeerRoute> routes)
     {
         ArgumentNullException.ThrowIfNull(routes);
-        lock (_mixerGate) _mixer.Configure(deafened, master, routes);
-        lock (_playbackGate)
+        bool muted = deafened || !float.IsFinite(master) || master <= 0f;
+        bool discard = muted && !_deafened;
+        lock (_mixerGate)
         {
-            if (deafened && !_deafened)
-                _playback.DiscardQueued();
-            _deafened = deafened;
-            Interlocked.Increment(ref _playbackVersion);
+            lock (_peerGate)
+            {
+                _audiblePeers.Clear();
+                for (int i = 0; !muted && i < routes.Count; i++)
+                {
+                    var route = routes[i];
+                    if (string.IsNullOrEmpty(route.PeerId)) continue;
+                    if (float.IsFinite(route.Gain) && route.Gain > 0f) _audiblePeers.Add(route.PeerId);
+                    else _audiblePeers.Remove(route.PeerId);
+                }
+                foreach (var context in _peers.Values)
+                {
+                    bool audible = _audiblePeers.Contains(context.Peer.PeerId);
+                    if (context.Audible && !audible)
+                    {
+                        context.Ingress.Reset();
+                        context.Jitter.DiscardForPrivacy();
+                        context.ResetDecoder();
+                        _mixer.RemovePeer(context.Peer.PeerId);
+                        discard = true;
+                    }
+                    context.Audible = audible;
+                }
+            }
+            _mixer.Configure(muted, master, routes);
+            _deafened = muted;
         }
+        if (discard) DiscardPlayback();
     }
 
     public void PushMic(float[] samples, int count, ulong skippedBeforeCurrent)
@@ -461,6 +528,7 @@ public sealed class ManagedVoiceEngine : IDisposable
                 sequence,
                 timestamp,
                 new ArraySegment<byte>(payload),
+                Environment.TickCount64,
                 out _);
         }
     }
@@ -511,6 +579,7 @@ public sealed class ManagedVoiceEngine : IDisposable
                 peers = new PeerContext[_peers.Count];
                 _peers.Values.CopyTo(peers, 0);
                 _peers.Clear();
+                _audiblePeers.Clear();
             }
             for (int i = 0; i < peers.Length; i++) peers[i].Dispose();
 
@@ -674,11 +743,13 @@ public sealed class ManagedVoiceEngine : IDisposable
     {
         _decodedFrames.Clear();
         long now = Environment.TickCount64;
+        long playbackVersion = Interlocked.Read(ref _playbackVersion);
         lock (_peerGate)
         {
             foreach (PeerContext context in _peers.Values)
             {
-                context.DrainIngress(now);
+                context.DrainIngress();
+                if (!context.Audible) continue;
                 RtpJitterDecision decision = context.Jitter.GetDecision(now, context.PacketScratch);
                 int decoded;
                 bool measurementEligible;
@@ -699,6 +770,7 @@ public sealed class ManagedVoiceEngine : IDisposable
                         case RtpJitterDecisionKind.Fec:
                             context.ConcealmentFrames++;
                             decoded = context.Decoder.DecodeFec(context.PacketScratch.AsSpan(0, decision.PayloadLength), context.DecodedSamples);
+                            context.FecFrames++;
                             measurementEligible = false;
                             break;
                         case RtpJitterDecisionKind.Plc:
@@ -708,6 +780,7 @@ public sealed class ManagedVoiceEngine : IDisposable
                                 continue;
                             }
                             decoded = context.Decoder.DecodePlc(context.DecodedSamples);
+                            context.PlcFrames++;
                             measurementEligible = false;
                             break;
                         case RtpJitterDecisionKind.Discontinuity:
@@ -720,7 +793,6 @@ public sealed class ManagedVoiceEngine : IDisposable
                 _decodedFrames.Add(new DecodedPeerFrame(context.Peer.PeerId, context.DecodedSamples, decoded, measurementEligible));
             }
         }
-        long playbackVersion = Interlocked.Read(ref _playbackVersion);
         lock (_mixerGate)
         {
             BeforeMixerWorkForTest?.Invoke();
@@ -923,6 +995,8 @@ public sealed class ManagedVoiceEngine : IDisposable
     private sealed class PeerContext : IDisposable
     {
         public readonly ManagedWebRtcPeer Peer;
+        public bool Audible;
+        public long FecFrames, PlcFrames;
         public readonly ManagedOpusDecoder Decoder = new();
         public readonly RtpJitterBuffer Jitter = new();
         public readonly RtpIngressRing Ingress = new(64, ManagedOpusEncoder.MaxPacketBytes);
@@ -945,9 +1019,11 @@ public sealed class ManagedVoiceEngine : IDisposable
             ushort sequence,
             uint timestamp,
             ArraySegment<byte> payload,
+            long arrival,
             out bool dropped)
         {
             dropped = false;
+            if (!Audible) return false;
             if (!_hasActiveSource)
             {
                 _activeSource = ssrc;
@@ -963,9 +1039,9 @@ public sealed class ManagedVoiceEngine : IDisposable
                 Volatile.Write(ref _sourceResetRequested, 1);
                 _activeSource = ssrc;
             }
-            return Ingress.TryWrite(sequence, timestamp, payload, out dropped);
+            return Ingress.TryWrite(sequence, timestamp, payload, arrival, out dropped);
         }
-        public void DrainIngress(long now)
+        public void DrainIngress()
         {
             if (Interlocked.Exchange(ref _resetMediaRequested, 0) != 0)
             {
@@ -980,8 +1056,8 @@ public sealed class ManagedVoiceEngine : IDisposable
                 Jitter.Reset();
                 SourceEpoch++;
             }
-            while (Ingress.TryRead(PacketScratch, out ushort sequence, out uint timestamp, out int length))
-                Jitter.Push(sequence, timestamp, PacketScratch.AsSpan(0, length), now);
+            while (Ingress.TryRead(PacketScratch, out ushort sequence, out uint timestamp, out int length, out long arrival))
+                Jitter.Push(sequence, timestamp, PacketScratch.AsSpan(0, length), arrival);
         }
         public void RequestMediaReset() => Volatile.Write(ref _resetMediaRequested, 1);
         public void ResetDecoder()
@@ -1015,9 +1091,19 @@ public sealed class ManagedVoiceEngine : IDisposable
         private readonly uint[] _timestamps;
         private readonly int[] _lengths;
         private long _read, _write, _dropped;
-        public RtpIngressRing(int capacity, int payloadCapacity) { _capacity = capacity; _payloadCapacity = payloadCapacity; _payloads = new byte[checked(capacity * payloadCapacity)]; _sequences = new ushort[capacity]; _timestamps = new uint[capacity]; _lengths = new int[capacity]; }
+        private readonly long[] _arrivals;
+        public RtpIngressRing(int capacity, int payloadCapacity)
+        {
+            _capacity = capacity;
+            _payloadCapacity = payloadCapacity;
+            _payloads = new byte[checked(capacity * payloadCapacity)];
+            _sequences = new ushort[capacity];
+            _timestamps = new uint[capacity];
+            _lengths = new int[capacity];
+            _arrivals = new long[capacity];
+        }
         public long DroppedPackets => Interlocked.Read(ref _dropped);
-        public bool TryWrite(ushort sequence, uint timestamp, ArraySegment<byte> payload, out bool dropped)
+        public bool TryWrite(ushort sequence, uint timestamp, ArraySegment<byte> payload, long arrival, out bool dropped)
         {
             dropped = false;
             if (payload.Array is null || payload.Count <= 0 || payload.Count > _payloadCapacity) return false;
@@ -1032,16 +1118,18 @@ public sealed class ManagedVoiceEngine : IDisposable
                 int slot = (int)(_write % _capacity);
                 payload.AsSpan().CopyTo(_payloads.AsSpan(slot * _payloadCapacity, payload.Count));
                 _sequences[slot] = sequence; _timestamps[slot] = timestamp; _lengths[slot] = payload.Count;
+                _arrivals[slot] = arrival;
                 _write++;
                 return true;
             }
         }
-        public bool TryRead(Span<byte> payload, out ushort sequence, out uint timestamp, out int length)
+        public bool TryRead(Span<byte> payload, out ushort sequence, out uint timestamp, out int length, out long arrival)
         {
             lock (_gate)
             {
-                if (_read == _write) { sequence = 0; timestamp = 0; length = 0; return false; }
+                if (_read == _write) { sequence = 0; timestamp = 0; length = 0; arrival = 0; return false; }
                 int slot = (int)(_read % _capacity);
+                arrival = _arrivals[slot];
                 sequence = _sequences[slot]; timestamp = _timestamps[slot]; length = _lengths[slot];
                 _payloads.AsSpan(slot * _payloadCapacity, length).CopyTo(payload);
                 _read++;
@@ -1059,6 +1147,8 @@ public sealed class ManagedVoiceEngine : IDisposable
         private readonly float[] _samples;
         private long _read, _write;
         private int _primed;
+        private long _underruns;
+        public long Underruns => Interlocked.Read(ref _underruns);
         private long _highWater, _dropped, _zeroFilled, _skipped, _primingZeroFilled, _clockCorrectionSamples, _clockCorrectionCallbacks;
         public PlaybackRing(int capacity) => _samples = new float[capacity];
         public int DepthSamples => (int)Math.Clamp(Volatile.Read(ref _write) - Volatile.Read(ref _read), 0, _samples.Length);
@@ -1093,26 +1183,60 @@ public sealed class ManagedVoiceEngine : IDisposable
                 if (depth < PlaybackPrimeSamples) { destination.Clear(); Interlocked.Add(ref _zeroFilled, destination.Length); Interlocked.Add(ref _primingZeroFilled, destination.Length); return true; }
                 Volatile.Write(ref _primed, 1);
             }
-            if (depth > PlaybackMaximumLatencySamples)
+            if (depth == _samples.Length)
             {
-                int skip = (depth - PlaybackPrimeSamples) & ~1;
-                read += skip; depth -= skip;
-                Interlocked.Add(ref _skipped, skip); Interlocked.Add(ref _clockCorrectionSamples, skip); Interlocked.Increment(ref _clockCorrectionCallbacks);
+                int skip = depth - PlaybackPrimeSamples;
+                read += skip;
+                depth -= skip;
+                Interlocked.Add(ref _skipped, skip);
+            }
+            int frames = destination.Length / 2;
+            int correction = 0;
+            if (frames >= 32 && (destination.Length & 1) == 0 && (read & 1) == 0)
+            {
+                if (depth > PlaybackMaximumLatencySamples && depth > destination.Length)
+                    correction = Math.Min(frames / 50 + 1, (depth - destination.Length) / 2);
+                else if (depth < StereoFrameSamples * 2 && depth >= destination.Length - 2 * (frames / 50 + 1))
+                    correction = -(frames / 50 + 1);
+            }
+            if (correction != 0)
+            {
+                int consumed = frames + correction;
+                double step = (consumed - 1d) / (frames - 1);
+                for (int frame = 0; frame < frames; frame++)
+                {
+                    double position = frame * step;
+                    int index = Math.Min((int)position, consumed - 2);
+                    float fraction = (float)(position - index);
+                    int left = (int)((read + index * 2) % _samples.Length);
+                    int next = (left + 2) % _samples.Length;
+                    destination[frame * 2] = _samples[left] + fraction * (_samples[next] - _samples[left]);
+                    destination[frame * 2 + 1] = _samples[left + 1] + fraction * (_samples[next + 1] - _samples[left + 1]);
+                }
+                Volatile.Write(ref _read, read + consumed * 2);
+                Interlocked.Add(ref _clockCorrectionSamples, Math.Abs(correction) * 2);
+                Interlocked.Increment(ref _clockCorrectionCallbacks);
+                return false;
             }
             int count = Math.Min(depth, destination.Length);
             for (int i = 0; i < count; i++) destination[i] = _samples[(int)((read + i) % _samples.Length)];
             Volatile.Write(ref _read, read + count);
-            if (count < destination.Length) { destination[count..].Clear(); Interlocked.Add(ref _zeroFilled, destination.Length - count); Volatile.Write(ref _primed, 0); }
+            if (count < destination.Length)
+            {
+                destination[count..].Clear();
+                Interlocked.Add(ref _zeroFilled, destination.Length - count);
+                Interlocked.Increment(ref _underruns);
+            }
             return count == 0;
         }
         public void DiscardQueued()
         {
             Volatile.Write(ref _read, Volatile.Read(ref _write));
-            Volatile.Write(ref _primed, 0);
         }
         public void Reset()
         {
             Array.Clear(_samples); Volatile.Write(ref _read, 0); Volatile.Write(ref _write, 0); Volatile.Write(ref _primed, 0);
+            Interlocked.Exchange(ref _underruns, 0);
             Interlocked.Exchange(ref _highWater, 0); Interlocked.Exchange(ref _dropped, 0); Interlocked.Exchange(ref _zeroFilled, 0); Interlocked.Exchange(ref _skipped, 0); Interlocked.Exchange(ref _primingZeroFilled, 0); Interlocked.Exchange(ref _clockCorrectionSamples, 0); Interlocked.Exchange(ref _clockCorrectionCallbacks, 0);
         }
         private void UpdateHighWater(int depth)

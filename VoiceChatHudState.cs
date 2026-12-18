@@ -920,13 +920,13 @@ public static partial class VoiceChatHudState
             {
                 if (sr != null) { sr.sprite = Sprites.MicOff; sr.color = new Color(1f, 0.65f, 0.15f); }
             }
-            else if (_speakerMuted)
+            else if (_speakerMuted || IsManualMuteActive())
             {
-                if (sr != null) { sr.sprite = Sprites.MicOff; sr.color = new Color(1f, 0.4f, 0.4f); }
-            }
-            else if (IsManualMuteActive())
-            {
-                if (sr != null) { sr.sprite = Sprites.MicOff; sr.color = new Color(1f, 0.4f, 0.4f); }
+                if (sr != null)
+                {
+                    sr.sprite = Sprites.MicOff;
+                    sr.color = MutedMicColor(IsManualMuteActive());
+                }
             }
             else if (IsInTeamRadioMode())
             {
@@ -1193,6 +1193,9 @@ public static partial class VoiceChatHudState
         ShowCompactStatus(next == VoiceMicMode.PushToTalk ? "Push To Talk" : "Open Mic");
     }
 
+    internal static Color MutedMicColor(bool manual)
+        => manual ? new Color(1f, 0.4f, 0.4f) : new Color(0.72f, 0.74f, 0.77f);
+
     private static bool IsManualMuteActive()
         => _pushToMuteHeld || (_micMuted && !IsPushToTalkMode());
 
@@ -1202,6 +1205,12 @@ public static partial class VoiceChatHudState
         if (IsPushToTalkMode()) { SetMuted(false); return; }
         SetMuted(!_micMuted);
     }
+
+    internal static bool KeepMicClosedOnReset(VoiceMicMode previousMode, bool manuallyMuted)
+        => manuallyMuted || previousMode == VoiceMicMode.PushToTalk;
+
+    internal static void ApplyResetMicMode(VoiceMicMode previousMode)
+        => SetMuted(KeepMicClosedOnReset(previousMode, _micMuted));
 
     internal static void SetMuted(bool muted)
     {
@@ -1742,6 +1751,11 @@ public static partial class VoiceChatHudState
             float x = Mathf.Min(group.X, menu.X), y = Mathf.Min(group.Y, menu.Y);
             group = new VoiceHudRect(x, y, Mathf.Max(group.XMax, menu.XMax) - x, Mathf.Max(group.YMax, menu.YMax) - y);
         }
+        return ViewportBounds(cam, group);
+    }
+
+    private static VoiceHudRect ViewportBounds(Camera cam, VoiceHudRect group)
+    {
         var screen = cam.pixelRect;
         if (screen.width <= 0f || screen.height <= 0f) return default;
         return new VoiceHudRect((group.X - screen.x) / screen.width, (group.Y - screen.y) / screen.height,
@@ -1755,7 +1769,8 @@ public static partial class VoiceChatHudState
         if (cam == null) return;
 
         VoiceHudRect safe = NormalizedSafeViewportRect(cam);
-        var bounds = ControlViewportBounds(cam);
+        bool compact = _voiceControlsHudEnabled && UseQuickActions && _buttonLayout.Launcher.Width > 0f;
+        var bounds = compact ? ViewportBounds(cam, _buttonLayout.Group) : ControlViewportBounds(cam);
         if (bounds.Width <= 0f)
         {
             var anchor = SafeViewportAnchor(safe, _btnX, _btnY);
@@ -1776,46 +1791,39 @@ public static partial class VoiceChatHudState
             statusMaxY = center.y + CompactStatusFallbackHalfHeightViewport;
         }
 
-        float alignX = bounds.CenterX - (statusMinX + statusMaxX) * 0.5f;
-        bool placeAbove = bounds.CenterY <= safe.CenterY;
-        float alignY = placeAbove
-            ? bounds.YMax + CompactStatusViewportGap - statusMinY
-            : bounds.YMin - CompactStatusViewportGap - statusMaxY;
-
-        float shiftedMinX = statusMinX + alignX;
-        float shiftedMaxX = statusMaxX + alignX;
-        float shiftedMinY = statusMinY + alignY;
-        float shiftedMaxY = statusMaxY + alignY;
-        float paddingX = Mathf.Min(CompactStatusViewportPadding, safe.Width * 0.25f);
-        float paddingY = Mathf.Min(CompactStatusViewportPadding, safe.Height * 0.25f);
-        VoiceHudPoint clamp = CalculateViewportRectShift(
-            new VoiceHudRect(
-                shiftedMinX,
-                shiftedMinY,
-                shiftedMaxX - shiftedMinX,
-                shiftedMaxY - shiftedMinY),
-            safe,
-            paddingX,
-            paddingY);
-        float clampX = clamp.X;
-        float clampY = clamp.Y;
-        if (shiftedMinY + clampY < bounds.YMax && shiftedMaxY + clampY > bounds.YMin)
-        {
-            float width = statusMaxX - statusMinX;
-            float height = statusMaxY - statusMinY;
-            if (TryPlaceGhostListeningNotice(safe, width, height, bounds, default, out var free))
-            {
-                clampX = free.X - shiftedMinX;
-                clampY = free.Y - shiftedMinY;
-            }
-        }
-
+        var launcher = compact ? ViewportBounds(cam, _buttonLayout.Launcher) : default;
+        var popup = compact ? ViewportBounds(cam, _quickActions?.Popup ?? default) : default;
+        var position = StatusPosition(safe, bounds, launcher, popup, statusMaxX - statusMinX, statusMaxY - statusMinY);
         var origin = cam.ViewportToWorldPoint(new Vector3(0f, 0f, ButtonViewportDepth));
         var shifted = cam.ViewportToWorldPoint(
-            new Vector3(alignX + clampX, alignY + clampY, ButtonViewportDepth));
+            new Vector3(position.X - statusMinX, position.Y - statusMinY, ButtonViewportDepth));
         var delta = shifted - origin;
         delta.z = 0f;
         _compactStatusObj.transform.position += delta;
+    }
+
+    internal static VoiceHudPoint StatusPosition(VoiceHudRect safe, VoiceHudRect group, VoiceHudRect launcher,
+        VoiceHudRect popup, float width, float height)
+    {
+        bool compact = launcher.Width > 0f;
+        float center = compact ? launcher.CenterX : group.CenterX;
+        bool preferAbove = !compact && group.CenterY <= safe.CenterY;
+        float paddingX = MathF.Min(CompactStatusViewportPadding, safe.Width * 0.25f);
+        float paddingY = MathF.Min(CompactStatusViewportPadding, safe.Height * 0.25f);
+        VoiceHudPoint preferred = default;
+        for (int side = 0; side < 2; side++)
+        {
+            bool above = side == 0 ? preferAbove : !preferAbove;
+            float y = above ? group.YMax + CompactStatusViewportGap : group.YMin - CompactStatusViewportGap - height;
+            var candidate = new VoiceHudRect(center - width * 0.5f, y, width, height);
+            var shift = CalculateViewportRectShift(candidate, safe, paddingX, paddingY);
+            var placed = new VoiceHudRect(candidate.X + shift.X, y + shift.Y, width, height);
+            if (side == 0) preferred = new VoiceHudPoint(placed.X, placed.Y);
+            if (!GhostListeningNoticeOverlaps(placed, group, paddingY) &&
+                !GhostListeningNoticeOverlaps(placed, popup, paddingY))
+                return new VoiceHudPoint(placed.X, placed.Y);
+        }
+        return TryPlaceGhostListeningNotice(safe, width, height, group, popup, out var free) ? free : preferred;
     }
 
     private static bool TryGetCompactStatusViewportBounds(
@@ -1938,8 +1946,7 @@ public static partial class VoiceChatHudState
 #if ANDROID
         string status = TryGetLocalTransmitBlockReason(out string transmitBlockReason)
             ? transmitBlockReason
-            : _speakerMuted ? "Deafened"
-            : IsManualMuteActive() ? "Muted"
+            : _speakerMuted || IsManualMuteActive() ? VoiceCompactStatusPolicy.StateText(IsManualMuteActive(), _speakerMuted)
             : IsInTeamRadioMode() ? $"Team Radio: {TeamRadioDisplayName(NormalizeTeamRadioState())} (held)"
             : GhostListeningMicrophoneStatus() is { Length: > 0 } audienceStatus ? audienceStatus
             : pushToTalkMode ? "Push To Talk"
@@ -1964,8 +1971,8 @@ public static partial class VoiceChatHudState
         }
         else if (_speakerMuted)
         {
-            title = "Mic paused";
-            action = "Undeafen to use your mic";
+            title = IsManualMuteActive() ? "Muted / Deafened" : "Mic paused";
+            action = IsManualMuteActive() ? "Undeafening keeps your mic muted" : "Undeafen to use your mic";
         }
         else if (_pushToMuteHeld && !_micMuted)
         {

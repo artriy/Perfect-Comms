@@ -20,14 +20,17 @@ public sealed class ManagedOpusEncoder : IDisposable
     private float _noiseGateThreshold = 0.005f;
     private bool _disposed;
 
-    public ManagedOpusEncoder()
+    public ManagedOpusEncoder() : this(64_000) { }
+
+    internal ManagedOpusEncoder(int bitrate)
     {
         OpusCodecFactory.AttemptToUseNativeLibrary = false;
         _encoder = OpusCodecFactory.CreateEncoder(
             SampleRate,
             1,
             OpusApplication.OPUS_APPLICATION_VOIP);
-        _encoder.Bitrate = 48_000;
+        _encoder.Bitrate = bitrate;
+        _encoder.SignalType = OpusSignal.OPUS_SIGNAL_VOICE;
         _encoder.UseVBR = true;
         _encoder.UseConstrainedVBR = true;
         _encoder.Complexity = 10;

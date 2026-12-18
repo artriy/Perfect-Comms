@@ -164,6 +164,7 @@ internal static class Program
             "System.Xml.ReaderWriter|10.0.0.0|b03f5f7f11d50a3a",
             "System.Xml.XDocument|10.0.0.0|b03f5f7f11d50a3a",
             "Unity.TextMeshPro|0.0.0.0|",
+            "UnityEngine.AndroidJNIModule|0.0.0.0|",
             "UnityEngine.AnimationModule|0.0.0.0|",
             "UnityEngine.AudioModule|0.0.0.0|",
             "UnityEngine.CoreModule|0.0.0.0|",

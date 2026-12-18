@@ -10,9 +10,10 @@ public sealed class VoiceModRegistryOverlayPrivacyTests : IDisposable
     private readonly VoiceOverlaySpeakerContext _speakerContext = FakeSpeakerContext();
 
     [Fact]
-    public void OverlayPrivacyRemainsAvailableInApiVersion12()
+    public void OverlayPrivacyRemainsIndependentlyDiscoverable()
     {
-        Assert.Equal("1.2", PerfectCommsApi.ApiVersion);
+        Assert.True(PerfectCommsApi.Supports(VoiceApiCapability.OverlayPrivacy));
+        Assert.False(PerfectCommsApi.Supports(VoiceApiCapability.OverlayPrivacy | (VoiceApiCapability)(1 << 30)));
     }
 
     [Fact]

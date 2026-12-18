@@ -24,7 +24,7 @@ Find your symptom below. HUD connection messages are explained in [Compatibility
 ## Others can't hear you
 
 1. Check you are not muted. In **Push To Talk** mode, hold **Push To Talk (Hold)** (<kbd>C</kbd> by default).
-2. Check the selected **Microphone** and select **Microphone test > Start test**.
+2. Open **Devices > Microphone test > Start test**. On Android, speak for three seconds, then listen for one private replay. On desktop, check the selected microphone and try **Delayed Playback** to hear yourself one second later.
 3. Check **Mic Volume** and **Mic Sensitivity**.
 4. Grant the game microphone permission in your OS. On Android, grant it to Starlight; without it you can hear others but your mic stays off.
 
@@ -66,6 +66,12 @@ Other antivirus software: add the same folder as an exclusion.
 - **Perfect Comms Audio is missing from OBS:** enable **Audio > OBS Compatibility Mode** (native Windows), enter a voice lobby, and wait for the minimized **Perfect Comms Audio** window. Then reopen the **Application Audio Capture** source properties to refresh its list. No other player is needed.
 - **Recording plugin problems:** see [Status and recording problems](/obs#status-and-recording-problems).
 
+## Voice cuts out or stutters
+
+On Android and desktop, open **Player volumes** while both players are in voice. **Direct** means a peer connection; **Relay** means a server forwards the audio. Either can work normally. Note if **Connecting** persists or the route changes when speech breaks up. A clear local microphone test alone cannot rule out a problem in live voice.
+
 ## Collect logs for a bug report
 
-Enable **Voice settings > Advanced > Diagnostics**, reproduce the problem, and collect `BepInEx/LogOutput.log`. Diagnostics turns off on the next launch.
+For live voice problems, enable **Voice settings > Advanced > Diagnostics** on both devices. Join the same lobby and take turns talking to each other. A solo test does not capture the connection between players.
+
+Note the time and time zone of each stutter, who was speaking, who heard the gap, and the route shown in **Player volumes**. Collect logs from both players for that interval. On desktop, include `BepInEx/LogOutput.log`. On Android, include the Starlight log and phone model. Diagnostics turns off on the next launch.

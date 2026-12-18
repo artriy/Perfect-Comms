@@ -6,9 +6,12 @@ namespace PerfectComms.Starlight.Tests;
 public sealed class StarlightCaptureTests
 {
     [Theory]
+    [InlineData(96_000)]
     [InlineData(44_100)]
     [InlineData(32_000)]
+    [InlineData(22_050)]
     [InlineData(16_000)]
+    [InlineData(8_000)]
     public void OneSecondAtFallbackRateProducesExactlyOneSecondAt48K(int sourceRate)
     {
         var resampler = new StarlightCaptureResampler(sourceRate);
@@ -26,7 +29,7 @@ public sealed class StarlightCaptureTests
             var output = new float[resampler.GetMaximumOutputSamples(count)];
             int written = resampler.Convert(source.AsSpan(offset, count), output);
 
-            Assert.InRange(written, 1, output.Length);
+            Assert.InRange(written, sourceRate > 48_000 ? 0 : 1, output.Length);
             for (int i = 0; i < written; i++)
             {
                 Assert.True(float.IsFinite(output[i]));
@@ -64,50 +67,43 @@ public sealed class StarlightCaptureTests
     }
 
     [Theory]
-    [InlineData(16, 480, 0)]
-    [InlineData(100, 4_320, 0)]
-    [InlineData(140, 5_760, 960)]
-    [InlineData(250, 5_760, 6_240)]
-    public void GapClassificationRequiresAMaterialElapsedSampleDeficit(
-        int elapsedMilliseconds,
-        int deliveredSamples,
-        int expectedDroppedSamples)
+    [InlineData(44_100)]
+    [InlineData(22_050)]
+    [InlineData(96_000)]
+    public void PartialReadsKeepSameWaveformAsOneContiguousRead(int rate)
     {
-        int dropped = AndroidMicrophone.InferMaterialGapSamples(
-            elapsedMilliseconds,
-            1_000,
-            48_000,
-            deliveredSamples);
+        var source = Enumerable.Range(0, rate / 10).Select(i => MathF.Sin(i * 0.05f)).ToArray();
+        var resampler = new StarlightCaptureResampler(rate);
+        var expected = new float[resampler.GetMaximumOutputSamples(source.Length)];
+        int total = resampler.Convert(source, expected);
+        resampler.Reset();
+        var actual = new float[expected.Length + 1];
+        int written = 0;
+        for (int i = 0; i < source.Length; i += 73)
+            written += resampler.Convert(source.AsSpan(i, Math.Min(73, source.Length - i)), actual.AsSpan(written));
+        Assert.Equal(total, written);
+        Assert.True(actual.AsSpan(0, written).SequenceEqual(expected));
+    }
 
-        Assert.Equal(expectedDroppedSamples, dropped);
+    [Theory]
+    [InlineData(250, 44_100, 5_292, 6_240)]
+    [InlineData(250, 16_000, 160, 11_520)]
+    [InlineData(10, 48_000, 960, 0)]
+    [InlineData(20, 32_000, 640, 0)]
+    public void PhysicalRestartExcludesSamplesDeliveredByReplacementInput(
+        int elapsedMs, int rate, int delivered, int expected)
+    {
+        Assert.Equal(expected, AndroidMicrophone.InterruptedSamples(elapsedMs, 1_000, rate, delivered));
     }
 
     [Fact]
-    public void CombinedBoundedReadsPreventAFalsePollingGap()
+    public void OnlyRequestedEffectsMissingFromTheSessionRunInSoftware()
     {
-        int firstRead = 5_760;
-        int secondRead = 480;
-
-        int dropped = AndroidMicrophone.InferMaterialGapSamples(
-            130,
-            1_000,
-            48_000,
-            firstRead + secondRead);
-
-        Assert.Equal(0, dropped);
-    }
-
-    [Fact]
-    public void FallbackRateGapIsReportedIn48KOutputSamples()
-    {
-        int droppedSource = AndroidMicrophone.InferMaterialGapSamples(
-            250,
-            1_000,
-            44_100,
-            5_292);
-
-        Assert.Equal(5_733, droppedSource);
-        Assert.Equal(6_240, AndroidMicrophone.ScaleToOutputSamples(droppedSource, 44_100));
+        var requested = new AndroidCaptureEffects(true, true, false);
+        Assert.Equal(requested, requested.Software(default));
+        Assert.Equal(new AndroidCaptureEffects(false, true, false),
+            requested.Software(new AndroidCaptureEffects(true, false, true)));
+        Assert.Equal(default(AndroidCaptureEffects), requested.Software(requested));
     }
 
     [Theory]

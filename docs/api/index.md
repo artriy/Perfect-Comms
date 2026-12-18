@@ -4,16 +4,16 @@ description: "Add voice rules to your Among Us mod with the PerfectComms.Api pac
 
 # Mod integration
 
-The `PerfectComms.Api` surface (API 1.2) lets your mod drive role voice, managed private radio, persistent host settings, concealment-safe voice UI, and sight-obscuration effects. Your mod owns the gameplay state its callbacks read; Perfect Comms never references your mod.
+`PerfectComms.Api` (API 1.3) lets your mod control role voice, managed private radio, persistent host settings, concealment-safe voice UI, and sight-obscuration effects. You can also check whether Perfect Comms is blocking game input. Your mod owns the gameplay state its callbacks read; Perfect Comms never references your mod.
 
 ## Safe setup
 
-Reference package `4.1.7.1` targets API 1.2 and works with Perfect Comms 4.1.7 and later:
+Reference package `4.1.14` targets API 1.3, introduced in Perfect Comms 4.1.14:
 
 ```xml
 <ItemGroup>
   <PackageReference Include="PerfectComms.Api"
-                    Version="4.1.7.1"
+                    Version="4.1.14"
                     PrivateAssets="all" />
 </ItemGroup>
 ```
@@ -71,7 +71,7 @@ A soft dependency only controls load order. Keep API types out of the plugin cla
 
 ## Compatibility and capability checks
 
-API 1.2 keeps every API 1.0 and 1.1 enum value, positional record constructor, and registration signature, so existing integrations need no rewrites. API 1.2 only added members; see [Compatibility contract](/api/reference#compatibility-contract) for the list.
+API 1.3 adds only `PerfectCommsApi.IsInputBlocked` and `VoiceApiCapability.InputBlocking`. Existing integrations need no rebuild. See the [compatibility contract](/api/reference#compatibility-contract).
 
 `PerfectCommsApi.ApiVersion` is a compile-time constant. Probe the installed runtime instead:
 
@@ -84,7 +84,7 @@ bool ready = PerfectCommsApi.Supports(
     VoiceApiCapability.ListenerSightObscuration);
 ```
 
-`Supports` requires every requested flag and returns `false` for `None`. Perfect Comms 4.1.0 to 4.1.6 return `false` for API 1.2 flags; builds before 4.1.0 have no probe members. To support those builds, check `Supports` (or reflect on pre-4.1.0 builds) before entering a separate non-inlined method that touches API 1.2 members. Otherwise state Perfect Comms 4.1.7 as your minimum. Details: [Runtime version and capabilities](/api/reference#runtime-version-and-capabilities).
+`Supports` requires every requested flag and returns `false` for `None`. The example checks API 1.2 features available since Perfect Comms 4.1.7. Probe `InputBlocking` separately before reading `IsInputBlocked` on 4.1.14 or later. Builds before 4.1.0 have no probe members. See [Runtime version and capabilities](/api/reference#runtime-version-and-capabilities).
 
 ## API building blocks
 
@@ -106,6 +106,8 @@ bool ready = PerfectCommsApi.Supports(
 Current Town of Us Mira builds register their full Perfect Comms integration from their own soft-dependency bridge. No claim or cutover call is needed, and Perfect Comms has no TOU-Mira adapter or duplicate settings. Without Perfect Comms, TOU-Mira skips only that registration.
 
 ### Endless Host Roles integration
+
+For EHR-style wheel controls and hotkeys, check [input blocking](/api/reference#input-blocking) before consuming input. This is guidance for integrations, not a change to EHR.
 
 [Endless Host Roles](https://github.com/Gurge44/EndlessHostRoles/blob/v8.1.2/Modules/ModCompatibility/PerfectCommsVoiceIntegration.cs) uses `RegisterVoiceRule` for chat mutes and role effects and `RegisterManagedRadioChannel` for Lovers. It reads EHR's own role state without registering a host settings tab.
 

@@ -4,84 +4,95 @@ using System.Threading;
 
 namespace VoiceChatPlugin.VoiceChat;
 
-/// <summary>
-/// Lock-free local microphone monitor shared by Unity capture and Unity's realtime playback
-/// callback. The delayed mode holds roughly one second of mono PCM before playback begins.
-/// </summary>
 internal sealed class AndroidMicrophoneMonitor
 {
-    private const int SampleRate = 48_000;
-    private const int ImmediateLatencySamples = 3_840;
-    private const int DelayedLatencySamples = SampleRate;
-    private const int CapacitySamples = SampleRate * 2;
-    private readonly float[] _monoScratch = new float[AndroidVoicePlayback.MaxInputFrames];
-    private SpscFloatRing? _ring;
-    private volatile float _gain = 1f;
-    private int _enabled;
-    private int _delayed;
+    internal const int RecordingSamples = 48_000 * 3;
+    internal const float MaximumGain = 0.5f;
+    private volatile Test? _current;
 
-    internal bool Enabled => Volatile.Read(ref _enabled) != 0;
+    internal Test? Current => _current;
+    internal bool Recording => _current?.Recording == true;
 
-    internal void Configure(bool enabled, bool delayed, float gain)
+    internal Test Begin(float gain)
     {
-        delayed &= enabled;
-        float boundedGain = float.IsFinite(gain) ? Math.Clamp(gain, 0f, 2f) : 1f;
-        if (enabled && Enabled &&
-            Volatile.Read(ref _delayed) == (delayed ? 1 : 0) &&
-            Volatile.Read(ref _ring) != null)
-        {
-            _gain = boundedGain;
-            return;
-        }
-
-        Volatile.Write(ref _enabled, 0);
-        _gain = boundedGain;
-        if (!enabled)
-        {
-            Volatile.Write(ref _ring, null);
-            Volatile.Write(ref _delayed, 0);
-            return;
-        }
-
-        int latency = delayed ? DelayedLatencySamples : ImmediateLatencySamples;
-        var ring = new SpscFloatRing(
-            CapacitySamples,
-            channels: 1,
-            fadeFrames: 96,
-            targetLatencySamples: latency,
-            primeLatencySamples: latency,
-            maximumLatencySamples: delayed ? SampleRate + SampleRate / 2 : 9_600,
-            enableClockDriftCorrection: true);
-        Volatile.Write(ref _ring, ring);
-        Volatile.Write(ref _delayed, delayed ? 1 : 0);
-        Volatile.Write(ref _enabled, 1);
+        Cancel();
+        return _current = new Test(gain);
     }
 
-    internal void Write(float[] samples, int count)
+    internal void Cancel()
     {
-        if (!Enabled || samples == null || count <= 0) return;
-        var ring = Volatile.Read(ref _ring);
-        if (ring == null) return;
-        count = Math.Min(count, samples.Length);
-        ring.TryWrite(samples.AsSpan(0, count));
+        _current?.Cancel();
+        _current = null;
     }
 
-    internal void MixInto(float[] interleavedStereo, int count)
+    internal sealed class Test
     {
-        if (!Enabled || interleavedStereo == null || count < 2) return;
-        var ring = Volatile.Read(ref _ring);
-        if (ring == null) return;
-        int frames = Math.Min(count / 2, _monoScratch.Length);
-        ring.Read(_monoScratch.AsSpan(0, frames));
-        float gain = _gain;
-        for (int frame = 0; frame < frames; frame++)
+        private const int Capture = 0, Replay = 1, Drain = 2, Complete = 3, Cancelled = 4;
+        private readonly float[] _samples = new float[RecordingSamples];
+        private int _state;
+        private int _written;
+        private int _played;
+        private long _drainUntil;
+        private volatile float _gain;
+
+        internal Test(float gain) => SetGain(gain);
+        internal bool Recording => Volatile.Read(ref _state) == Capture;
+        internal bool Playing => Volatile.Read(ref _state) is Replay or Drain;
+        internal bool Completed => Volatile.Read(ref _state) == Complete;
+        internal bool Ended => Volatile.Read(ref _state) >= Complete;
+        internal long DrainUntil => Volatile.Read(ref _drainUntil);
+        internal string Status => Volatile.Read(ref _state) switch
         {
-            float sample = _monoScratch[frame] * gain;
-            int index = frame * 2;
-            interleavedStereo[index] = Math.Clamp(interleavedStereo[index] + sample, -1f, 1f);
-            interleavedStereo[index + 1] = Math.Clamp(interleavedStereo[index + 1] + sample, -1f, 1f);
+            Capture => "Recording for 3 seconds...",
+            Replay or Drain => "Playing your recording...",
+            Complete => "Microphone test complete",
+            _ => "Microphone test stopped"
+        };
+
+        internal void SetGain(float gain)
+            => _gain = float.IsFinite(gain) ? Math.Clamp(gain, 0f, MaximumGain) : MaximumGain;
+
+        internal void Write(ReadOnlySpan<float> mono)
+        {
+            if (!Recording) return;
+            int count = Math.Min(mono.Length, RecordingSamples - _written);
+            var destination = _samples.AsSpan(_written, count);
+            mono[..count].CopyTo(destination);
+            _written += count;
+            if (!Recording) destination.Clear();
+            else if (_written == RecordingSamples) Interlocked.CompareExchange(ref _state, Replay, Capture);
+        }
+
+        internal void MixInto(Span<float> stereo, long now, int drainMs)
+        {
+            if (Volatile.Read(ref _state) != Replay) return;
+            int frames = Math.Min(stereo.Length / 2, RecordingSamples - _played);
+            if (frames == 0) return;
+            Volatile.Write(ref _drainUntil, now + drainMs);
+            float gain = _gain;
+            for (int i = 0; i < frames; i++)
+            {
+                float sample = _samples[_played];
+                _samples[_played++] = 0f;
+                sample = float.IsFinite(sample) ? Math.Clamp(sample, -1f, 1f) * gain : 0f;
+                stereo[2 * i] = Math.Clamp(stereo[2 * i] + sample, -1f, 1f);
+                stereo[2 * i + 1] = Math.Clamp(stereo[2 * i + 1] + sample, -1f, 1f);
+            }
+            if (_played == RecordingSamples) Interlocked.CompareExchange(ref _state, Drain, Replay);
+        }
+
+        internal void Tick(long now)
+        {
+            if (Volatile.Read(ref _state) == Drain && now >= DrainUntil)
+                Interlocked.CompareExchange(ref _state, Complete, Drain);
+        }
+
+        internal void Cancel()
+        {
+            if (Ended) return;
+            Interlocked.Exchange(ref _state, Cancelled);
+            Array.Clear(_samples);
         }
     }
 }
-
 #endif

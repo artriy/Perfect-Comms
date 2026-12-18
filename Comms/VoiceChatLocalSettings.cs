@@ -801,6 +801,70 @@ public class VoiceChatLocalSettings
         VoiceDiagnostics.SetEnabled(DebugVoiceStats.Value);
     }
 
+    private bool _resettingPersonalSettings;
+
+    internal void ResetPersonalSettings()
+    {
+        var previousMode = MicMode.Value;
+        bool resetMicDevice = MicrophoneDeviceIndex.Value != MicDeviceEnum.Default ||
+            _savedMicDeviceId.Value.Length > 0 || _savedMicDeviceName.Value.Length > 0;
+#if WINDOWS
+        bool resetSpeakerDevice = SpeakerDeviceIndex.Value != SpkDeviceEnum.Default ||
+            _savedSpkDeviceId.Value.Length > 0 || _savedSpkDeviceName.Value.Length > 0;
+#endif
+        using var batch = PerfectCommsConfigStore.BeginBatch(_config);
+        _resettingPersonalSettings = true;
+        try
+        {
+            ConfigEntryBase[] personal =
+            {
+                MicVolume, MicSensitivity, MasterVolume, MeetingSpatial,
+                AliveFocusAliveVolume, AliveFocusDeadVolume, DeadFocusAliveVolume, DeadFocusDeadVolume,
+                VoiceFalloffSoftness, NoiseGateEnabled, NoiseGateThreshold, VadThreshold,
+                AutoJoinVoice, StartMuted, StartDeafened, AllowKeybindsWhileChatOpen,
+                MicrophoneDeviceIndex, _savedMicDeviceId, _savedMicDeviceName,
+#if WINDOWS
+                SpeakerDeviceIndex, _savedSpkDeviceId, _savedSpkDeviceName,
+#endif
+#if ANDROID
+                MenuSize, AutomaticMicGainEnabled,
+#endif
+                NoiseSuppressionEnabled, StrongerNoiseSuppressionEnabled, EchoCancellationEnabled,
+                ButtonPositionX, ButtonPositionY, CompactMode, ButtonOpacity, ShowMuteDeafenStatusAlerts,
+                ShowVoiceConnectionStatus, DisableVoiceControlsHud, VoiceControlsLayout,
+                DisableSpeakingBar, SpeakingBarPosition, SpeakingBarSideLayout, SpeakingBarManualLayout,
+                SpeakingBarX, SpeakingBarY, SpeakingBarLayout, SpeakingBarAvatarFacing,
+                SpeakingBarNamePosition, SpeakingBarBackdrop, SpeakingBarScale, SpeakingBarFixedAllPlayers,
+                SpeakingBarLivePreview, MeetingSpeakingOverlay, OverlayScale,
+                DebugVoiceStats, SyntheticMicTone, ShowFake15Players, MicCalibrationDiagnostics,
+                UpdateNotificationsEnabled
+            };
+            foreach (var entry in personal)
+                entry.BoxedValue = entry.DefaultValue;
+            VoiceChatKeybinds.RestoreDefaults();
+            MicMode.Value = (VoiceMicMode)MicMode.DefaultValue;
+        }
+        finally
+        {
+            _resettingPersonalSettings = false;
+        }
+
+        VoiceChatHudState.ApplyResetMicMode(previousMode);
+        if (resetMicDevice) Dispatch(MicrophoneDeviceIndex);
+#if WINDOWS
+        if (resetSpeakerDevice) Dispatch(SpeakerDeviceIndex);
+#endif
+        Dispatch(MasterVolume);
+        Dispatch(VoiceFalloffSoftness);
+        Dispatch(DebugVoiceStats);
+        Dispatch(ShowVoiceConnectionStatus);
+        Dispatch(OverlayScale);
+        Dispatch(ButtonPositionX);
+        Dispatch(SpeakingBarPosition);
+        Dispatch(DisableSpeakingBar);
+        PerfectCommsConfigStore.Save(_config);
+    }
+
     internal void SaveButtonPosition(VoiceHudPoint point)
     {
         using var batch = PerfectCommsConfigStore.BeginBatch(_config);
@@ -1643,6 +1707,7 @@ public class VoiceChatLocalSettings
 
     internal void Dispatch(ConfigEntryBase configEntry)
     {
+        if (_resettingPersonalSettings) return;
         // The editor preview polls this value while the local panel is open. It must never
         // clear, rebuild, or otherwise mutate the real in-game speaking bar.
         if (configEntry == SpeakingBarLivePreview) return;

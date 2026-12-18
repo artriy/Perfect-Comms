@@ -218,6 +218,7 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
     private long _lastGameStateLogTick;
     private int _suppressedGameStateLogs;
     private int _lastDiagnosticsEnabled = -1;
+    private object _pathSession = new();
     private ulong _cachedGameStateFingerprint;
     private byte[]? _cachedGameStateFrame;
     private int _cleanupComplete = 1;
@@ -350,6 +351,8 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
             _reader = reader;
             _heartbeat = heartbeat;
             ResetDeadNotification(ref _deadNotificationState, generation);
+            _pathSession = new object();
+            VoicePeerPaths.Start(_pathSession);
             _running = true;
             SetHealth(CaptureHealth.Healthy);
         }
@@ -648,10 +651,15 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
             LogCommand("peer-add", "rejected", 0, $"generation={generation} reason=missing-peer");
             return false;
         }
-        return SendCommand(
+        var session = _pathSession;
+        if (!SendCommand(
             "peer-add",
             () => SidecarProtocol.AddPeerFrame(peerId, isOfferer, generation),
-            $"{DescribePeer(peerId)} generation={generation} offerer={isOfferer} policy=automatic-mixed");
+            $"{DescribePeer(peerId)} generation={generation} offerer={isOfferer} policy=automatic-mixed"))
+            return false;
+        VoicePeerPaths.Add(session, peerId, generation);
+        SynchronizeDiagnosticsSampling(true);
+        return true;
     }
 
     public bool RemovePeer(string peerId, int generation)
@@ -661,6 +669,7 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
             LogCommand("peer-remove", "rejected", 0, $"generation={generation} reason=missing-peer");
             return false;
         }
+        VoicePeerPaths.Remove(_pathSession, peerId, generation);
         return SendCommand(
             "peer-remove",
             () => SidecarProtocol.RemovePeerFrame(peerId, generation),
@@ -726,7 +735,7 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
         IReadOnlyList<SidecarProtocol.GameStatePeerInput> peers)
     {
         var diagnosticsEnabled = VoiceDiagnostics.IsEnabled;
-        SynchronizeDiagnosticsSampling(diagnosticsEnabled);
+        SynchronizeDiagnosticsSampling(diagnosticsEnabled || VoicePeerPaths.HasPeers(_pathSession));
         if (!_running)
         {
             if (diagnosticsEnabled && ShouldLogGameState(out var notRunningSuppressed))
@@ -944,6 +953,7 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
         {
             Interlocked.Increment(ref _startGeneration);
             wasRunning = _running;
+            VoicePeerPaths.Stop(_pathSession);
             _running = false;
             client = _client;
             stream = _stream;
@@ -1388,6 +1398,9 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
                 VoiceDiagnostics.Log(
                     "sidecar.control.rx",
                     $"op=peer-state result=parsed {DescribePeer(peerId)} generation={generation} state=\"{SafeDiagnosticText(state, 48)}\" payloadBytes={payloadBytes}");
+                lock (_gate)
+                    if (IsWorkerGenerationCurrent(_running, _startGeneration, managedGeneration))
+                        VoicePeerPaths.State(_pathSession, peerId, generation, state);
                 try { OnPeerState?.Invoke(peerId, generation, state); }
                 catch (Exception ex)
                 {
@@ -1475,7 +1488,23 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
         return true;
     }
 
-    private static void HandleNativeStats(string json, int payloadBytes, int managedGeneration)
+    internal static void ReadSelectedPaths(object session, JsonElement root)
+    {
+        if (!root.TryGetProperty("network_paths", out var paths) || paths.ValueKind != JsonValueKind.Array) return;
+        foreach (var path in paths.EnumerateArray())
+        {
+            if (path.ValueKind != JsonValueKind.Object ||
+                !TryReadU64(path, "generation", out var generation) || generation > int.MaxValue) continue;
+            bool selected = ReadString(path, "ice_connection_state") is "connected" or "completed" &&
+                ReadString(path, "candidate_state") is "" or "succeeded" &&
+                !string.IsNullOrEmpty(ReadString(path, "candidate_pair_id"));
+            VoicePeerPaths.Selected(session, ReadString(path, "peer_id"), (int)generation,
+                selected ? ReadString(path, "local_candidate_type") : null,
+                selected ? ReadString(path, "remote_candidate_type") : null);
+        }
+    }
+
+    private void HandleNativeStats(string json, int payloadBytes, int managedGeneration)
     {
         try
         {
@@ -1493,6 +1522,10 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
                 return;
             }
 
+            var session = _pathSession;
+            if (!IsWorkerGenerationCurrent(_running, Volatile.Read(ref _startGeneration), managedGeneration)) return;
+            ReadSelectedPaths(session, root);
+            if (!VoiceDiagnostics.IsEnabled) return;
             var hasMediaDiagnostics = root.TryGetProperty("diagnostics", out var mediaDiagnostics) &&
                                       mediaDiagnostics.ValueKind == JsonValueKind.Object;
             var mediaDiagnosticsSchema = hasMediaDiagnostics
@@ -2238,6 +2271,7 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
                     managedGeneration))
                 return;
 
+            VoicePeerPaths.Stop(_pathSession);
             SetHealth(CaptureHealth.Dead);
         }
         PublishObsRecordingStatus(new VoiceObsRecordingStatus("waiting", "Voice helper disconnected."));

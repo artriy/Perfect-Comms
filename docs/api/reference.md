@@ -1,14 +1,14 @@
 ---
-description: "Every PerfectComms.Api type and method, with the API 1.2 compatibility contract."
+description: "Every PerfectComms.Api type and method, with the API 1.3 compatibility contract."
 ---
 
 # API reference
 
-Supported namespace: `PerfectComms.Api` in `PerfectComms.dll`. Current API version: **1.2**. Only `PerfectComms.Api` types are the integration contract; public classes under `VoiceChatPlugin.VoiceChat` are not API.
+Supported namespace: `PerfectComms.Api` in `PerfectComms.dll`. Current API version: **1.3**. Only `PerfectComms.Api` types are the integration contract; public classes under `VoiceChatPlugin.VoiceChat` are not API.
 
 ## Compatibility contract
 
-API 1.2 keeps every API 1.0 and 1.1 enum value, positional record constructor, and registration signature, so existing source and binaries work unchanged. New context/result properties are init-only; new behavior uses separately named methods, not delegate overloads. The original signatures:
+API 1.3 preserves every earlier enum value, positional record constructor, and registration signature. Existing integrations need no rebuild. Perfect Comms 4.1.14 adds only `PerfectCommsApi.IsInputBlocked` and `VoiceApiCapability.InputBlocking`. The original signatures:
 
 ```csharp
 RegisterVoiceRule(string, Func<VoiceRuleContext, VoiceRuleResult>);
@@ -27,7 +27,7 @@ Unregister(string);
 ## Runtime version and capabilities
 
 ```csharp
-public const string ApiVersion = "1.2";
+public const string ApiVersion = "1.3";
 public const string PluginId = "com.edgetel.perfectcomms";
 
 public static string RuntimeApiVersion { get; }
@@ -38,7 +38,7 @@ public static bool Supports(VoiceApiCapability capability);
 | Member | Meaning |
 | :--- | :--- |
 | `ApiVersion` | Compiled into the consuming assembly; not a runtime probe. |
-| `RuntimeApiVersion` | Installed runtime's `ApiVersion` (currently `"1.2"`). |
+| `RuntimeApiVersion` | Installed runtime's `ApiVersion` (currently `"1.3"`). |
 | `PluginId` | BepInEx plugin id. Check it first and keep every `PerfectComms.Api` reference inside a bridge that only runs when the plugin is present. |
 | `Capabilities` | Every flag below. |
 | `Supports` | `true` only if every requested flag is present; `false` for `None`. |
@@ -64,6 +64,7 @@ public enum VoiceApiCapability
     OverlayAppearance = 1 << 14,
     ListenerTaskGateBypass = 1 << 15,
     ListenerSightObscuration = 1 << 16,
+    InputBlocking = 1 << 17,
 }
 ```
 
@@ -73,9 +74,46 @@ Bit `1 << 13` is unused.
 | :--- | :--- | :--- |
 | 4.0.x and older | constant reads `"1.1"` | None of `RuntimeApiVersion`, `Capabilities`, `Supports`; reflect before calling. |
 | 4.1.0 to 4.1.6 | 1.1 | `RuntimeApiVersion` (`"1.1"`), `Capabilities`, `Supports`; flags up to `OverlayPrivacy`. |
-| 4.1.7+ (API package `4.1.7.1`) | 1.2 | All. |
+| 4.1.7 to 4.1.13 (API package `4.1.7.1`) | 1.2 | All flags through `ListenerSightObscuration`. |
+| 4.1.14+ (API package `4.1.14`) | 1.3 | All flags, including `InputBlocking`. |
 
-API 1.2 only (absent before 4.1.7): the `ManagedTeamRadio`, `PersistentHostOptions`, `OverlayAppearance`, `ListenerTaskGateBypass`, and `ListenerSightObscuration` flags; `RegisterManagedRadioChannel` and `VoiceManagedRadioChannelResult`; `RegisterAnimatedColorRule`; `VoiceListenerResult.BypassTaskVoiceGates`; `VoiceListenerFilterResult.SightObscured`; `VoiceHostOptionContext.TeamRadioEnabled`; `LegacyBinding`/`VoiceHostOptionLegacyBinding`. A 1.2 bridge that must run on older builds must probe by reflection before entering code that references these, or require 4.1.7+.
+Added in API 1.2 (absent before 4.1.7): the `ManagedTeamRadio`, `PersistentHostOptions`, `OverlayAppearance`, `ListenerTaskGateBypass`, and `ListenerSightObscuration` flags; `RegisterManagedRadioChannel` and `VoiceManagedRadioChannelResult`; `RegisterAnimatedColorRule`; `VoiceListenerResult.BypassTaskVoiceGates`; `VoiceListenerFilterResult.SightObscured`; `VoiceHostOptionContext.TeamRadioEnabled`; `LegacyBinding`/`VoiceHostOptionLegacyBinding`.
+
+## Input blocking
+
+```csharp
+public static bool IsInputBlocked { get; }
+```
+
+`PerfectCommsApi.IsInputBlocked` reports whether Perfect Comms is blocking game input right now. Read it before handling the mouse wheel or hotkeys, not once at startup. A `false` result says nothing about other mods or game menus.
+
+For an EHR-style input handler, first check the literal plugin id as in the [soft-dependency setup](/api/). Only call the bridge when Perfect Comms is present. This example supports Perfect Comms 4.1.0 and later. For earlier builds, use reflection to check that `Supports` exists before entering the bridge.
+
+```csharp
+using System.Runtime.CompilerServices;
+using PerfectComms.Api;
+
+internal static class PerfectCommsInputBridge
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static bool BlocksInput() =>
+        PerfectCommsApi.Supports(VoiceApiCapability.InputBlocking) &&
+        ReadInputBlock();
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool ReadInputBlock() => PerfectCommsApi.IsInputBlocked;
+}
+```
+
+At the start of the input handler, before reading or consuming either input:
+
+```csharp
+if (IL2CPPChainloader.Instance.Plugins.ContainsKey("com.edgetel.perfectcomms") &&
+    PerfectCommsInputBridge.BlocksInput())
+    return;
+```
+
+The separate non-inlined method keeps older runtimes from resolving the new getter when the capability check fails.
 
 ## Phases and common option access
 
@@ -551,7 +589,7 @@ Throwing callbacks fall back as below; a null speaker-rule or pair-rule result i
 
 ## Current status / limitations
 
-**Currently broken:** none of the API 1.2 primitives on this page.
+**Currently broken:** none of the API 1.3 primitives on this page.
 
 - Perfect Comms syncs registered host-option values and persists local-host choices. It does not own your role/modifier state, targets, pairings, lifecycle history, or role RPCs. Managed Team Radio owns its selector/input/capture/wire path, not gameplay membership.
 - Host-option snapshots and local callback evaluation coordinate cooperative clients. They are not hostile-client authentication or enforcement.

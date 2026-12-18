@@ -9,7 +9,7 @@
 - Host a game or join the same voice lobby as desktop players. Proximity chat, Team Radio, and individual player volumes all work with touch controls.
 - Fixed the startup crashes and connection failures that could keep Starlight players from reaching the main menu or joining voice.
 - Android has its own first-time setup with optional audio tests and illustrated instructions for the mic, speaker, and radio buttons.
-- Fixed gaps in live voice and microphone monitoring on Android that could make speech sound choppy even when delayed playback was clear.
+- Adjusted Android microphone capture to reduce gaps and choppy speech. **Devices > Microphone test** records three seconds privately and plays it back once. Desktop keeps live monitoring and optional delayed playback.
 - Starlight asks for microphone access when you test the mic or first try to speak. If you decline, you can still listen and retry later by unmuting. Cancelling a mic test while the prompt is open leaves the mic off.
 - Added noise suppression, stronger noise suppression, echo cancellation, and automatic mic gain. If your phone already adjusts quiet and loud speech, you can turn off **Automatic mic gain** under **Audio**.
 - **Advanced > Menu size** offers Compact, Standard, and Large without resizing the HUD. Menus fit around screen cutouts, remember each tab's scroll position while open, and distinguish vertical scrolling from sideways slider adjustments.
@@ -26,7 +26,8 @@
 ### Voice controls and HUD
 
 - **HUD > Compact mode** puts mute, deafen, player volumes, voice settings, and joining or leaving voice behind one floating microphone. Drag it to move it, tap or click to open it, and tap outside to close.
-- A crossed-out mic and speaker together mean your mic will stay muted when you undeafen.
+- In either layout, a red crossed speaker with a gray crossed mic means deafen paused your mic. Two red icons mean you also muted your mic. Compact status text stays anchored to the launcher as the menu opens.
+- **Player volumes** shows **Direct**, **Relay**, or **Connecting** beside each available voice route on desktop and Android.
 - **Button opacity** adjusts idle controls from 25% to 100%. The X and Y sliders now use the full available screen area. Buttons stay put when you mute or unmute, even at the edges.
 - On Android, the controls start above the joystick instead of covering the lobby's **View** and **Pet** buttons. **HUD > Move controls** lets you drag the group or tap a new position in a preview. Desktop keeps its bottom-right default.
 - Mic and speaker tooltips show your current volume, state, and shortcuts without covering either button. When Team Radio is available, the mic tooltip also shows the channel and radio shortcuts.
@@ -35,6 +36,8 @@
 
 ### Menus, setup, and keyboard controls
 
+- **Advanced > Reset personal settings > Review reset** lets you restore audio, device, shortcut, HUD, and advanced defaults. Confirm or cancel before anything changes. Reset keeps player volumes, host rules, integrations, and your current voice membership. It never unmutes or undeafens you.
+- Sliders snap to the exact default when the displayed value matches it.
 - The menus and compact voice button now use a white microphone logo with a cyan-to-purple waveform. Voice settings tabs pair each label with its own icon.
 - Voice settings, host rules, Player Volumes, Voice Lobbies, and notifications share a darker, high-contrast design. Smaller controls leave more room for labels and descriptions. **Off** and **On** are explicit choices.
 - Host settings use shorter labels and indent rules under the options they depend on. Look for **Voice Occlusion** under its new name, **Wall effect**, just below **Walls block audio**.
@@ -51,6 +54,8 @@
 - Updated the JSON libraries in the desktop plugin and audio helper to fix security vulnerabilities.
 
 ### Mod integrations
+
+API 1.3 adds `PerfectCommsApi.IsInputBlocked`. Check `PerfectCommsApi.Supports(VoiceApiCapability.InputBlocking)` before using it to skip game shortcuts while a voice menu or its closing click owns input.
 
 The [mod compatibility guide](https://artriy.github.io/Perfect-Comms/compatibility#mod-compatibility-and-integrations) now covers role mutes, hearing effects, and private Team Radio channels in TOU-Mira and Endless Host Roles.
 

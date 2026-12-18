@@ -285,6 +285,9 @@ public class VoiceChatRoom
 
     private VoiceChatRoom()
     {
+#if ANDROID
+        FirstRunAudioPreview.CancelStandaloneCapture();
+#endif
         VoiceChatPatches.ReleaseHeldTransmitInputs();
         VoiceChatHudState.BeginVoiceSession();
         ResetSettingsSyncState();
@@ -414,6 +417,10 @@ public class VoiceChatRoom
 
     public void SetMute(bool mute) => SetMicrophonePolicy(mute, _keepCaptureWarm);
     public void ToggleMute() => SetMute(!Mute);
+#if ANDROID
+    internal bool HasVoiceBackend => _voiceBackend != null;
+    internal AndroidMicrophoneMonitor.Test? MicrophoneTest => _perfectCommsVoice?.MicrophoneTest;
+#endif
     public bool SetLoopBack(bool enabled, bool delayed = false, float gain = 1f)
     {
         var backend = _voiceBackend;
@@ -1274,6 +1281,9 @@ public class VoiceChatRoom
         _lastSentHostSettings = null;
         _hostSettingsRequestGate.Reset();
         ResetRadioStateSync();
+#if ANDROID
+        FirstRunAudioPreview.CancelStandaloneCapture();
+#endif
         var backend = new PerfectCommsVoiceBackend(roomCode, region);
         if (Volatile.Read(ref _closed) != 0)
         {
@@ -2136,6 +2146,7 @@ public class VoiceChatRoom
         if (Interlocked.Exchange(ref _closed, 1) != 0)
             return;
 #if ANDROID
+        if (clearUi) FirstRunAudioPreview.CancelStandaloneCapture();
         if (_waitingForMicrophonePermission)
             AndroidMicrophone.Permission.Cancel(CompleteMicrophonePermission);
 #endif

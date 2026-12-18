@@ -58,7 +58,7 @@ public enum VoiceListenerMode
     Additive,
 }
 
-/// <summary>Runtime-discoverable API 1.2 capabilities.</summary>
+/// <summary>Runtime-discoverable API capabilities.</summary>
 [Flags]
 public enum VoiceApiCapability
 {
@@ -84,6 +84,7 @@ public enum VoiceApiCapability
     ListenerTaskGateBypass = 1 << 15,
     /// <summary>Listener effects can mark sight-based hearing as temporarily obscured.</summary>
     ListenerSightObscuration = 1 << 16,
+    InputBlocking = 1 << 17,
 }
 
 /// <summary>Additional voice classifications a role mod can contribute for a player.</summary>
@@ -406,14 +407,16 @@ public static class PerfectCommsApi
     /// Compile-time API identifier. Because const values are embedded into consuming assemblies,
     /// this is not a runtime capability probe.
     /// </summary>
-    public const string ApiVersion = "1.2";
+    public const string ApiVersion = "1.3";
     /// <summary>Stable BepInEx plugin id used for the soft-dependency presence check.</summary>
     public const string PluginId = "com.edgetel.perfectcomms";
 
     /// <summary>Runtime API identifier for reflection-based capability probes.</summary>
     public static string RuntimeApiVersion => ApiVersion;
 
-    /// <summary>Capabilities implemented by this runtime's API 1.2 surface.</summary>
+    public static bool IsInputBlocked => VoiceUiKit.BlockGameInput;
+
+    /// <summary>Capabilities implemented by this runtime.</summary>
     public static VoiceApiCapability Capabilities =>
         VoiceApiCapability.PerSpeakerMuffle |
         VoiceApiCapability.GlobalReceiveGate |
@@ -430,7 +433,8 @@ public static class PerfectCommsApi
         VoiceApiCapability.PersistentHostOptions |
         VoiceApiCapability.OverlayAppearance |
         VoiceApiCapability.ListenerTaskGateBypass |
-        VoiceApiCapability.ListenerSightObscuration;
+        VoiceApiCapability.ListenerSightObscuration |
+        VoiceApiCapability.InputBlocking;
 
     public static bool Supports(VoiceApiCapability capability)
         => capability != VoiceApiCapability.None && (Capabilities & capability) == capability;

@@ -12,6 +12,10 @@ internal sealed class AndroidVoicePlayback
     private readonly AndroidMicrophoneMonitor _monitor;
     private readonly Action<float[], int>? _readVoice;
     private int _outputRate;
+    private int _channels;
+    private AndroidMicrophoneMonitor.Test? _lastTest;
+    internal volatile int RouteRevision;
+    private int _lastRoute;
     private int _phase;
     private float _previousLeft, _previousRight, _left, _right;
     internal volatile AndroidEchoCanceller? EchoCanceller;
@@ -22,20 +26,26 @@ internal sealed class AndroidVoicePlayback
         _readVoice = readVoice;
     }
 
-    internal void Render(Span<float> output, int channels, int outputRate)
+    internal void Render(Span<float> output, int channels, int outputRate, int drainMs = 300)
     {
         if (channels <= 0 || outputRate <= 0 || output.Length % channels != 0)
         {
             output.Clear();
             return;
         }
-        if (_outputRate != outputRate)
+        var test = _monitor.Current;
+        int route = RouteRevision;
+        if (_outputRate != outputRate || _channels != channels || _lastTest != test || _lastRoute != route)
         {
+            _lastTest = test;
+            _channels = channels;
+            _lastRoute = route;
             _outputRate = outputRate;
             _phase = 0;
             _previousLeft = _previousRight = _left = _right = 0;
         }
 
+        var rendered = output;
         int maxFrames = Math.Max(1, (int)((long)MaxInputFrames * outputRate / Rate));
         while (!output.IsEmpty)
         {
@@ -45,7 +55,7 @@ internal sealed class AndroidVoicePlayback
             if (_readVoice == null) stereo.Clear();
             else _readVoice(_stereo, count);
             EchoCanceller?.WritePlayback(stereo);
-            _monitor.MixInto(_stereo, count);
+            test?.MixInto(stereo, Environment.TickCount64, drainMs);
 
             var block = output[..(frames * channels)];
             if (outputRate == Rate && channels == 2)
@@ -54,6 +64,7 @@ internal sealed class AndroidVoicePlayback
                 ConvertOutput(block, channels);
             output = output[block.Length..];
         }
+        if (test != _monitor.Current || route != RouteRevision) rendered.Clear();
     }
 
     private void ConvertOutput(Span<float> output, int channels)

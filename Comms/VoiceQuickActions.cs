@@ -12,7 +12,7 @@ internal sealed class VoiceQuickActions
     private readonly Image _icon;
     private readonly Sprite _muted;
     private readonly Sprite _deafened;
-    private readonly Sprite _bothOff;
+    private readonly Image _pausedMic;
     private readonly RectTransform _popup;
     private const int MaxRows = VoiceQuickAction.Settings - VoiceQuickAction.Mute + 1;
     private readonly Image[] _rows = new Image[MaxRows];
@@ -32,7 +32,6 @@ internal sealed class VoiceQuickActions
     {
         _muted = VoiceChatHudState.LoadSprite("VoiceChatPlugin.Resources.MicOff.png", true);
         _deafened = VoiceChatHudState.LoadSprite("VoiceChatPlugin.Resources.SpeakerOff.png", true);
-        _bothOff = VoiceChatHudState.LoadSprite("VoiceChatPlugin.Resources.MicSpeakerOff.png", true);
         _canvas = VoiceUiKit.Canvas;
         Root = VoiceUiKit.Rect("VC_QuickActions", VoiceUiKit.CanvasRect);
         Root.Anchor(Vector2.zero, Vector2.one, Vector2.one * 0.5f);
@@ -43,6 +42,13 @@ internal sealed class VoiceQuickActions
         _icon.rectTransform.sizeDelta = Vector2.zero;
         _icon.preserveAspect = true;
         _icon.raycastTarget = false;
+        _pausedMic = VoiceUiKit.Rect("PausedMic", _launcher.transform).gameObject.AddComponent<Image>();
+        _pausedMic.rectTransform.Anchor(new Vector2(0.02f, 0.25f), new Vector2(0.50f, 0.75f), Vector2.one * 0.5f);
+        _pausedMic.rectTransform.sizeDelta = Vector2.zero;
+        _pausedMic.preserveAspect = true;
+        _pausedMic.raycastTarget = false;
+        _pausedMic.sprite = _muted;
+        _pausedMic.enabled = false;
         _popup = VoiceUiKit.Panel("Actions", Root, VoiceUiKit.PanelOuter).rectTransform;
         for (int i = 0; i < _rows.Length; i++)
         {
@@ -195,13 +201,14 @@ internal sealed class VoiceQuickActions
         _launcher.rectTransform.anchoredPosition = Center(launcher);
         _launcher.rectTransform.sizeDelta = Vector2.one * (launcher.Width * units * VoiceHudLayout.FaceScale);
         _launcher.color = new Color(0.09f, 0.09f, 0.09f, held || _gesture.Expanded ? 1f : opacity);
-        _icon.sprite = (muted, deafened) switch
+        if (_pausedMic.enabled != deafened)
         {
-            (true, true) => _bothOff,
-            (true, false) => _muted,
-            (false, true) => _deafened,
-            _ => VoiceUiBranding.Logo()
-        };
+            _pausedMic.enabled = deafened;
+            _icon.rectTransform.anchorMin = deafened ? new Vector2(0.50f, 0.25f) : Vector2.one * 0.12f;
+            _icon.rectTransform.anchorMax = deafened ? new Vector2(0.98f, 0.75f) : Vector2.one * 0.88f;
+        }
+        if (deafened) _pausedMic.color = VoiceChatHudState.MutedMicColor(muted);
+        _icon.sprite = deafened ? _deafened : muted ? _muted : VoiceUiBranding.Logo();
         _icon.color = muted || deafened ? new Color(1f, 0.45f, 0.45f) : Color.white;
         if (_popup.gameObject.activeSelf != _gesture.Expanded) _popup.gameObject.SetActive(_gesture.Expanded);
         if (!_gesture.Expanded) return;

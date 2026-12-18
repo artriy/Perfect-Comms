@@ -198,6 +198,7 @@ public sealed class ManagedVoiceEngineTests
                 sequence,
                 (uint)sequence * (uint)ManagedOpusEncoder.FrameSamples,
                 new ArraySegment<byte>(payload),
+                sequence * 23L,
                 out bool dropped));
             Assert.Equal(sequence > 4, dropped);
         }
@@ -206,13 +207,76 @@ public sealed class ManagedVoiceEngineTests
         var output = new byte[8];
         for (ushort sequence = 4; sequence <= 7; sequence++)
         {
-            Assert.True(ingress.TryRead(output, out ushort actual, out uint timestamp, out int length));
+            Assert.True(ingress.TryRead(output, out ushort actual, out uint timestamp, out int length, out long arrival));
+            Assert.Equal(sequence * 23L, arrival);
             Assert.Equal(sequence, actual);
             Assert.Equal((uint)sequence * (uint)ManagedOpusEncoder.FrameSamples, timestamp);
             Assert.Equal(1, length);
             Assert.Equal((byte)sequence, output[0]);
         }
-        Assert.False(ingress.TryRead(output, out _, out _, out _));
+        Assert.False(ingress.TryRead(output, out _, out _, out _, out _));
+    }
+
+    [Fact]
+    public void ClockDriftCompressesStereoWithoutSkippingTheQueuedOnset()
+    {
+        using var engine = new ManagedVoiceEngine();
+        const int size = ManagedOpusEncoder.FrameSamples * 2;
+        var queued = new float[size * 9];
+        for (int i = 0; i < queued.Length; i += 2)
+        {
+            queued[i] = i + 1;
+            queued[i + 1] = -queued[i];
+        }
+        engine.QueuePlaybackForTest(queued);
+        var output = new float[size];
+        engine.ReadPlayback(output, size);
+        Assert.Equal(1f, output[0]);
+        Assert.InRange(output[^2], size + 1f, size * 1.03f);
+        for (int i = 0; i < size; i += 2) Assert.Equal(-output[i], output[i + 1]);
+        Assert.Equal(0, engine.PlaybackSkippedSamples);
+        Assert.InRange(engine.PlaybackDepthSamples, size * 8 - 60, size * 8 - 2);
+    }
+
+    [Fact]
+    public void PlaybackResumesOnFirstFrameAfterUnderrun()
+    {
+        using var engine = new ManagedVoiceEngine();
+        var frames = new float[ManagedOpusEncoder.FrameSamples * 8];
+        engine.QueuePlaybackForTest(frames);
+        engine.ReadPlayback(frames, frames.Length);
+        engine.ReadPlayback(frames, frames.Length);
+        Assert.Equal(1, engine.PlaybackUnderruns);
+        var fresh = new float[ManagedOpusEncoder.FrameSamples * 2];
+        Array.Fill(fresh, 0.3f);
+        engine.QueuePlaybackForTest(fresh);
+        engine.ReadPlayback(frames, fresh.Length);
+        Assert.Equal(0.3f, frames[0]);
+        Assert.Equal(0.3f, frames[fresh.Length - 1]);
+    }
+
+    [Fact]
+    public void MutingPeerDiscardsIngressDecoderAndAlreadyMixedSpeech()
+    {
+        using var engine = new ManagedVoiceEngine();
+        using var encoder = new ManagedOpusEncoder();
+        engine.AddPeerForTest("peer");
+        var audible = new ManagedPeerRoute("peer", 1f, 0f, 0, false);
+        engine.ConfigureGameState(false, 1f, [audible]);
+        var samples = new float[ManagedOpusEncoder.FrameSamples];
+        FillSignal(samples, 0, 440f, 0.2f);
+        var encoded = new byte[ManagedOpusEncoder.MaxPacketBytes];
+        var packet = encoded[..encoder.Encode(samples, encoded, out _, out _)];
+        for (ushort i = 0; i < 4; i++)
+            Assert.True(engine.IngestOpusForTest("peer", 1, 1, i, i * 960u, packet));
+        engine.PumpPlaybackFrameForTest();
+        Assert.True(engine.PeerDecodedPeakForTest("peer") > 0);
+        engine.ConfigureGameState(false, 1f, [audible with { Gain = 0f }]);
+        Assert.Equal(0, engine.PlaybackDepthSamples);
+        Assert.False(engine.IngestOpusForTest("peer", 1, 1, 4, 3840, packet));
+        engine.ConfigureGameState(false, 1f, [audible]);
+        engine.PumpPlaybackFrameForTest();
+        Assert.Equal(0f, engine.PeerDecodedPeakForTest("peer"));
     }
 
     [Fact]
@@ -576,6 +640,8 @@ public sealed class ManagedVoiceEngineTests
 
         Assert.True(engine.Start());
         Assert.True(engine.AddPeer("source-peer", false, 1));
+        Assert.False(engine.IngestOpusForTest("source-peer", 1, 0x10203040, 30_000, 960, opus));
+        engine.ConfigureGameState(false, 1f, [new ManagedPeerRoute("source-peer", 1f, 0f, 0, false)]);
         Assert.True(engine.IngestOpusForTest("source-peer", 1, 0x10203040, 30_000, 960, opus));
         Assert.True(engine.IngestOpusForTest("source-peer", 1, 0x50607080, 1_000, 960, opus));
         Assert.False(engine.IngestOpusForTest("source-peer", 1, 0x10203040, 30_001, 1_920, opus));

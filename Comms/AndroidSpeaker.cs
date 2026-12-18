@@ -13,6 +13,11 @@ internal sealed class AndroidVoiceDsp : MonoBehaviour
 
     public AndroidVoiceDsp(IntPtr pointer) : base(pointer) { }
 
+    public void OnApplicationPause(bool paused)
+    {
+        if (paused) Speaker?.AbortTest();
+    }
+
     public void OnAudioFilterRead(Il2CppStructArray<float> data, int channels)
     {
         var speaker = Speaker;
@@ -29,6 +34,15 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
     private const int InitialRetryDelayMs = 250;
     private const int MaxRetryDelayMs = 10_000;
     private readonly AndroidVoicePlayback _playback;
+    private readonly AndroidMicrophoneMonitor _monitor;
+    private readonly Action? _onPreviewPaused;
+    private volatile int _drainMs;
+    private int _route;
+    private static long _replayUntil;
+    internal static long ReplayUntil => Volatile.Read(ref _replayUntil);
+    internal int OutputRate => _outputRate;
+    internal int OutputDevices { get; private set; }
+    internal int RouteRevision => _playback.RouteRevision;
     private readonly GameObject _output;
     private readonly AudioSource _source;
     private readonly AndroidVoiceDsp _dsp;
@@ -50,15 +64,41 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
         }
     }
     internal bool IsValid => !_disposed && _source != null && _dsp != null;
-    internal AndroidEchoCanceller? EchoCanceller => _playback.EchoCanceller;
+    internal void SetEchoCanceller(AndroidEchoCanceller? echo) => _playback.EchoCanceller = echo;
 
-    internal void SetEchoCancellation(bool enabled)
+    internal void AbortTest()
     {
-        if (enabled) _playback.EchoCanceller ??= new AndroidEchoCanceller();
-        else _playback.EchoCanceller = null;
+        _monitor.Cancel();
+        _onPreviewPaused?.Invoke();
     }
 
-    public AndroidEnginePcmSpeaker(AndroidMicrophoneMonitor monitor, Action<float[], int>? readVoice = null)
+    private void RefreshRoute()
+    {
+        int rate = AudioSettings.outputSampleRate;
+        AudioSettings.GetDSPBufferSize(out int size, out int buffers);
+        int devices = 0;
+        int route = 0;
+#if STARLIGHT
+        try { devices = AndroidDeviceMicrophone.OutputRoute(out route); }
+        catch (Exception ex)
+        {
+            VoiceDiagnostics.Log("voice.android.route", $"probe={ex.GetType().Name}");
+        }
+#endif
+        if (_outputRate != 0 && (rate != _outputRate || route != _route || devices != OutputDevices))
+        {
+            _monitor.Cancel();
+            _playback.RouteRevision++;
+            _playback.EchoCanceller = null;
+        }
+        _route = route;
+        _outputRate = rate;
+        OutputDevices = devices;
+        _drainMs = Math.Max(300, (int)((long)size * (buffers + 1) * 1000 / Math.Max(rate, 1)) + 150);
+    }
+
+    public AndroidEnginePcmSpeaker(AndroidMicrophoneMonitor monitor, Action<float[], int>? readVoice = null,
+        Action? onPreviewPaused = null)
     {
         var host = VoiceChatPluginMain.ResidentObject
             ?? throw new InvalidOperationException("[VC] ResidentObject is null");
@@ -68,8 +108,10 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
             _registered = true;
         }
 
+        _monitor = monitor;
+        _onPreviewPaused = onPreviewPaused;
         _playback = new AndroidVoicePlayback(monitor, readVoice);
-        _outputRate = AudioSettings.outputSampleRate;
+        RefreshRoute();
         _output = new GameObject("PerfectComms Voice Output");
         try
         {
@@ -106,7 +148,13 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
         Volatile.Write(ref _nextRecoveryMs, 0);
         try
         {
-            _playback.Render(output, channels, _outputRate);
+            var test = _monitor.Current;
+            if (test?.Playing == true && test.DrainUntil == 0)
+                Volatile.Write(ref _replayUntil, Environment.TickCount64 + _drainMs);
+            _playback.Render(output, channels, _outputRate, _drainMs);
+            if (test != null && test.DrainUntil > ReplayUntil)
+                Volatile.Write(ref _replayUntil, test.DrainUntil);
+            if (_disposed) output.Clear();
         }
         catch
         {
@@ -137,7 +185,7 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
             VoiceDiagnostics.DebugWarning(
                 $"[VC] Android managed-starlight speaker emitted silence after playback read errors count={readErrors}.");
         }
-        _outputRate = AudioSettings.outputSampleRate;
+        RefreshRoute();
 
         bool focused;
         try { focused = Application.isFocused; }
@@ -153,6 +201,7 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
         if (playing && callbackAgeMs < CallbackStallTimeoutMs) return true;
         if (now < _nextRecoveryMs) return false;
 
+        _monitor.Cancel();
         var reason = playing ? $"callback-stall-{callbackAgeMs}ms" : "source-stopped";
         return RestartPlayback(now, reason);
     }
@@ -198,6 +247,7 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _monitor.Cancel();
         if (_dsp != null) _dsp.Speaker = null;
         try
         {

@@ -47,7 +47,7 @@ If a game update breaks hooks Perfect Comms needs, voice stays off and the HUD r
 | | Windows | Linux (Proton) | macOS (Wine/CrossOver) | Android (Starlight) |
 | :--- | :---: | :---: | :---: | :---: |
 | Get Perfect Comms | `PerfectComms.dll` | `PerfectComms.dll` | `PerfectComms.dll` | Starlight app |
-| Audio engine | `PerfectCommsAudio.exe` helper | Native Linux helper | Native macOS helper | Starlight capture and Unity playback |
+| Audio engine | `PerfectCommsAudio.exe` helper | Native Linux helper | Native macOS helper | Android microphone with Starlight fallback and Unity playback |
 | Keybinds tab | Yes | Yes | Yes | No (touch buttons) |
 | Speaker selector | Yes | Yes | Yes | No (follows the system audio route) |
 | Noise Suppression and Echo Cancellation | Yes | Yes | Yes | Yes |

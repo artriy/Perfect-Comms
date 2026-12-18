@@ -80,7 +80,12 @@ public static class VoiceSettingsPanel
     private static VoiceUiKit.LiveLevelMeter? _micMeter;
     private static TMPro.TextMeshProUGUI? _micStatus;
     private static FirstRunAudioPreview? _microphoneTest;
+    private static bool _confirmPersonalReset;
+#if ANDROID
+    private static bool _micTestButtonActive;
+#else
     private static bool _microphoneTestDelayed;
+#endif
     private static int _deferredShowFrame = -1;
 
     private static bool ShellAlive => _shell != null && _shell.Root != null;
@@ -172,6 +177,7 @@ public static class VoiceSettingsPanel
         _rail.Build(_shell.RailRoot, _shell.RailWidth, Categories, categories: CategoryOrder);
         _rail.OnSelect = selectedIndex =>
         {
+            _confirmPersonalReset = false;
             if (SpeakingBarLivePreviewLifecyclePolicy.ShouldDisableForCategory(
                     CategoryOrder[selectedIndex]))
             {
@@ -247,6 +253,7 @@ public static class VoiceSettingsPanel
 
     public static void Hide()
     {
+        _confirmPersonalReset = false;
 #if ANDROID
         AndroidHudPlacement.Close();
         _shell?.CancelDrag();
@@ -274,6 +281,11 @@ public static class VoiceSettingsPanel
     private static void HeaderClose()
     {
         VoiceUiKit.SwallowClick();
+        if (_confirmPersonalReset)
+        {
+            CancelPersonalReset();
+            return;
+        }
         Hide();
     }
 
@@ -325,7 +337,9 @@ public static class VoiceSettingsPanel
         _livePreviewUnavailable = false;
         _livePreviewProgress = 0f;
         _lastLivePreviewEnabled = false;
+#if !ANDROID
         _microphoneTestDelayed = false;
+#endif
     }
 
     private static void DisableLivePreview()
@@ -516,7 +530,7 @@ public static class VoiceSettingsPanel
             Build = (pane, paneW, y) => new VoiceUiKit.SliderRow(
                 () => entry.Value, v => entry.Value = v, range.x, range.y, fmt)
                 .Build(pane, label, paneW, y, RowHeight, SettingHelp(entry))
-                .WithReset(entry)
+                .WithSliderReset((float)entry.DefaultValue)
         });
     }
 
@@ -691,11 +705,14 @@ public static class VoiceSettingsPanel
 #endif
 
 #endif
+#if ANDROID
+        _micTestButtonActive = _microphoneTest?.IsMicrophoneTestActive == true;
+#endif
         defs.Add(new Entry
         {
             Key = "Microphone test",
 #if ANDROID
-            Summary = "Android selects the devices. Use headphones to avoid feedback.",
+            Summary = "Record for 3 seconds, then hear one replay.",
 #else
             Summary = "Listen to your mic. Use headphones to avoid feedback.",
 #endif
@@ -703,14 +720,18 @@ public static class VoiceSettingsPanel
                 .Build(
                     pane,
                     "Microphone test",
+#if ANDROID
+                    _micTestButtonActive ? "Stop test" : "Start test",
+#else
                     _microphoneTest?.IsMicrophoneTestStarting == true
                         ? "Cancel start"
                         : _microphoneTest?.IsMicrophoneTestActive == true ? "Stop test" : "Start test",
+#endif
                     paneW,
                     y,
                     RowHeight,
 #if ANDROID
-                    "Allow Starlight to use the microphone when asked. Use headphones to avoid feedback while you listen to your voice.")
+                    "Allow microphone access when asked. Speak for 3 seconds. Recording stops before playback starts. Start another test to try again.")
 #else
                     "Plays the selected microphone through the selected speaker so you can check how it sounds. Headphones are recommended to prevent feedback.")
 #endif
@@ -735,6 +756,7 @@ public static class VoiceSettingsPanel
                 return null;
             }
         });
+#if !ANDROID
         Toggle(
             defs,
             "Delayed playback",
@@ -743,6 +765,7 @@ public static class VoiceSettingsPanel
             SetMicrophoneTestDelayed,
             false,
             "Adds a one-second delay, making it easier to speak first and then listen to the captured result.");
+#endif
     }
 
 #if !ANDROID
@@ -783,11 +806,16 @@ public static class VoiceSettingsPanel
         _microphoneTest.StartMicrophone(
             draft,
             monitorPlayback: true,
+#if ANDROID
+            delayedPlayback: false);
+#else
             delayedPlayback: _microphoneTestDelayed);
+#endif
         if (!_microphoneTest.IsMicrophoneTestActive)
             VoiceChatHudState.ShowToastThreadSafe(_microphoneTest.MicrophoneStatus);
     }
 
+#if !ANDROID
     private static void SetMicrophoneTestDelayed(bool delayed)
     {
         if (_microphoneTestDelayed == delayed) return;
@@ -797,7 +825,6 @@ public static class VoiceSettingsPanel
         if (restart) StartMicrophoneTest();
     }
 
-#if !ANDROID
     private static string DeviceName(string[] names, int i)
     {
         if (names.Length == 0) return "No devices found";
@@ -1113,12 +1140,40 @@ public static class VoiceSettingsPanel
 
     private static void BuildAdvanced(List<Entry> defs, VoiceChatLocalSettings s)
     {
+        if (_confirmPersonalReset)
+        {
+            Action(defs, "Keep my settings", "Return without changes.", "Cancel", CancelPersonalReset,
+                "Keep your current settings and return to Advanced.");
+            Action(defs, "Reset personal settings?", "This cannot be undone. Push to talk resets to muted open mic.",
+                "Confirm reset", () =>
+                {
+                    if (!_confirmPersonalReset) return;
+                    CancelPersonalReset();
+                    DisableMicrophoneTest();
+                    DisableLivePreview();
+#if !ANDROID
+                    _microphoneTestDelayed = false;
+#endif
+                    s.ResetPersonalSettings();
+                    VoiceChatHudState.ShowToastThreadSafe("Personal settings reset");
+                }, "Resets audio, devices, shortcuts, HUD and advanced preferences. Keeps lobby rules, integrations and player volumes.");
+            return;
+        }
 #if ANDROID
         EnumStep(defs, "Menu size", "Resize voice menus without moving the HUD.",
             s.MenuSize, new[] { "Compact", "Standard", "Large" });
 #endif
         Action(defs, "First-time setup", "Review your audio, controls and HUD.", "Run setup again", ShowFirstRunSetup,
             "Reopens the guided audio, controls, and HUD setup. Your current settings are kept unless you finish with changes.");
+
+        Action(defs, "Reset personal settings", "Restore defaults for audio, devices, shortcuts and HUD.",
+            "Review reset", () =>
+            {
+                _confirmPersonalReset = true;
+                _scroll = _scrollTarget = 0f;
+                _rebuildRequested = true;
+                VoiceUiKit.SwallowClick();
+            }, "Review before resetting. Lobby rules, integrations and player volumes are kept.");
 
         Toggle(defs, "Show 15 sample players", "Test the in-game speaking bar until you restart.",
             s.ShowFake15Players, () => !s.DisableSpeakingBar.Value);
@@ -1127,6 +1182,13 @@ public static class VoiceSettingsPanel
             v => s.ApplyDiagnosticsToggle(v),
             false,
             "Writes detailed voice logs and microphone calibration data for troubleshooting. Leave this off unless you are diagnosing an issue.");
+    }
+
+    private static void CancelPersonalReset()
+    {
+        _confirmPersonalReset = false;
+        _rebuildRequested = true;
+        VoiceUiKit.SwallowClick();
     }
 
     private static void ShowFirstRunSetup()
@@ -1167,8 +1229,7 @@ public static class VoiceSettingsPanel
 #endif
         if (!VoiceUiKit.RebindRow.IsCapturing && Input.GetKeyDown(KeyCode.Escape))
         {
-            VoiceUiKit.SwallowClick();
-            Hide();
+            HeaderClose();
             return;
         }
 
@@ -1186,6 +1247,10 @@ public static class VoiceSettingsPanel
         }
         if (_micMeter != null && _micStatus != null)
         {
+#if ANDROID
+            if (_micTestButtonActive != (_microphoneTest?.IsMicrophoneTestActive == true))
+                _rebuildRequested = true;
+#endif
             string status = _microphoneTest?.MicrophoneStatus ?? "Mic check is off";
             if (_micStatus.text != status)
             {

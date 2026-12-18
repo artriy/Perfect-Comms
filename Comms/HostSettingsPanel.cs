@@ -329,13 +329,13 @@ public static class HostSettingsPanel
                     () => n.Value, v => n.Value = v, n.Min, n.Max,
                     v => v.ToString(n.Format, CultureInfo.InvariantCulture))
                     .Build(parent, title, paneW, y, RowH, n.HelpText)
-                    .WithReset(() => n.Value != n.DefaultValue, () => n.Value = n.DefaultValue);
+                    .WithSliderReset(n.DefaultValue);
             case ModNumberHolder mn:
                 return new VoiceUiKit.SliderRow(
                     () => mn.Value, v => mn.Value = v, mn.Min, mn.Max,
                     v => v.ToString(mn.Format, CultureInfo.InvariantCulture))
                     .Build(parent, title, paneW, y, RowH, mn.HelpText)
-                    .WithReset(() => mn.Value != mn.DefaultValue, () => mn.Value = mn.DefaultValue);
+                    .WithSliderReset(mn.DefaultValue);
         }
         return null;
     }

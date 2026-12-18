@@ -42,35 +42,73 @@ public sealed class AndroidVoicePlaybackTests
     }
 
     [Theory]
-    [InlineData(15, false)]
-    [InlineData(30, false)]
-    [InlineData(60, false)]
-    [InlineData(30, true)]
-    public void MonitorStaysContinuousBetweenGameThreadCaptureBatches(int fps, bool delayed)
+    [InlineData(30)]
+    [InlineData(60)]
+    public void SenderPacesBatchedMicrophoneReadsAndRecoversAfterAUiStall(int fps)
+    {
+        var clock = new AndroidSendClock();
+        long frequency = System.Diagnostics.Stopwatch.Frequency;
+        var queued = new Queue<long>();
+        var sent = new List<int>();
+        int tick = 0;
+        int produced = 0;
+        for (int ms = 0; ms < 2400; ms++)
+        {
+            long now = ms * frequency / 1000;
+            if (ms * fps >= tick * 1000 && ms is < 800 or >= 940)
+            {
+                tick = ms * fps / 1000 + 1;
+                while (produced < 100 && (produced + 1) * 20 <= ms)
+                {
+                    queued.Enqueue(now);
+                    produced++;
+                }
+            }
+            if (queued.Count == 0 || clock.WaitMilliseconds(now) > 0) continue;
+            Assert.False(AndroidSendClock.Expired(now, queued.Dequeue()));
+            if (sent.Count > 0) Assert.True(ms - sent[^1] >= 15);
+            sent.Add(ms);
+            clock.Sent(now, queued.Count);
+        }
+        Assert.Equal(100, sent.Count);
+        Assert.InRange(sent[^1], 2000, 2050);
+        Assert.Contains(sent.Zip(sent.Skip(1), (a, b) => b - a), distance => distance is >= 15 and < 20);
+    }
+
+    [Fact]
+    public void SenderDoesNotAccumulateClockDriftOrSendExpiredFrames()
+    {
+        var clock = new AndroidSendClock();
+        long frame = System.Diagnostics.Stopwatch.Frequency / 50;
+        clock.Sent(0, 0);
+        for (int i = 0; i < 200; i++)
+        {
+            long now = frame * (i + 1);
+            Assert.Equal(0, clock.WaitMilliseconds(now));
+            clock.Sent(now + frame / 20, 0);
+            Assert.InRange(clock.WaitMilliseconds(now + frame / 20), 19, 20);
+        }
+        Assert.False(AndroidSendClock.Expired(10 * frame, 0));
+        Assert.True(AndroidSendClock.Expired(10 * frame + 1, 0));
+    }
+
+    [Fact]
+    public void CancellingPreviewClearsRateConverterHistoryBeforeNextRender()
     {
         var monitor = new AndroidMicrophoneMonitor();
-        monitor.Configure(true, delayed, 1f);
+        var test = monitor.Begin(1f);
         var playback = new AndroidVoicePlayback(monitor);
-        var input = Enumerable.Repeat(0.25f, 960).ToArray();
+        var captured = Enumerable.Repeat(0.8f, 144_000).ToArray();
+        test.Write(captured.AsSpan(0, 143_999));
         var output = new float[1024];
-        int captured = 0;
-        int tick = 48000 / fps;
-        int firstSound = -1;
-        for (int t = 0; t < 48000 * 3; t += 512)
-        {
-            while (captured + input.Length <= t / tick * tick)
-            {
-                monitor.Write(input, input.Length);
-                captured += input.Length;
-            }
-            playback.Render(output, 2, 48000);
-            if (firstSound >= 0)
-                Assert.True(output.All(sample => sample > 0.24f), $"Gap at frame {t}");
-            else if (output[^1] > 0f)
-                firstSound = t;
-        }
-        if (delayed) Assert.InRange(firstSound, 48000, 50400);
-        else Assert.InRange(firstSound, 0, 7200);
+        playback.Render(output, 2, 44100);
+        Assert.All(output, sample => Assert.Equal(0f, sample));
+        test.Write(captured.AsSpan(143_999));
+        playback.Render(output, 2, 44100);
+        Assert.Contains(output, sample => sample > 0.3f);
+        monitor.Cancel();
+        playback.Render(output, 2, 44100);
+        Assert.All(output, sample => Assert.Equal(0f, sample));
     }
 
     [Fact]

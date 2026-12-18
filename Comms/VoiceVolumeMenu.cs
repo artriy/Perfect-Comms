@@ -213,6 +213,7 @@ public static class VoiceVolumeMenu
             var entry = players[i];
             entry.Volume = GetSavedVolume(entry);
             var pc = FindPlayerControl(entry.PlayerId);
+            entry.ClientId = pc?.Data?.ClientId ?? -1;
 
             var row = new VoiceUiKit.PlayerVolumeRow(
                 () => entry.Volume,
@@ -298,6 +299,14 @@ public static class VoiceVolumeMenu
         if (Time.frameCount % 30 == 0) RefreshRosterIfChanged();
     }
 
+    internal static void HidePrivateRoutes(Span<bool> hidden, VoiceIdentityPrivacyResolution identity)
+    {
+        if (identity.Decision == VoiceIdentityPrivacyDecision.Normal &&
+            identity.PresentationPlayerId == identity.SourcePlayerId) return;
+        hidden[identity.SourcePlayerId] = true;
+        if (identity.PresentationPlayerId is byte target) hidden[target] = true;
+    }
+
     private static void FeedMeters(
         VoiceIdentityPrivacyFrame privacy,
         VoiceGamePhase privacyPhase)
@@ -306,14 +315,38 @@ public static class VoiceVolumeMenu
         if (privacy.HideAllForViewer || privacy.DimAll)
         {
             for (int i = 0; i < _rows.Count; i++)
+            {
+                _rows[i].SetRoute(string.Empty);
                 _rows[i].ClearLevelImmediately();
+            }
             return;
         }
 
         var speakers = privacy.Speakers;
+        var snapshot = VoiceChatRoom.Current?.CurrentSnapshot;
+        Span<bool> hidden = stackalloc bool[256];
+        hidden.Clear();
+        foreach (var row in _rows)
+            HidePrivateRoutes(hidden, VoiceIdentityPrivacyRuntime.Peek(row.PlayerId, privacyPhase));
+        for (int i = 0; i < speakers.Count; i++)
+        {
+            var speaker = speakers[i];
+            if (speaker.SourcePlayerId == speaker.PresentationPlayerId) continue;
+            hidden[speaker.SourcePlayerId] = hidden[speaker.PresentationPlayerId] = true;
+        }
         for (int i = 0; i < _rows.Count; i++)
         {
             var row = _rows[i];
+            var entry = _players![i];
+            int clientId = entry.ClientId;
+            bool snapForPrivacy = VoiceIdentityPrivacyRuntime.ShouldSnapPresentation(row.PlayerId);
+            bool showRoute = !hidden[row.PlayerId] && !snapForPrivacy && clientId >= 0
+                && snapshot != null && !snapshot.RoutingRosterRetained
+                && snapshot.TryGetPlayer(row.PlayerId, out var player)
+                && !player.Disconnected && !player.IsDummy && !player.IsLocal
+                && player.ClientId == clientId && player.PlayerName == entry.Name
+                && VoiceMembership.CanExchangeVoice(clientId);
+            row.SetRoute(showRoute ? VoicePeerPaths.Label(clientId) : string.Empty);
             float level = 0f;
             bool speaking = false;
             for (int j = 0; j < speakers.Count; j++)
@@ -335,15 +368,7 @@ public static class VoiceVolumeMenu
             // Preserve the ordinary release animation when a speaker merely stops talking. If a
             // visible identity became concealed or was remapped, snap the stale meter off instead.
             // A currently active alias collision is protected by the speaking branch above.
-            bool snapForPrivacy = VoiceIdentityPrivacyRuntime.ShouldSnapPresentation(row.PlayerId);
-            if (!snapForPrivacy && row.HasVisibleMeter)
-            {
-                var current = VoiceIdentityPrivacyRuntime.Peek(row.PlayerId, privacyPhase);
-                snapForPrivacy = !current.HasConcretePresentation
-                                 || current.PresentationPlayerId != row.PlayerId;
-            }
-
-            if (snapForPrivacy)
+            if (snapForPrivacy || hidden[row.PlayerId])
                 row.ClearLevelImmediately();
             else
                 row.SetLevel(0f, false);
@@ -538,6 +563,9 @@ public static class VoiceVolumeMenu
         var players = CollectPlayers();
         if (ComputeRosterSignature(players) != _rosterSignature)
             RebuildRows(players);
+        else if (_players != null)
+            foreach (var entry in _players)
+                entry.ClientId = FindPlayerControl(entry.PlayerId)?.Data?.ClientId ?? -1;
     }
 
     private static int ComputeRosterSignature(List<PlayerEntry> players)
@@ -561,6 +589,7 @@ public static class VoiceVolumeMenu
 
     private record PlayerEntry(byte PlayerId, string Name)
     {
+        internal int ClientId;
         internal float Volume;
     }
 

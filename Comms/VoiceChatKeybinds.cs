@@ -13,6 +13,12 @@ public static class VoiceChatKeybinds
     private static VoiceKeybind[] _allBindings = Array.Empty<VoiceKeybind>();
     internal static VoiceKeybind[] AllBindings => _allBindings;
 
+    internal static void RestoreDefaults()
+    {
+        foreach (var binding in _allBindings)
+            binding.RestoreDefault();
+    }
+
     public static VoiceKeybind ToggleMute { get; private set; } = null!;
     public static VoiceKeybind PushToMute { get; private set; } = null!;
     public static VoiceKeybind TeamRadio { get; private set; } = null!;

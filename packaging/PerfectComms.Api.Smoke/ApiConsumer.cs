@@ -21,6 +21,12 @@ public static class ApiConsumer
         PerfectCommsApi.RegisterAnimatedColorRule(modId, colorId => colorId == 99);
     }
 
+    public static bool ShouldIgnoreGameInput()
+        => PerfectCommsApi.Supports(VoiceApiCapability.InputBlocking) && ReadInputBlock();
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static bool ReadInputBlock() => PerfectCommsApi.IsInputBlocked;
+
     public static bool SupportsCompletedIntegration()
         => PerfectCommsApi.Supports(
             VoiceApiCapability.ManagedTeamRadio |
