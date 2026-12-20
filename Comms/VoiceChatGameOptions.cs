@@ -7,6 +7,7 @@ public class VoiceChatGameOptions
     public const string GroupName = "Perfect Comms";
     public const uint GroupPriority = 1000;
     private const string Section = "Host.VoiceChat";
+    private readonly ConfigFile _config;
 
     public ToggleHolder PublicVoiceLobby { get; }
     public NumberHolder MaxChatDistance { get; }
@@ -34,8 +35,9 @@ public class VoiceChatGameOptions
     public ToggleHolder GracePeriodEnabled { get; }
     public NumberHolder GracePeriodSeconds { get; }
 
-    private VoiceChatGameOptions(ConfigFile cfg)
+    internal VoiceChatGameOptions(ConfigFile cfg)
     {
+        _config = cfg;
         PublicVoiceLobby = new ToggleHolder(cfg, Section, "PublicVoiceLobby", "Public Voice Lobby", false,
             "Publishes this voice-enabled lobby to the Perfect Comms live directory so other Perfect Comms players can find it.");
         MaxChatDistance = new NumberHolder(cfg, Section, "MaxChatDistance", "Max Distance", 6f, 1.5f, 20f, 0.5f, "0.0",
@@ -119,6 +121,25 @@ public class VoiceChatGameOptions
     private static VoiceChatGameOptions? _instance;
     public static VoiceChatGameOptions Instance => _instance ??= new VoiceChatGameOptions(VoiceChatPluginMain.PluginConfig);
     internal static VoiceChatGameOptions GetInstance() => Instance;
+
+    internal bool ResetHostSettings()
+    {
+        using var batch = PerfectCommsConfigStore.BeginBatch(_config);
+        foreach (var entry in _config.Values)
+            if (entry.Definition.Section == Section)
+                entry.BoxedValue = entry.DefaultValue;
+        VoiceModRegistry.ResetHostOptions();
+        try
+        {
+            PerfectCommsConfigStore.Save(_config);
+            return true;
+        }
+        catch (System.Exception ex)
+        {
+            VoiceDiagnostics.DebugWarning($"[VC] Could not save host settings: {ex.Message}");
+            return false;
+        }
+    }
 
     private static bool TeamRadioSubOptionsVisible() => Instance.TeamRadio.Value;
 

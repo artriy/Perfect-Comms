@@ -163,13 +163,15 @@ internal static class VoiceMembership
         return foundLocal ? count : -1;
     }
 
-    private static bool HostingLobby
+    internal static VoiceRoster? HostedLobby
     {
         get
         {
+            if (_gameId == 0 || _hostId != _localId || !HasRoster) return null;
             var client = AmongUsClient.Instance;
-            return client != null && client.AmHost && _gameId != 0 && HasRoster && client.GameId == _gameId &&
-                client.GameState == InnerNetClient.GameStates.Joined && LobbyBehaviour.Instance != null && client.allClients != null;
+            return client != null && client.AmHost && client.ClientId == _localId && client.GameId == _gameId &&
+                client.GameState == InnerNetClient.GameStates.Joined && LobbyBehaviour.Instance != null && client.allClients != null
+                ? _roster : null;
         }
     }
 
@@ -179,7 +181,7 @@ internal static class VoiceMembership
         {
             if (VoiceJoinGuard.ReactorPresent) return "Required by Reactor. This setting is locked.";
             if (!VoiceJoinGuard.Healthy) return "Unavailable: the game join hooks did not load.";
-            if (!HostingLobby) return "Only the host can change this in the lobby.";
+            if (HostedLobby == null) return "Only the host can change this in the lobby.";
             int unknown = UnconfirmedCount();
             if (unknown < 0 || (unknown > 0 && RequirePerfectComms)) return "Waiting for players to finish joining.";
             if (unknown == 1) return "One player is joining or doesn't have the mod.";
@@ -190,7 +192,7 @@ internal static class VoiceMembership
 
     internal static bool TrySetRequired(bool required)
     {
-        if (!VoiceJoinGuard.Healthy || !HostingLobby ||
+        if (!VoiceJoinGuard.Healthy || HostedLobby == null ||
             !_roster.SetRequired(required, VoiceJoinGuard.ReactorPresent, UnconfirmedCount())) return false;
         Revision++;
         return true;

@@ -933,6 +933,19 @@ internal static class VoiceModRegistry
     // on a mod toggle even though VoiceRoomSettingsSnapshot itself is unchanged.
     internal static int OptionRevision { get; private set; }
 
+    internal static void ResetHostOptions()
+    {
+        foreach (var (modId, options) in _boolOptions)
+            foreach (var option in options)
+                SetBoolValue(Compose(modId, option.Key), option.Default);
+        foreach (var (modId, options) in _enumOptions)
+            foreach (var option in options)
+                SetEnumValue(Compose(modId, option.Key), option.Default);
+        foreach (var (modId, options) in _numberOptions)
+            foreach (var option in options)
+                SetNumberValue(Compose(modId, option.Key), option.Default);
+    }
+
     internal static bool GetBoolValue(string composedKey)
         => VoiceModRemoteOptionState.IsActive
             ? VoiceModRemoteOptionState.GetBool(composedKey)

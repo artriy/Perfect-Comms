@@ -138,7 +138,8 @@ Manual layout adds **Speaking Bar Layout** (Vertical or Horizontal, default Hori
 
 - **First-Time Setup > Run setup again** reopens guided setup. Settings change only if you finish with changes; **Use existing settings** keeps everything and marks setup complete.
 - **Reset personal settings > Review reset** opens a confirmation. **Cancel** or Back keeps your settings. **Confirm reset** restores audio, devices, shortcuts, HUD, and advanced preferences, including hidden controls. It stops tests and previews. This cannot be undone.
-- Reset does not join or leave voice, unmute you, or undeafen you. If you use Push To Talk in a live session, it switches to Open Mic with the mic muted. It keeps host rules, integrations, player volumes, microphone permission, and setup progress.
+- Personal reset does not join or leave voice, unmute you, or undeafen you. If you use Push To Talk in a live session, it switches to Open Mic with the mic muted. It keeps host rules, integrations, player volumes, microphone permission, and setup progress.
+- **Reset host settings > Review reset** appears only for the host between rounds. **Confirm reset** restores all [lobby voice rules](/host), including hidden rules and registered mod options, without changing personal settings or player volumes. **Cancel** or Back keeps the current rules.
 - **Show 15 sample players** fills the speaking bar with a test roster. Hidden while the bar is disabled; resets off each launch.
 - **Diagnostics** writes detailed voice and mic-calibration logs. Resets off each launch; leave it off unless investigating a problem.
 

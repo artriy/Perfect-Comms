@@ -31,6 +31,8 @@
              Link="AndroidTouchInputDecisionTests.cs" />
     <Compile Include="..\PerfectComms.Tests\VoiceQuickActionsTests.cs"
              Link="VoiceQuickActionsTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\HostSettingsResetTests.cs"
+             Link="HostSettingsResetTests.cs" />
   </ItemGroup>
 
   <Import Project="../Starlight/HostReferences.targets" />

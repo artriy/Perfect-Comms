@@ -84,7 +84,8 @@ public static class VoiceSettingsPanel
     private static int _micListVersion;
 #endif
     private static FirstRunAudioPreview? _microphoneTest;
-    private static bool _confirmPersonalReset;
+    private readonly record struct ResetReview(VoiceRoster? HostLobby);
+    private static ResetReview? _resetReview;
 #if ANDROID
     private static bool _micTestButtonActive;
 #else
@@ -181,7 +182,7 @@ public static class VoiceSettingsPanel
         _rail.Build(_shell.RailRoot, _shell.RailWidth, Categories, categories: CategoryOrder);
         _rail.OnSelect = selectedIndex =>
         {
-            _confirmPersonalReset = false;
+            _resetReview = null;
             if (SpeakingBarLivePreviewLifecyclePolicy.ShouldDisableForCategory(
                     CategoryOrder[selectedIndex]))
             {
@@ -257,7 +258,7 @@ public static class VoiceSettingsPanel
 
     public static void Hide()
     {
-        _confirmPersonalReset = false;
+        _resetReview = null;
 #if ANDROID
         AndroidHudPlacement.Close();
         _shell?.CancelDrag();
@@ -285,9 +286,9 @@ public static class VoiceSettingsPanel
     private static void HeaderClose()
     {
         VoiceUiKit.SwallowClick();
-        if (_confirmPersonalReset)
+        if (_resetReview != null)
         {
-            CancelPersonalReset();
+            CancelReset();
             return;
         }
         Hide();
@@ -300,6 +301,7 @@ public static class VoiceSettingsPanel
 
     private static void Destroy()
     {
+        _resetReview = null;
 #if ANDROID
         AndroidHudPlacement.Close();
 #endif
@@ -1199,23 +1201,18 @@ public static class VoiceSettingsPanel
 
     private static void BuildAdvanced(List<Entry> defs, VoiceChatLocalSettings s)
     {
-        if (_confirmPersonalReset)
+        if (_resetReview is { } review)
         {
-            Action(defs, "Keep my settings", "Return without changes.", "Cancel", CancelPersonalReset,
-                "Keep your current settings and return to Advanced.");
-            Action(defs, "Reset personal settings?", "This cannot be undone. Push to talk resets to muted open mic.",
-                "Confirm reset", () =>
-                {
-                    if (!_confirmPersonalReset) return;
-                    CancelPersonalReset();
-                    DisableMicrophoneTest();
-                    DisableLivePreview();
-#if !ANDROID
-                    _microphoneTestDelayed = false;
-#endif
-                    s.ResetPersonalSettings();
-                    VoiceChatHudState.ShowToastThreadSafe("Personal settings reset");
-                }, "Resets audio, devices, shortcuts, HUD and advanced preferences. Keeps lobby rules, integrations and player volumes.");
+            Action(defs, review.HostLobby == null ? "Keep my settings" : "Keep host settings",
+                "Return without changes.", "Cancel", CancelReset, "Keep current settings and return to Advanced.");
+            if (review.HostLobby != null)
+                Action(defs, "Reset host settings?", "Turns off public listing and requires the mod when allowed.",
+                    "Confirm reset", () => ConfirmReset(review, s),
+                    "Resets all lobby voice rules and mod options, including hidden ones. The mod stays optional if players are joining or don't have it. Personal settings are kept.");
+            else
+                Action(defs, "Reset personal settings?", "This cannot be undone. Push to talk resets to muted open mic.",
+                    "Confirm reset", () => ConfirmReset(review, s),
+                    "Resets audio, devices, shortcuts, HUD and advanced preferences. Keeps lobby rules, integrations and player volumes.");
             return;
         }
 #if ANDROID
@@ -1226,13 +1223,12 @@ public static class VoiceSettingsPanel
             "Reopens the guided audio, controls, and HUD setup. Your current settings are kept unless you finish with changes.");
 
         Action(defs, "Reset personal settings", "Restore defaults for audio, devices, shortcuts and HUD.",
-            "Review reset", () =>
-            {
-                _confirmPersonalReset = true;
-                _scroll = _scrollTarget = 0f;
-                _rebuildRequested = true;
-                VoiceUiKit.SwallowClick();
-            }, "Review before resetting. Lobby rules, integrations and player volumes are kept.");
+            "Review reset", () => ReviewReset(null),
+            "Review before resetting. Lobby rules, integrations and player volumes are kept.");
+        if (VoiceMembership.HostedLobby is { } lobby)
+            Action(defs, "Reset host settings", "Restore lobby voice rules and mod options for everyone.",
+                "Review reset", () => ReviewReset(lobby),
+                "Review before resetting all Host voice settings. Your personal settings and player volumes are kept.");
 
         Toggle(defs, "Show 15 sample players", "Test the in-game speaking bar until you restart.",
             s.ShowFake15Players, () => !s.DisableSpeakingBar.Value);
@@ -1243,11 +1239,43 @@ public static class VoiceSettingsPanel
             "Writes detailed voice logs and microphone calibration data for troubleshooting. Leave this off unless you are diagnosing an issue.");
     }
 
-    private static void CancelPersonalReset()
+    private static void ReviewReset(VoiceRoster? hostLobby)
     {
-        _confirmPersonalReset = false;
+        _resetReview = new ResetReview(hostLobby);
+        _scroll = _scrollTarget = 0f;
         _rebuildRequested = true;
         VoiceUiKit.SwallowClick();
+    }
+
+    private static void CancelReset()
+    {
+        _resetReview = null;
+        _rebuildRequested = true;
+        VoiceUiKit.SwallowClick();
+    }
+
+    private static void ConfirmReset(ResetReview review, VoiceChatLocalSettings settings)
+    {
+        if (_resetReview != review) return;
+        CancelReset();
+        if (review.HostLobby is { } lobby)
+        {
+            if (lobby != VoiceMembership.HostedLobby) return;
+            bool required = VoiceMembership.RequirePerfectComms || VoiceMembership.TrySetRequired(true);
+            bool saved = VoiceChatGameOptions.Instance.ResetHostSettings();
+            VoiceChatHudState.ShowToastThreadSafe(!saved ? "Host settings reset but could not be saved."
+                : required ? "Host settings reset"
+                : $"Rules reset. Mod still optional: {VoiceMembership.RequirementHint}");
+            return;
+        }
+
+        DisableMicrophoneTest();
+        DisableLivePreview();
+#if !ANDROID
+        _microphoneTestDelayed = false;
+#endif
+        settings.ResetPersonalSettings();
+        VoiceChatHudState.ShowToastThreadSafe("Personal settings reset");
     }
 
     private static void ShowFirstRunSetup()
@@ -1278,6 +1306,12 @@ public static class VoiceSettingsPanel
         if (_shell == null) return;
         if (_shell.Root == null) { Destroy(); return; }
         if (!_shown) return;
+
+        if (_resetReview?.HostLobby is { } lobby && lobby != VoiceMembership.HostedLobby)
+        {
+            CancelReset();
+            VoiceChatHudState.ShowToastThreadSafe("Reset canceled: no longer hosting this lobby.");
+        }
 
 #if ANDROID
         if (AndroidHudPlacement.IsOpen)
