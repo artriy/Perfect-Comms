@@ -48,6 +48,7 @@ internal sealed class AndroidVoiceFilter
             mic[i] = sample;
             energy += sample * sample;
         }
+        if (!float.IsNormal(_dc * _dc)) _dc = 0f;
         bool voiced = energy >= Frame * 0.000001f && HasPitch(mic);
         if (suppressNoise) Suppress(mic, stronger, voiced);
         if (automaticGain) LevelVoice(mic, voiced);
@@ -114,11 +115,18 @@ internal sealed class AndroidVoiceFilter
         float target = voiced && rms >= 0.004f ? Math.Clamp(0.07f / rms, 0.4f, 3f) : 1f;
         float speed = target < _gain ? 0.32f : 0.07f;
         float next = _gain + speed * (target - _gain);
-        float ceiling = peak > 0.001f ? 0.90f / peak : 3f;
+        const float maxPeak = 0.90f;
+        float ceiling = peak > 0.001f ? maxPeak / peak : 3f;
         next = Math.Min(next, ceiling);
-        _gain = Math.Min(_gain, ceiling);
-        float step = (next - _gain) / Frame;
-        for (int i = 0; i < mic.Length; i++) mic[i] *= _gain + i * step;
+        int ramp = Frame;
+        if (_gain > ceiling)
+        {
+            ramp = 0;
+            while (ramp < Frame && MathF.Abs(mic[ramp]) * _gain <= maxPeak) ramp++;
+        }
+        float step = (next - _gain) / Math.Max(ramp, 1);
+        for (int i = 0; i < ramp; i++) mic[i] *= _gain + i * step;
+        for (int i = ramp; i < Frame; i++) mic[i] *= next;
         _gain = next;
     }
 
@@ -133,6 +141,7 @@ internal sealed class AndroidVoiceFilter
 
         internal void Apply(Span<float> band, bool stronger, bool voiced)
         {
+            if (!float.IsNormal(_lowPass * _lowPass)) _lowPass = 0f;
             float power = 0f;
             foreach (float sample in band) power += sample * sample;
             power /= Frame;

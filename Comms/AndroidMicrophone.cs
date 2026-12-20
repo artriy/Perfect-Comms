@@ -28,6 +28,12 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
 
     internal static bool ShowInputPicker => _inputs.ShowPicker(VoiceSettings.Instance?.MicrophoneDevice ?? string.Empty);
 
+    internal static int TestTimeoutMs(string preference)
+        => 12_000 + (_inputs.Resolve(preference).Bluetooth ? AndroidMicInputs.BluetoothTimeoutMs : 0);
+
+    internal static bool ConnectingBluetooth => _current?._run is
+        { Preferred.Bluetooth: true, Recording: false, Finished: false, Rejection: null };
+
     internal static void RefreshInputs(System.Collections.Generic.List<VoiceDeviceInfo> devices)
     {
         var inputs = AndroidDeviceMicrophone.EnumerateInputs() ?? [];
@@ -43,6 +49,7 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
             if (microphone == null) return "Test your mic to check the active input.";
             if (microphone.InputFailure is { } failure) return failure;
             var run = microphone._run;
+            if (ConnectingBluetooth) return "Connecting Bluetooth mic...";
             if (run?.Recording != true) return "Checking microphone...";
             return _inputs.Using(run.RouteId, run.RouteType);
         }
@@ -209,7 +216,7 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
             try
             {
                 using var device = new AndroidDeviceMicrophone();
-                device.Start(RequestedEffects, run.Preferred.Id);
+                device.Start(RequestedEffects, run.Preferred);
                 ReadLoop(run, device, device.SampleRate);
                 return;
             }
@@ -264,7 +271,9 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
         long interruptedAt = run.LastAdvance != 0 ? run.LastAdvance : _interruptedAt;
         long lastProgress = Environment.TickCount64;
         long nextHealthCheck = lastProgress + 250;
-        long routeDeadline = lastProgress + StallTimeoutMs;
+        bool connecting = run.Preferred.Bluetooth;
+        bool drainHeadset = connecting;
+        long routeDeadline = lastProgress + (device?.BluetoothRouteAccepted == true ? AndroidMicInputs.BluetoothTimeoutMs : StallTimeoutMs);
         run.Rate = rate;
         run.Device = device != null;
         run.Effects = device?.ActiveEffects ?? default;
@@ -293,6 +302,13 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
                 }
             }
             if ((uint)count > source.Length) throw new InvalidOperationException("Invalid capture read");
+            if (connecting && now >= routeDeadline)
+            {
+                run.Rejection = run.RouteId == 0 || run.Preferred.Accepts(run.RouteId, run.RouteType)
+                    ? "Mic paused: Bluetooth timed out. Reconnect or try Default."
+                    : AndroidMicInputs.Rejection(run.RouteType);
+                return;
+            }
             if (!AcceptRead(generation, count, resampler))
             {
                 if (count > 0) lastProgress = now;
@@ -300,7 +316,7 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
             }
             if (count == 0)
             {
-                if (now - lastProgress >= StallTimeoutMs) throw new TimeoutException("Microphone stalled");
+                if (!connecting && now - lastProgress >= StallTimeoutMs) throw new TimeoutException("Microphone stalled");
                 Thread.Sleep(PollMilliseconds);
                 continue;
             }
@@ -320,6 +336,14 @@ internal sealed class AndroidMicrophone : IDisposable, ICaptureSource
                 }
                 continue;
             }
+            if (drainHeadset)
+            {
+                drainHeadset = false;
+                lastProgress = now;
+                DiscardPendingInput();
+                continue;
+            }
+            connecting = false;
             long ticks = Stopwatch.GetTimestamp();
             if (interruptedAt != 0)
             {

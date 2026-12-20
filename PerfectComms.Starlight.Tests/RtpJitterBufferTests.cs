@@ -51,22 +51,155 @@ public sealed class RtpJitterBufferTests
         Assert.Equal((byte)3, output[0]);
     }
 
-    [Fact]
-    public void PausedSenderCanResumeWithoutAdvancingItsMediaClock()
+    [Theory]
+    [InlineData(180)]
+    [InlineData(500)]
+    public void PausedSenderCanResumeWithoutAdvancingItsMediaClock(int resumeTime)
     {
         var jitter = new RtpJitterBuffer();
         var output = new byte[ManagedOpusEncoder.MaxPacketBytes];
         for (ushort i = 0; i < 3; i++)
             Assert.True(jitter.Push(i, i * 960u, [1], i * 20));
         for (int i = 0; i < 5; i++) jitter.GetDecision(40 + i * 20, output);
-        Assert.Equal(RtpJitterDecisionKind.Wait, jitter.GetDecision(500, output).Kind);
-        Assert.False(jitter.Push(2, 1920, [1], 501));
-        Assert.True(jitter.Push(3, 2880, [2], 502));
-        Assert.Equal(RtpJitterDecisionKind.Discontinuity, jitter.GetDecision(600, output).Kind);
-        var resumed = jitter.GetDecision(600, output);
+        Assert.Equal(RtpJitterDecisionKind.Wait, jitter.GetDecision(resumeTime, output).Kind);
+        Assert.False(jitter.Push(2, 1920, [1], resumeTime + 1));
+        Assert.True(jitter.Push(3, 2880, [2], resumeTime + 2));
+        Assert.Equal(RtpJitterDecisionKind.Discontinuity, jitter.GetDecision(resumeTime + 100, output).Kind);
+        var resumed = jitter.GetDecision(resumeTime + 100, output);
         Assert.Equal(RtpJitterDecisionKind.Packet, resumed.Kind);
         Assert.Equal(3, resumed.ExtendedSequence);
         Assert.Equal((byte)2, output[0]);
+    }
+
+    [Fact]
+    public void ResumedPacketsBeforeTheFirstIdlePollRetainTheStartOfSpeech()
+    {
+        var jitter = new RtpJitterBuffer();
+        var output = new byte[ManagedOpusEncoder.MaxPacketBytes];
+        for (ushort i = 0; i < 3; i++) jitter.Push(i, i * 960u, [1], i * 20);
+        for (int i = 0; i < 6; i++) jitter.GetDecision(40 + i * 20, output);
+        Assert.True(jitter.Push(3, 2880, [3], 150));
+        Assert.False(jitter.Push(2, 1920, [2], 151));
+        Assert.True(jitter.Push(4, 3840, [4], 151));
+        Assert.Equal(RtpJitterDecisionKind.Discontinuity, jitter.GetDecision(260, output).Kind);
+        Assert.Equal(RtpJitterDecisionKind.Packet, jitter.GetDecision(260, output).Kind);
+        Assert.Equal((byte)3, output[0]);
+        Assert.Equal(RtpJitterDecisionKind.Packet, jitter.GetDecision(280, output).Kind);
+        Assert.Equal((byte)4, output[0]);
+    }
+
+    [Fact]
+    public void OnTimePacketPairsPlayContinuouslyAsTheJitterEstimateRises()
+    {
+        var jitter = new RtpJitterBuffer();
+        var output = new byte[ManagedOpusEncoder.MaxPacketBytes];
+        Assert.True(jitter.Push(0, 0, [0], 0));
+        for (ushort tick = 2; tick < 60; tick++)
+        {
+            int now = tick * 20;
+            if (tick % 2 == 0)
+            {
+                Assert.True(jitter.Push((ushort)(tick - 1), (tick - 1u) * 960, [(byte)(tick - 1)], now));
+                Assert.True(jitter.Push(tick, tick * 960u, [(byte)tick], now));
+            }
+            var decision = jitter.GetDecision(now, output);
+            Assert.Equal(RtpJitterDecisionKind.Packet, decision.Kind);
+            Assert.Equal((tick - 2u) * 960, decision.Timestamp);
+            Assert.Equal((byte)(tick - 2), output[0]);
+        }
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(55, 0)]
+    [InlineData(75, 0)]
+    [InlineData(95, 0)]
+    [InlineData(55, -1)]
+    [InlineData(75, 3)]
+    [InlineData(95, -9)]
+    public void SustainedReorderingBeyondTheInitialCushionStopsCausingLateLoss(int alternatingDelay, int evenTickOffset)
+    {
+        var jitter = new RtpJitterBuffer();
+        var output = new byte[ManagedOpusEncoder.MaxPacketBytes];
+        int Delay(int i) => alternatingDelay == 0 ? i * 17 % 55 : i % 2 == 0 ? alternatingDelay : 0;
+        var arrivals = Enumerable.Range(0, 150)
+            .Select(i => (Sequence: (ushort)i, Arrival: i * 20 + (i < 20 ? 0 : Delay(i))))
+            .OrderBy(packet => packet.Arrival).ToArray();
+        int next = 0;
+        long previous = -1;
+        for (int tick = 0; tick < arrivals.Length; tick++)
+        {
+            int now = tick * 20 + (tick >= 20 && tick % 2 == 0 ? evenTickOffset : 0);
+            while (next < arrivals.Length && arrivals[next].Arrival <= now)
+            {
+                var packet = arrivals[next++];
+                jitter.Push(packet.Sequence, packet.Sequence * 960u, [(byte)packet.Sequence], packet.Arrival);
+            }
+            var decision = jitter.GetDecision(now, output);
+            if (tick < 80) continue;
+            Assert.Equal(RtpJitterDecisionKind.Packet, decision.Kind);
+            if (previous >= 0) Assert.Equal(previous + 1, decision.ExtendedSequence);
+            Assert.Equal((byte)decision.ExtendedSequence, output[0]);
+            previous = decision.ExtendedSequence;
+        }
+    }
+
+    [Fact]
+    public void LateDuplicatesDoNotExpandContinuousPlayback()
+    {
+        var jitter = new RtpJitterBuffer();
+        var output = new byte[ManagedOpusEncoder.MaxPacketBytes];
+        for (ushort i = 0; i < 50; i++)
+        {
+            int now = i * 20;
+            Assert.True(jitter.Push(i, i * 960u, [(byte)i], now));
+            if (i >= 5) Assert.False(jitter.Push((ushort)(i - 5), (i - 5u) * 960, [0], now));
+            var decision = jitter.GetDecision(now, output);
+            if (i < 2) continue;
+            Assert.Equal(RtpJitterDecisionKind.Packet, decision.Kind);
+            Assert.Equal((byte)(i - 2), output[0]);
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void ExcessCombinedNetworkAndCaptureLossRebasesBeforeDroppingFreshAudio(int starvedFrames)
+    {
+        var jitter = new RtpJitterBuffer();
+        var output = new byte[ManagedOpusEncoder.MaxPacketBytes];
+        for (ushort i = 0; i < 3; i++)
+            Assert.True(jitter.Push(i, i * 960u, [1], i * 20));
+        for (int i = 0; i < 3; i++)
+            Assert.Equal(RtpJitterDecisionKind.Packet, jitter.GetDecision(40 + i * 20, output).Kind);
+        for (int i = 0; i < starvedFrames; i++)
+            Assert.Equal(RtpJitterDecisionKind.Plc, jitter.GetDecision(100 + i * 20, output).Kind);
+
+        Assert.True(jitter.Push(6, 9600, [6], 200));
+        Assert.True(jitter.Push(7, 10560, [7], 220));
+        Assert.Equal(RtpJitterDecisionKind.Discontinuity, jitter.GetDecision(220, output).Kind);
+        var first = jitter.GetDecision(220, output);
+        Assert.Equal(RtpJitterDecisionKind.Packet, first.Kind);
+        Assert.Equal(9600u, first.Timestamp);
+        Assert.Equal((byte)6, output[0]);
+        Assert.Equal(RtpJitterDecisionKind.Packet, jitter.GetDecision(240, output).Kind);
+        Assert.Equal((byte)7, output[0]);
+    }
+
+    [Fact]
+    public void CombinedLossAtTheRecoveryLimitStillUsesTheFollowingPacketForFec()
+    {
+        var jitter = new RtpJitterBuffer(primePackets: 1, missingDeadlineMilliseconds: 0);
+        var output = new byte[ManagedOpusEncoder.MaxPacketBytes];
+        Assert.True(jitter.Push(0, 0, [0], 0));
+        Assert.Equal(RtpJitterDecisionKind.Packet, jitter.GetDecision(0, output).Kind);
+        Assert.True(jitter.Push(4, 5760, [4], 120));
+        for (int i = 0; i < 4; i++)
+            Assert.Equal(RtpJitterDecisionKind.Plc, jitter.GetDecision(120 + i * 20, output).Kind);
+        Assert.Equal(RtpJitterDecisionKind.Fec, jitter.GetDecision(200, output).Kind);
+        Assert.Equal((byte)4, output[0]);
+        Assert.Equal(RtpJitterDecisionKind.Packet, jitter.GetDecision(220, output).Kind);
+        Assert.Equal((byte)4, output[0]);
     }
 
     [Fact]

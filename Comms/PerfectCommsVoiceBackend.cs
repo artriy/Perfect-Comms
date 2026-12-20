@@ -1255,7 +1255,11 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
             SetLoopBack(false, false, gain);
             return null;
         }
+#if STARLIGHT
+        _monitorDeadlineMs = Environment.TickCount64 + AndroidMicrophone.TestTimeoutMs(input);
+#else
         _monitorDeadlineMs = Environment.TickCount64 + 12_000;
+#endif
         return _androidMicrophoneMonitor.Begin(gain * _micVolume, replay);
     }
 #endif

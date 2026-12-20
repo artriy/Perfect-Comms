@@ -45,6 +45,7 @@ The OBS settings appear at the bottom of **Audio** on native Windows only. While
 
 - On desktop, **Microphone** and **Speaker** select devices. **Default** follows the system device. A saved device stays listed while temporarily unavailable.
 - On Android, **Microphone** appears when Android reports more than one input. Choose **Built-in mic** to try your phone's mic while wearing a headset. Start **Microphone test** to see which input Android uses. Android still controls playback.
+- Selecting **Bluetooth mic** asks Android to connect the headset for calls. Wait for the input name before speaking. The connection can take up to 30 seconds. Classic Bluetooth can lower playback quality while the mic is active. Choose **Default** to leave routing to Android.
 - If a selected mic disconnects or Android routes recording elsewhere, voice transmission pauses. Reconnect the mic or choose **Default** to let Android decide. A saved mic stays listed so you can reset it.
 - On Android, choose **Microphone test > Start test**, allow microphone access if prompted, and speak for three seconds. Starlight records a private clip, stops recording, then plays it back once. Choose **Start test** again to repeat.
 - On desktop, **Start test** monitors your microphone through the selected speaker. Use headphones to avoid feedback. **Delayed Playback** adds a one-second delay and starts off each time you open settings.

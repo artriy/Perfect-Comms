@@ -239,6 +239,83 @@ public sealed class ManagedVoiceEngineTests
         Assert.InRange(engine.PlaybackDepthSamples, size * 8 - 60, size * 8 - 2);
     }
 
+    [Theory]
+    [InlineData(2048)]
+    [InlineData(4096)]
+    public void LargeCallbacksRecoverBetweenPeriodicMixerStalls(int callbackFrames)
+    {
+        using var engine = new ManagedVoiceEngine();
+        const int rate = ManagedOpusEncoder.SampleRate;
+        const int frame = ManagedOpusEncoder.FrameSamples;
+        var voice = new float[frame * 2];
+        for (int i = 0; i < frame; i++)
+        {
+            voice[i * 2] = (i + 1) / 1024f;
+            voice[i * 2 + 1] = -voice[i * 2];
+        }
+        var output = new float[callbackFrames * 2];
+        int produced = 0, missing = 0, longest = 0, run = 0;
+        for (int t = 0; t < rate * 5; t += callbackFrames)
+        {
+            while ((produced + 1) * frame <= t)
+            {
+                produced++;
+                if (produced % 50 != 0) engine.QueuePlaybackForTest(voice);
+            }
+            engine.ReadPlayback(output, output.Length);
+            if (t < rate) continue;
+            for (int i = 0; i < output.Length; i += 2)
+            {
+                if (output[i] != -output[i + 1]) Assert.Fail("Stereo channels lost alignment.");
+                if (output[i] != 0f)
+                {
+                    run = 0;
+                    continue;
+                }
+                missing++;
+                longest = Math.Max(longest, ++run);
+            }
+        }
+
+        Assert.InRange(missing, 0, frame);
+        Assert.InRange(longest, 0, frame / 4);
+        Assert.Equal(missing * 2L, engine.PlaybackZeroFilledSamples - engine.PlaybackPrimingZeroFilledSamples);
+        Assert.Equal(0, engine.PlaybackSkippedSamples);
+        Assert.Equal(0, engine.PlaybackDroppedSamples);
+    }
+
+    [Fact]
+    public void ShortCallbackStretchesOnlyAvailableStereoAndCountsTheRemainingSilence()
+    {
+        using var engine = new ManagedVoiceEngine();
+        var initial = new float[ManagedOpusEncoder.FrameSamples * 8];
+        engine.QueuePlaybackForTest(initial);
+        engine.ReadPlayback(initial, initial.Length);
+        var voice = new float[ManagedOpusEncoder.FrameSamples * 2];
+        for (int i = 0; i < voice.Length; i += 2)
+        {
+            voice[i] = (i + 2) / 2048f;
+            voice[i + 1] = -voice[i];
+        }
+        engine.QueuePlaybackForTest(voice);
+        var output = new float[1024 * 2];
+        engine.ReadPlayback(output, output.Length);
+
+        int silence = Array.IndexOf(output, 0f);
+        Assert.InRange(silence, voice.Length + 2, voice.Length + 40);
+        Assert.Equal(voice[0], output[0]);
+        Assert.Equal(voice[^1], output[silence - 1]);
+        for (int i = 2; i < silence; i += 2)
+        {
+            Assert.Equal(output[i], -output[i + 1]);
+            Assert.InRange((output[i] - output[i - 2]) * 1024f, 0.979f, 1.001f);
+        }
+        Assert.All(output[silence..], sample => Assert.Equal(0f, sample));
+        Assert.Equal(output.Length - silence, engine.PlaybackZeroFilledSamples);
+        Assert.Equal(1, engine.PlaybackUnderruns);
+        Assert.Equal(0, engine.PlaybackDepthSamples);
+    }
+
     [Fact]
     public void PlaybackResumesOnFirstFrameAfterUnderrun()
     {

@@ -524,6 +524,9 @@ internal sealed class FirstRunAudioPreview : IDisposable
         get
         {
 #if ANDROID
+#if STARLIGHT
+            if (IsListening && AndroidMicrophone.ConnectingBluetooth) return AndroidMicrophone.InputStatus;
+#endif
             if (_androidTest is { MeterOnly: false }) return _androidTest.Status;
 #endif
             long now = Environment.TickCount64;
@@ -1826,7 +1829,6 @@ internal sealed class FirstRunAudioPreview : IDisposable
         Interlocked.Exchange(ref _uiRefreshPending, 1);
         var room = _requestedMonitorRoom;
         _requestedMonitorRoom = null;
-        _androidDeadlineMs = Environment.TickCount64 + 12_000;
         if (!granted)
         {
             FailMicrophone(MicrophonePermission.DeniedMessage);
@@ -1840,12 +1842,14 @@ internal sealed class FirstRunAudioPreview : IDisposable
         var activeDraft = _androidDraft;
         VoiceChatLocalSettings.RefreshDeviceLists();
 #if STARLIGHT
+        _androidDeadlineMs = Environment.TickCount64 + AndroidMicrophone.TestTimeoutMs(activeDraft.MicrophoneDevice);
         if (activeDraft.MicrophoneDevice.Length != 0 && activeDraft.MicrophoneIndex() < 0)
         {
             FailMicrophone("Mic unavailable. Reconnect it or select Default.");
             return;
         }
 #else
+        _androidDeadlineMs = Environment.TickCount64 + 12_000;
         var microphoneRoute = ResolveMicrophoneRoute(activeDraft);
 #endif
         if (room?.HasVoiceBackend == true)

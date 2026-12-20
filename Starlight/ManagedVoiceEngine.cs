@@ -1213,9 +1213,9 @@ public sealed class ManagedVoiceEngine : IDisposable
         {
             long read = Volatile.Read(ref _read), write = Volatile.Read(ref _write);
             int depth = (int)Math.Clamp(write - read, 0, _samples.Length);
+            int reserve = samplesLeft % StereoFrameSamples == 0 ? 0 : StereoFrameSamples;
             if (Volatile.Read(ref _primed) == 0 || depth == _samples.Length)
             {
-                int reserve = samplesLeft % StereoFrameSamples == 0 ? 0 : StereoFrameSamples;
                 int target = Math.Clamp(samplesLeft + reserve, PlaybackPrimeSamples, _samples.Length);
                 if (depth < target)
                 {
@@ -1237,16 +1237,24 @@ public sealed class ManagedVoiceEngine : IDisposable
                 }
             }
             int frames = destination.Length / 2;
+            int available = Math.Min(depth / 2, frames);
             int correction = 0;
-            if (frames >= 32 && (destination.Length & 1) == 0 && (read & 1) == 0)
+            if (available >= 32 && (destination.Length & 1) == 0 && (read & 1) == 0)
             {
-                if (depth > PlaybackMaximumLatencySamples && depth - samplesLeft > StereoFrameSamples)
-                    correction = Math.Min(frames / 50 + 1, (depth - samplesLeft - StereoFrameSamples) / 2);
-                else if (firstBlock && depth < StereoFrameSamples * 2 && depth >= destination.Length - 2 * (frames / 50 + 1))
-                    correction = -(frames / 50 + 1);
+                int surplus = depth - samplesLeft - reserve;
+                int shortage = firstBlock ? Math.Max(StereoFrameSamples * 2 - depth, -surplus) : samplesLeft - depth;
+                if (depth > PlaybackMaximumLatencySamples && surplus > StereoFrameSamples)
+                    correction = Math.Min(frames / 50 + 1, (surplus - StereoFrameSamples) / 2);
+                else if (shortage > 0)
+                {
+                    correction = -Math.Min(available / 50 + 1, shortage / 2);
+                    frames = Math.Min(frames, depth / 2 - correction);
+                }
             }
+            int count;
             if (correction != 0)
             {
+                count = frames * 2;
                 int consumed = frames + correction;
                 double step = (consumed - 1d) / (frames - 1);
                 for (int frame = 0; frame < frames; frame++)
@@ -1262,11 +1270,13 @@ public sealed class ManagedVoiceEngine : IDisposable
                 Volatile.Write(ref _read, read + consumed * 2);
                 Interlocked.Add(ref _clockCorrectionSamples, Math.Abs(correction) * 2);
                 Interlocked.Increment(ref _clockCorrectionCallbacks);
-                return false;
             }
-            int count = Math.Min(depth, destination.Length);
-            for (int i = 0; i < count; i++) destination[i] = _samples[(int)((read + i) % _samples.Length)];
-            Volatile.Write(ref _read, read + count);
+            else
+            {
+                count = Math.Min(depth, destination.Length);
+                for (int i = 0; i < count; i++) destination[i] = _samples[(int)((read + i) % _samples.Length)];
+                Volatile.Write(ref _read, read + count);
+            }
             if (count < destination.Length)
             {
                 destination[count..].Clear();

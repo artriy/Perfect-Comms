@@ -90,6 +90,83 @@ public sealed class AndroidMicInputsTests
         Assert.False(new AndroidMicInputs([second]).Resolve(devices[1].Id).Available);
     }
 
+    [Theory]
+    [InlineData(7)]
+    [InlineData(26)]
+    public void CommunicationOutputMatchesTheHeadsetNotItsInputPortOrMediaProfile(int type)
+    {
+        var outputs = new AndroidMicInputs.BluetoothOutputs(type, "AB:CD");
+        outputs.Add(8, "AB:CD", 0);
+        outputs.Add(type == 7 ? 26 : 7, "AB:CD", 1);
+        outputs.Add(type, "EF:00", 2);
+        Assert.Equal(-1, outputs.Index);
+        outputs.Add(type, "ab:cd", 3);
+        outputs.Add(type, "", 4);
+        Assert.Equal(3, outputs.Index);
+        outputs.Add(type, "AB:CD", 5);
+        Assert.Equal(-1, outputs.Index);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("02:00:00:00:00:00")]
+    public void HiddenAddressesRequireAnUnambiguousCommunicationOutput(string hidden)
+    {
+        var outputs = new AndroidMicInputs.BluetoothOutputs(7, hidden);
+        outputs.Add(7, "AB:CD", 0);
+        Assert.Equal(0, outputs.Index);
+        outputs.Add(7, "EF:00", 1);
+        Assert.Equal(-1, outputs.Index);
+    }
+
+    [Fact]
+    public void HeadsetSetupAndDelayedReleaseDoNotRestartTheMicOrCancelItsReplay()
+    {
+        var output = new AndroidOutputRoute();
+        Assert.False(output.Update(48_000, 12, 43, 11, 0));
+        Assert.False(output.Update(48_000, 12, 43, 11, 21));
+        Assert.False(output.Update(16_000, 12, 43, 21, 21));
+        Assert.False(output.Update(16_000, 12, 43, 21, 0));
+        Assert.False(output.Update(48_000, 12, 43, 11, 0));
+        Assert.True(output.Update(48_000, 12, 43, 21, 0));
+        Assert.True(output.Update(44_100, 12, 43, 21, 0));
+    }
+
+    [Theory]
+    [InlineData(21, 48_000)]
+    [InlineData(11, 16_000)]
+    public void ReplaySurvivesRateAndEndpointRestorationInEitherOrder(int endpoint, int rate)
+    {
+        var output = new AndroidOutputRoute();
+        output.Update(48_000, 12, 43, 11, 0);
+        Assert.False(output.Update(16_000, 12, 43, 21, 21));
+        Assert.False(output.Update(rate, 12, 43, endpoint, 0));
+        Assert.False(output.Update(48_000, 12, 43, 11, 0));
+        Assert.True(output.Update(48_000, 12, 43, 21, 0));
+    }
+
+    [Fact]
+    public void ExternalRouteChangesStillInterruptHeadsetCaptureAndReplay()
+    {
+        var output = new AndroidOutputRoute();
+        output.Update(48_000, 12, 43, 11, 0);
+        Assert.False(output.Update(16_000, 12, 43, 21, 21));
+        Assert.True(output.Update(16_000, 12, 43, 22, 21));
+        Assert.True(output.Update(16_000, 12, 44, 21, 21));
+        Assert.True(output.Update(48_000, 4, 11, 11, 0));
+    }
+
+    [Fact]
+    public void LegacyScoRateChangePreservesTheTestButAnUnplugCancelsIt()
+    {
+        var output = new AndroidOutputRoute();
+        output.Update(48_000, 12, 43, 0, 0);
+        Assert.False(output.Update(8_000, 12, 43, 0, -1));
+        Assert.False(output.Update(8_000, 12, 43, 0, 0));
+        Assert.False(output.Update(48_000, 12, 43, 0, 0));
+        Assert.True(output.Update(48_000, 4, 11, 0, 0));
+    }
+
     [Fact]
     public void FirstRunMeterDoesNotRecordOrReplayAndReportsRejectedRoute()
     {

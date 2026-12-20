@@ -37,7 +37,9 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
     private readonly AndroidMicrophoneMonitor _monitor;
     private readonly Action? _onPreviewPaused;
     private volatile int _drainMs;
-    private int _route;
+#if STARLIGHT
+    private AndroidOutputRoute _route;
+#endif
     private static long _replayUntil;
     internal static long ReplayUntil => Volatile.Read(ref _replayUntil);
     internal int OutputRate => _outputRate;
@@ -77,21 +79,23 @@ internal sealed class AndroidEnginePcmSpeaker : IDisposable
         int rate = AudioSettings.outputSampleRate;
         AudioSettings.GetDSPBufferSize(out int size, out int buffers);
         int devices = 0;
-        int route = 0;
 #if STARLIGHT
-        try { devices = AndroidDeviceMicrophone.OutputRoute(out route); }
+        int endpoints = 0, communication = 0;
+        try { devices = AndroidDeviceMicrophone.OutputRoute(out endpoints, out communication); }
         catch (Exception ex)
         {
             VoiceDiagnostics.Log("voice.android.route", $"probe={ex.GetType().Name}");
         }
+        bool changed = _route.Update(rate, devices, endpoints, communication, AndroidDeviceMicrophone.RequestedOutput);
+#else
+        bool changed = _outputRate != 0 && rate != _outputRate;
 #endif
-        if (_outputRate != 0 && (rate != _outputRate || route != _route || devices != OutputDevices))
+        if (changed)
         {
             _monitor.Cancel();
             _playback.RouteRevision++;
             _playback.EchoCanceller = null;
         }
-        _route = route;
         _outputRate = rate;
         OutputDevices = devices;
         _drainMs = Math.Max(300, (int)((long)size * (buffers + 1) * 1000 / Math.Max(rate, 1)) + 150);

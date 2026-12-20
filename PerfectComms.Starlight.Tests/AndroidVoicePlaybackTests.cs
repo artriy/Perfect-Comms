@@ -95,6 +95,37 @@ public sealed class AndroidVoicePlaybackTests
     }
 
     [Theory]
+    [InlineData(24_000, 96)]
+    [InlineData(16_000, 200)]
+    public void RateConversionCanRecoverAFullCallbackAcrossMultipleMixerBlocks(int rate, int deficit)
+    {
+        using var engine = new ManagedVoiceEngine();
+        var playback = new AndroidVoicePlayback(new AndroidMicrophoneMonitor(), engine.ReadPlayback, () => engine.PlaybackVersion);
+        var prime = new float[4 * 1920];
+        engine.QueuePlaybackForTest(prime);
+        engine.ReadPlayback(prime, prime.Length);
+        const int frames = 4096;
+        int input = frames * 48_000 / rate - deficit;
+        var voice = new float[input * 2];
+        for (int i = 0; i < input; i++)
+        {
+            voice[2 * i] = (float)(i + 1) / input;
+            voice[2 * i + 1] = -voice[2 * i];
+        }
+        engine.QueuePlaybackForTest(voice);
+        var output = new float[frames * 2];
+        playback.Render(output, 2, rate);
+        Assert.Equal(0, engine.PlaybackUnderruns);
+        Assert.Equal(0, engine.PlaybackZeroFilledSamples);
+        Assert.InRange(output[^2], 0.999f, 1f);
+        for (int i = 0; i < output.Length; i += 2)
+        {
+            Assert.Equal(-output[i], output[i + 1]);
+            if (i > 0) Assert.True(output[i] > output[i - 2]);
+        }
+    }
+
+    [Theory]
     [InlineData(15)]
     [InlineData(30)]
     [InlineData(60)]

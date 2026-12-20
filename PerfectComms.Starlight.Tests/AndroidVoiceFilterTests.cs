@@ -236,6 +236,42 @@ public sealed class AndroidVoiceFilterTests
     }
 
     [Fact]
+    public void LatePeakDoesNotCutGainAtTheBeginningOfTheFrame()
+    {
+        var filter = new AndroidVoiceFilter();
+        var mic = new float[Frame];
+        for (int frame = 0; frame < 60; frame++)
+        {
+            for (int i = 0; i < Frame; i++) mic[i] = Speech(frame * Frame + i) * 0.25f;
+            filter.Process(mic, false, false, true);
+        }
+        float previousGain = mic[^1] / (Speech(60 * Frame - 1) * 0.25f);
+        for (int i = 0; i < Frame; i++) mic[i] = Speech(60 * Frame + i) * 0.25f;
+        float first = mic[0];
+        mic[Frame / 2] = 0.5f;
+        mic[^1] = 1f;
+        filter.Process(mic, false, false, true);
+        Assert.InRange(mic[0] / first, previousGain * 0.99f, previousGain * 1.01f);
+        Assert.InRange(mic.Max(MathF.Abs), 0.85f, 0.91f);
+        Assert.InRange(mic[^1], 0.85f, 0.91f);
+    }
+
+    [Fact]
+    public void SuppressionSettlesToDigitalSilenceAfterSpeech()
+    {
+        var filter = new AndroidVoiceFilter();
+        var mic = new float[Frame];
+        for (int i = 0; i < Frame; i++) mic[i] = Speech(i);
+        filter.Process(mic, true, false, true);
+        for (int frame = 0; frame < 25; frame++)
+        {
+            Array.Clear(mic);
+            filter.Process(mic, true, false, true);
+        }
+        Assert.Equal(0f, mic.Max(MathF.Abs));
+    }
+
+    [Fact]
     public void StreamingPlaybackAndMicrophoneProcessingDoNotAllocatePerFrame()
     {
         var filter = new AndroidVoiceFilter();
