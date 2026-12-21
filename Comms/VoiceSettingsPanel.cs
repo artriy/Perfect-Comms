@@ -24,8 +24,17 @@ public static class VoiceSettingsPanel
     private const float PanelH = SpeakingBarLivePreviewWorkspacePolicy.SettingsHeight;
     private const float PanelScale = SpeakingBarLivePreviewWorkspacePolicy.NormalScale;
 #endif
+#if ANDROID
     private const float DeviceRowH = 168f;
+    private const bool StackedDevices = true;
     internal const float RowHeight = 104f;
+    private const float DenseHeight = RowHeight;
+#else
+    private const float DeviceRowH = 120f;
+    private const bool StackedDevices = false;
+    internal const float RowHeight = 97f;
+    private const float DenseHeight = 84f;
+#endif
     private const float ScrollbarMinThumbHeight = 30f;
 
     private static readonly string[] Categories =
@@ -397,32 +406,24 @@ public static class VoiceSettingsPanel
         var visible = CollectVisible(_rail!.Selected);
         float? revealBottom = null;
 
-        float y = 0f;
-        for (int i = 0; i < visible.Count; i++)
+        var list = new VoiceUiKit.SettingsList(_shell);
+        foreach (var e in visible)
         {
-            var e = visible[i];
-            var row = e.Build(_shell.PaneRoot, _shell.PaneWidth, y);
+            var position = list.Add(e.Section, e.Height, e.Kind);
+            var row = e.Build(list.Root, position.Width, -position.Top, position.Height);
             if (row != null)
             {
-                if (e.Summary != null) row.ShowDescription(e.Summary);
+                row.PresentSetting(position, e.Kind, e.Summary);
                 _rows.Add(row);
-            }
-            if (i < visible.Count - 1)
-            {
-                var div = VoiceUiKit.Panel("Div", _shell.PaneRoot, VoiceUiKit.Divider, false);
-                div.rectTransform.Anchor(new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f));
-                div.rectTransform.sizeDelta = new Vector2(-2f * VoiceUiKit.Row.EdgePad, 1.5f);
-                div.rectTransform.anchoredPosition = new Vector2(0f, y - e.Height + 1f);
             }
             if (_revealExpandedMix
                 && ((_expandedMixSettings == MixSettingsExpansion.AliveFocus
                         && e.Key == "AliveFocus.DeadPlayers")
                     || (_expandedMixSettings == MixSettingsExpansion.DeadFocus
                         && e.Key == "DeadFocus.DeadPlayers")))
-                revealBottom = y - e.Height;
-            y -= e.Height;
+                revealBottom = -list.Height;
         }
-        _contentHeight = -y;
+        _contentHeight = list.Height;
         _visSignature = Signature(visible);
         _membershipRevision = VoiceMembership.Revision;
 
@@ -444,28 +445,59 @@ public static class VoiceSettingsPanel
     private sealed class Entry
     {
         public string Key = "";
-        public float Height = RowHeight;
+        public float Height;
+        public string? Section;
+        public SettingKind Kind;
         public string? Summary;
         public Func<bool> Visible = Always;
-        public Func<RectTransform, float, float, VoiceUiKit.Row?> Build = (_, _, _) => null;
+        public Func<RectTransform, float, float, float, VoiceUiKit.Row?> Build = null!;
+    }
+
+    private sealed class Options
+    {
+        internal readonly List<Entry> Rows = new();
+        private string? _section;
+        private float _height = RowHeight;
+        internal SettingKind Kind;
+
+        internal void Group(string? title, float height = RowHeight, SettingKind kind = SettingKind.Option)
+        {
+            _section = title;
+            _height = height;
+            Kind = kind;
+        }
+
+        internal void Add(Entry entry)
+        {
+            if (!entry.Visible()) return;
+            entry.Section = _section;
+            entry.Kind = Kind;
+#if ANDROID
+            if (entry.Kind == SettingKind.CompactChild) entry.Kind = SettingKind.Child;
+#endif
+            if (entry.Height == 0f)
+                entry.Height = entry.Kind == SettingKind.CompactChild ? 59f : _height;
+            Rows.Add(entry);
+        }
     }
 
     private static readonly Func<bool> Always = () => true;
 
     private static List<Entry> CollectVisible(int cat)
     {
-        var defs = new List<Entry>();
+        var defs = new Options();
         var s = VoiceSettings.Instance!;
         if ((uint)cat >= (uint)CategoryOrder.Length)
-            return defs;
+            return defs.Rows;
 
 #if WINDOWS
+        defs.Group(null, kind: SettingKind.Banner);
         defs.Add(new Entry
         {
             Key = "Helper Blocked Banner",
             Height = HelperBlockedBannerRow.RowHeight,
             Visible = () => VoiceHelperBlockState.IsBlocked,
-            Build = (pane, paneW, y) => new HelperBlockedBannerRow().Build(pane, paneW, y),
+            Build = (pane, paneW, y, height) => new HelperBlockedBannerRow().Build(pane, paneW, y),
         });
 #endif
         switch (CategoryOrder[cat])
@@ -476,8 +508,7 @@ public static class VoiceSettingsPanel
             case VoiceSettingsCategory.Hud: BuildHud(defs, s); break;
             case VoiceSettingsCategory.Advanced: BuildAdvanced(defs, s); break;
         }
-        defs.RemoveAll(static entry => !entry.Visible());
-        return defs;
+        return defs.Rows;
     }
 
     private static int Signature(List<Entry> entries)
@@ -529,7 +560,7 @@ public static class VoiceSettingsPanel
         : Pct(v);
     private static Func<float, string> Num2 => v => v.ToString("0.00", CultureInfo.InvariantCulture);
 
-    private static void Slider(List<Entry> defs, string label, string summary,
+    private static void Slider(Options defs, string label, string summary,
         BepInEx.Configuration.ConfigEntry<float> entry, Func<float, string> fmt,
         Func<bool>? visible = null, string? key = null)
     {
@@ -539,14 +570,14 @@ public static class VoiceSettingsPanel
             Key = key ?? label,
             Summary = summary,
             Visible = visible ?? Always,
-            Build = (pane, paneW, y) => new VoiceUiKit.SliderRow(
+            Build = (pane, paneW, y, height) => new VoiceUiKit.SliderRow(
                 () => entry.Value, v => entry.Value = v, range.x, range.y, fmt)
-                .Build(pane, label, paneW, y, RowHeight, SettingHelp(entry))
+                .Build(pane, label, paneW, y, height, SettingHelp(entry))
                 .WithSliderReset((float)entry.DefaultValue)
         });
     }
 
-    private static void Toggle(List<Entry> defs, string label, string summary,
+    private static void Toggle(Options defs, string label, string summary,
         BepInEx.Configuration.ConfigEntry<bool> entry, Func<bool>? visible = null)
     {
         defs.Add(new Entry
@@ -554,13 +585,13 @@ public static class VoiceSettingsPanel
             Key = label,
             Summary = summary,
             Visible = visible ?? Always,
-            Build = (pane, paneW, y) => new VoiceUiKit.ToggleRow(() => entry.Value, v => entry.Value = v)
-                .Build(pane, label, paneW, y, RowHeight, SettingHelp(entry))
+            Build = (pane, paneW, y, height) => new VoiceUiKit.ToggleRow(() => entry.Value, v => entry.Value = v)
+                .Build(pane, label, paneW, y, height, SettingHelp(entry))
                 .WithReset(entry)
         });
     }
 
-    private static void Toggle(List<Entry> defs, string label, string summary,
+    private static void Toggle(Options defs, string label, string summary,
         Func<bool> get, Action<bool> set, bool defaultValue, string help, Func<bool>? visible = null)
     {
         defs.Add(new Entry
@@ -568,13 +599,13 @@ public static class VoiceSettingsPanel
             Key = label,
             Summary = summary,
             Visible = visible ?? Always,
-            Build = (pane, paneW, y) => new VoiceUiKit.ToggleRow(get, set)
-                .Build(pane, label, paneW, y, RowHeight, help)
+            Build = (pane, paneW, y, height) => new VoiceUiKit.ToggleRow(get, set)
+                .Build(pane, label, paneW, y, height, help)
                 .WithReset(() => get() != defaultValue, () => set(defaultValue))
         });
     }
 
-    private static void EnumStep<TEnum>(List<Entry> defs, string label, string summary,
+    private static void EnumStep<TEnum>(Options defs, string label, string summary,
         BepInEx.Configuration.ConfigEntry<TEnum> entry, string[] labels, Func<bool>? visible = null)
         where TEnum : struct, Enum
     {
@@ -583,18 +614,19 @@ public static class VoiceSettingsPanel
             Key = label,
             Summary = summary,
             Visible = visible ?? Always,
-            Build = (pane, paneW, y) => new VoiceUiKit.StepperRow(
+            Build = (pane, paneW, y, height) => new VoiceUiKit.StepperRow(
                 () => Convert.ToInt32(entry.Value),
                 i => entry.Value = (TEnum)Enum.ToObject(typeof(TEnum), i),
                 () => labels.Length,
                 i => labels[Mathf.Clamp(i, 0, labels.Length - 1)])
-                .Build(pane, label, paneW, y, RowHeight, SettingHelp(entry))
+                .Build(pane, label, paneW, y, height, SettingHelp(entry))
                 .WithReset(entry)
         });
     }
 
-    private static void BuildAudio(List<Entry> defs, VoiceChatLocalSettings s)
+    private static void BuildAudio(Options defs, VoiceChatLocalSettings s)
     {
+        defs.Group("Voice session");
         if (VoiceMembership.CanToggleVoice)
         {
             bool joined = VoiceMembership.JoinedVoice;
@@ -613,6 +645,10 @@ public static class VoiceSettingsPanel
                 }, "Join or leave voice for this room only. Leaving stops microphone capture and voice playback. Your mute and deafen settings are kept.");
         }
         Toggle(defs, "Auto-join voice", "Join voice automatically in new rooms.", s.AutoJoinVoice);
+        Toggle(defs, "Start muted", "Join voice chat with your mic off.", s.StartMuted);
+        Toggle(defs, "Start deafened", "Join with your mic and voice playback off.", s.StartDeafened);
+
+        defs.Group("Microphone");
         defs.Add(new Entry
         {
             Key = "Mic Mode",
@@ -621,17 +657,19 @@ public static class VoiceSettingsPanel
 #else
             Summary = "Speak freely or hold a key to talk.",
 #endif
-            Build = (pane, paneW, y) => new VoiceUiKit.MicModeRow(
+            Build = (pane, paneW, y, height) => new VoiceUiKit.MicModeRow(
                     () => s.MicMode.Value, value => s.MicMode.Value = value)
 #if ANDROID
-                .Build(pane, paneW, y, RowHeight, AndroidVoiceUiPolicy.MicrophoneControlHelp)
+                .Build(pane, paneW, y, height, AndroidVoiceUiPolicy.MicrophoneControlHelp)
 #else
-                .Build(pane, paneW, y, RowHeight, SettingHelp(s.MicMode))
+                .Build(pane, paneW, y, height, SettingHelp(s.MicMode))
 #endif
                 .WithReset(s.MicMode)
         });
         Slider(defs, "Mic volume", "How loud you sound to other players.", s.MicVolume, Pct);
         Slider(defs, "Mic sensitivity", "Raise this to pick up quieter speech.", s.MicSensitivity, Num2);
+
+        defs.Group("Playback", DenseHeight);
         Slider(defs, "Speaker volume", "How loud other players sound to you.", s.MasterVolume, Pct);
 #if ANDROID
         Action(defs, "Player volumes", "Adjust each player separately.", "Open mixer", () =>
@@ -645,22 +683,26 @@ public static class VoiceSettingsPanel
             s.MeetingSpatial, new[] { "Off", "Low", "Full" });
         Slider(defs, "Voice falloff softness", "How gently voices fade at the edge of earshot.",
             s.VoiceFalloffSoftness, Pct);
+
+        defs.Group("Audio processing", DenseHeight);
         Toggle(defs, "Noise gate", "Cut room noise between phrases.", s.NoiseGateEnabled);
         Toggle(defs, "Noise suppression", "Reduce background noise as you speak.", s.NoiseSuppressionEnabled);
+        defs.Kind = SettingKind.Child;
         Toggle(defs, "Stronger noise suppression", "Filter more noise at the cost of quieter speech.",
-            s.StrongerNoiseSuppressionEnabled);
+            s.StrongerNoiseSuppressionEnabled, () => s.NoiseSuppressionEnabled.Value);
+        defs.Kind = SettingKind.Option;
         Toggle(defs, "Echo cancellation", "Reduce speaker audio picked up by your mic.", s.EchoCancellationEnabled);
 #if ANDROID
         Toggle(defs, "Automatic mic gain", "Even out quiet and loud speech.", s.AutomaticMicGainEnabled);
 #endif
-        Toggle(defs, "Start muted", "Join voice chat with your mic off.", s.StartMuted);
-        Toggle(defs, "Start deafened", "Join with your mic and voice playback off.", s.StartDeafened);
 #if WINDOWS
         if (SidecarVoiceHost.SupportsObsCompatibilityMode)
         {
+            defs.Group("Recording and OBS");
             Toggle(defs, "OBS compatibility mode", "Add an audio window for OBS to capture.", s.ObsCompatibilityMode);
             Toggle(defs, "OBS recording integration", "Save other players' voices with the OBS plugin.",
                 s.ObsRecordingIntegration);
+            defs.Kind = SettingKind.Child;
             EnumStep(defs, "Separate voice files", "How to split audio in your next recording.",
                 s.ObsRecordingMode, new[] { "Per player", "Alive / dead" }, () => s.ObsRecordingIntegration.Value);
             defs.Add(new Entry
@@ -668,8 +710,9 @@ public static class VoiceSettingsPanel
                 Key = "OBS Recording Status",
                 Height = VoiceUiKit.ObsRecordingStatusRow.RowHeight,
                 Visible = () => s.ObsRecordingIntegration.Value,
-                Build = (pane, paneW, y) => new VoiceUiKit.ObsRecordingStatusRow().Build(pane, paneW, y),
+                Build = (pane, paneW, y, height) => new VoiceUiKit.ObsRecordingStatusRow().Build(pane, paneW, y),
             });
+            defs.Kind = SettingKind.Option;
             Action(defs, "OBS recording setup", "How to install the plugin and add a source.", "Open guide",
                 () => Application.OpenURL("https://artriy.github.io/Perfect-Comms/obs#obs-recording-integration"),
                 "Install the plugin once, then add a Perfect Comms audio source.");
@@ -678,7 +721,7 @@ public static class VoiceSettingsPanel
     }
 
 #if !ANDROID || STARLIGHT
-    private static void AddMicrophonePicker(List<Entry> defs, VoiceChatLocalSettings s)
+    private static void AddMicrophonePicker(Options defs, VoiceChatLocalSettings s)
     {
         defs.Add(new Entry
         {
@@ -689,13 +732,13 @@ public static class VoiceSettingsPanel
             Summary = "Default follows your system input.",
 #endif
             Height = DeviceRowH,
-            Build = (pane, paneW, y) => new VoiceUiKit.StepperRow(
+            Build = (pane, paneW, y, height) => new VoiceUiKit.StepperRow(
                 () => (int)s.MicrophoneDeviceIndex.Value,
                 i => SetMicrophoneDeviceIndex(s, i),
                 () => VoiceChatLocalSettings.MicDeviceNames.Length,
                 i => DeviceName(VoiceChatLocalSettings.MicDeviceNames, i),
-                fullWidthValue: true)
-                .Build(pane, "Microphone", paneW, y, DeviceRowH,
+                fullWidthValue: StackedDevices) { DevicePicker = true }
+                .Build(pane, "Microphone", paneW, y, height,
 #if STARLIGHT
                     "Try Built-in mic to use your phone while wearing a headset. If Android cannot use that mic, select Default to resume voice.")
 #else
@@ -706,9 +749,10 @@ public static class VoiceSettingsPanel
     }
 #endif
 
-    private static void BuildDevices(List<Entry> defs, VoiceChatLocalSettings s)
+    private static void BuildDevices(Options defs, VoiceChatLocalSettings s)
     {
 #if STARLIGHT
+        defs.Group("Input device");
         VoiceChatLocalSettings.MaybeRefreshDeviceLists();
         if (AndroidMicrophone.ShowInputPicker)
         {
@@ -717,7 +761,7 @@ public static class VoiceSettingsPanel
             {
                 Key = "Active microphone",
                 Height = 48f,
-                Build = (pane, paneW, y) =>
+                Build = (pane, paneW, y, height) =>
                 {
                     _inputStatus = VoiceUiKit.Text("InputStatus", pane, AndroidMicrophone.InputStatus,
                         23f, VoiceUiKit.TextPrimary, TMPro.TextAlignmentOptions.Left);
@@ -732,6 +776,7 @@ public static class VoiceSettingsPanel
             });
         }
 #elif !ANDROID
+        defs.Group("Input and output");
         VoiceChatLocalSettings.MaybeRefreshDeviceLists();
         AddMicrophonePicker(defs, s);
 
@@ -741,13 +786,12 @@ public static class VoiceSettingsPanel
             Key = "Speaker",
             Summary = "Default follows your system output.",
             Height = DeviceRowH,
-            Build = (pane, paneW, y) => new VoiceUiKit.StepperRow(
+            Build = (pane, paneW, y, height) => new VoiceUiKit.StepperRow(
                 () => (int)s.SpeakerDeviceIndex.Value,
                 i => SetSpeakerDeviceIndex(s, i),
                 () => VoiceChatLocalSettings.SpkDeviceNames.Length,
-                i => DeviceName(VoiceChatLocalSettings.SpkDeviceNames, i),
-                fullWidthValue: true)
-                .Build(pane, "Speaker", paneW, y, DeviceRowH,
+                i => DeviceName(VoiceChatLocalSettings.SpkDeviceNames, i)) { DevicePicker = true }
+                .Build(pane, "Speaker", paneW, y, height,
                     SettingHelp(s.SpeakerDeviceIndex))
                 .WithReset(s.SpeakerDeviceIndex, device => SetSpeakerDeviceIndex(s, (int)device))
         });
@@ -757,6 +801,7 @@ public static class VoiceSettingsPanel
 #if ANDROID
         _micTestButtonActive = _microphoneTest?.IsMicrophoneTestActive == true;
 #endif
+        defs.Group(null, kind: SettingKind.ActionHeading);
         defs.Add(new Entry
         {
             Key = "Microphone test",
@@ -765,7 +810,7 @@ public static class VoiceSettingsPanel
 #else
             Summary = "Listen to your mic. Use headphones to avoid feedback.",
 #endif
-            Build = (pane, paneW, y) => new VoiceUiKit.ActionRow(ToggleMicrophoneTest)
+            Build = (pane, paneW, y, height) => new VoiceUiKit.ActionRow(ToggleMicrophoneTest)
                 .Build(
                     pane,
                     "Microphone test",
@@ -776,35 +821,42 @@ public static class VoiceSettingsPanel
                         ? "Cancel start"
                         : _microphoneTest?.IsMicrophoneTestActive == true ? "Stop test" : "Start test",
 #endif
-                    paneW,
+                    paneW + VoiceUiKit.Row.EdgePad * 2f,
                     y,
-                    RowHeight,
+                    height,
 #if ANDROID
                     "Allow microphone access when asked. Speak for 3 seconds. Recording stops before playback starts. Start another test to try again.")
 #else
                     "Plays the selected microphone through the selected speaker so you can check how it sounds. Headphones are recommended to prevent feedback.")
 #endif
         });
+        defs.Group("");
         defs.Add(new Entry
         {
             Key = "Mic level",
-            Build = (pane, paneW, y) =>
+            Height = 120f,
+            Build = (pane, paneW, y, height) =>
             {
 #if STARLIGHT
                 _micListVersion = VoiceChatLocalSettings.MicDeviceListVersion;
 #endif
-                _micStatus = VoiceUiKit.Text("MicStatus", pane, "", 25f, VoiceUiKit.TextMuted,
-                    TMPro.TextAlignmentOptions.Left);
+                var label = VoiceUiKit.Text("MicLevelTitle", pane, "Input level", 25f, VoiceUiKit.TextPrimary,
+                    TMPro.TextAlignmentOptions.Left, TMPro.FontStyles.Bold).rectTransform;
+                label.Anchor(new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+                label.sizeDelta = new Vector2(160f, 64f);
+                label.anchoredPosition = new Vector2(22f, y - 8f);
+                _micStatus = VoiceUiKit.Text("MicStatus", pane, "", 21f, VoiceUiKit.TextMuted,
+                    TMPro.TextAlignmentOptions.Right);
                 _micStatus.richText = false;
                 _micStatus.enableWordWrapping = true;
                 _micStatus.overflowMode = TMPro.TextOverflowModes.Ellipsis;
                 var status = _micStatus.rectTransform;
-                status.Anchor(new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f));
-                status.sizeDelta = new Vector2(-44f, 68f);
-                status.anchoredPosition = new Vector2(0f, y - 2f);
+                status.Anchor(new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f));
+                status.sizeDelta = new Vector2(paneW - 220f, 64f);
+                status.anchoredPosition = new Vector2(-22f, y - 8f);
                 _micMeter = new VoiceUiKit.LiveLevelMeter(pane, "MicLevel", paneW - 44f, 16f);
                 _micMeter.Root.Anchor(new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
-                _micMeter.Root.anchoredPosition = new Vector2(22f, y - 74f);
+                _micMeter.Root.anchoredPosition = new Vector2(22f, y - 78f);
                 return null;
             }
         });
@@ -894,7 +946,7 @@ public static class VoiceSettingsPanel
 #endif
 
     private static void Rebind(
-        List<Entry> defs,
+        Options defs,
         VoiceKeybind bind,
         string summary,
         Action? configure = null,
@@ -904,7 +956,7 @@ public static class VoiceSettingsPanel
         {
             Key = bind.DisplayName,
             Summary = summary,
-            Build = (pane, paneW, y) => new VoiceUiKit.RebindRow(
+            Build = (pane, paneW, y, height) => new VoiceUiKit.RebindRow(
                 () => bind.CurrentKey,
                 (key, modifier, match) =>
                 {
@@ -927,7 +979,7 @@ public static class VoiceSettingsPanel
                 () => bind.AllowWhileChatOpen,
                 value => bind.SetAllowWhileChatOpen(value),
                 _chatKeybindEditorExpanded)
-                .Build(pane, bind.DisplayName, paneW, y, RowHeight, bind.HelpText)
+                .Build(pane, bind.DisplayName, paneW, y, height, bind.HelpText)
                 .WithReset(() => bind.IsModified, () =>
                 {
                     bind.RestoreDefault();
@@ -940,7 +992,7 @@ public static class VoiceSettingsPanel
     }
 
     private static void Action(
-        List<Entry> defs,
+        Options defs,
         string label,
         string summary,
         string buttonText,
@@ -953,13 +1005,13 @@ public static class VoiceSettingsPanel
             Key = label,
             Summary = summary,
             Visible = visible ?? Always,
-            Build = (pane, paneW, y) => new VoiceUiKit.ActionRow(onClick)
-                .Build(pane, label, buttonText, paneW, y, RowHeight, help)
+            Build = (pane, paneW, y, height) => new VoiceUiKit.ActionRow(onClick)
+                .Build(pane, label, buttonText, paneW, y, height, help)
         });
     }
 
     private static void SpeakingBarNamePositionStep(
-        List<Entry> defs,
+        Options defs,
         VoiceChatLocalSettings settings,
         Func<bool>? visible = null)
     {
@@ -980,7 +1032,7 @@ public static class VoiceSettingsPanel
             Key = "Name position",
             Summary = "Where names appear beside speaking bar icons.",
             Visible = visible ?? Always,
-            Build = (pane, paneW, y) => new VoiceUiKit.StepperRow(
+            Build = (pane, paneW, y, height) => new VoiceUiKit.StepperRow(
                 () => Array.IndexOf(order, settings.SpeakingBarNamePosition.Value) switch
                 {
                     < 0 => 0,
@@ -989,7 +1041,7 @@ public static class VoiceSettingsPanel
                 i => settings.SpeakingBarNamePosition.Value = order[Mathf.Clamp(i, 0, order.Length - 1)],
                 () => order.Length,
                 i => labels[Mathf.Clamp(i, 0, labels.Length - 1)])
-                .Build(pane, "Name position", paneW, y, RowHeight,
+                .Build(pane, "Name position", paneW, y, height,
                     SettingHelp(settings.SpeakingBarNamePosition))
                 .WithReset(settings.SpeakingBarNamePosition)
         });
@@ -1011,8 +1063,9 @@ public static class VoiceSettingsPanel
         _rebuildRequested = true;
     }
 
-    private static void BuildKeybinds(List<Entry> defs, VoiceChatLocalSettings s)
+    private static void BuildKeybinds(Options defs, VoiceChatLocalSettings s)
     {
+        defs.Group("Chat behavior");
         if (s.AllowKeybindsWhileChatOpen.Value)
             _chatKeybindEditorExpanded = false;
         Toggle(
@@ -1036,40 +1089,51 @@ public static class VoiceSettingsPanel
             ToggleChatKeybindEditor,
             "Choose the individual bindings that may work while the Among Us chat is open. Tasks/minigames, the Friends List, and modals still block them.",
             () => !s.AllowKeybindsWhileChatOpen.Value);
+
+        defs.Group("Menus");
         Rebind(defs, VoiceChatKeybinds.OpenVoiceMenu, "Open or close your voice settings.");
         Rebind(defs, VoiceChatKeybinds.OpenHostVoiceSettings, "Edit lobby voice rules as host.");
+        Rebind(defs, VoiceChatKeybinds.VolumeMenu, "Adjust how loud each player sounds to you.");
+
+        defs.Group("Voice controls");
         Rebind(defs, VoiceChatKeybinds.ToggleMute, "Turn your microphone on or off.");
         Rebind(defs, VoiceChatKeybinds.PushToTalk, "Hold to speak in Push to Talk mode.");
         Rebind(defs, VoiceChatKeybinds.ToggleSpeaker, "Pause or resume voice playback and your mic.");
         Rebind(defs, VoiceChatKeybinds.PushToMute, "Mute until you release the key.");
         Rebind(defs, VoiceChatKeybinds.ToggleMicMode, "Switch between automatic and manual speech.");
+        Rebind(defs, VoiceChatKeybinds.LocalVoiceRefresh, "Reconnect your voice chat once every 10 seconds.");
+
+        defs.Group("Radio");
         Rebind(defs, VoiceChatKeybinds.TeamRadio, "Speak on your private channel when allowed.");
         Rebind(defs, VoiceChatKeybinds.CycleTeamRadioChannel, "Switch to the next available channel.");
-        Rebind(defs, VoiceChatKeybinds.VolumeMenu, "Adjust how loud each player sounds to you.");
+
+        defs.Group("Volume mixing");
         Rebind(defs, VoiceChatKeybinds.AliveLouderDeadQuieter, "Hold to use your living player mix.",
             () => ToggleMixSettings(MixSettingsExpansion.AliveFocus),
             () => _expandedMixSettings == MixSettingsExpansion.AliveFocus);
         if (_expandedMixSettings == MixSettingsExpansion.AliveFocus)
         {
+            defs.Kind = SettingKind.Child;
             Slider(defs, "Alive players", "Living voices while you hold this key.",
                 s.AliveFocusAliveVolume, VolumePct, key: "AliveFocus.AlivePlayers");
             Slider(defs, "Dead players", "Ghost voices while you hold this key.",
                 s.AliveFocusDeadVolume, VolumePct, key: "AliveFocus.DeadPlayers");
         }
+        defs.Kind = SettingKind.Option;
         Rebind(defs, VoiceChatKeybinds.AliveQuieterDeadLouder, "Hold to use your ghost mix.",
             () => ToggleMixSettings(MixSettingsExpansion.DeadFocus),
             () => _expandedMixSettings == MixSettingsExpansion.DeadFocus);
         if (_expandedMixSettings == MixSettingsExpansion.DeadFocus)
         {
+            defs.Kind = SettingKind.Child;
             Slider(defs, "Alive players", "Living voices while you hold this key.",
                 s.DeadFocusAliveVolume, VolumePct, key: "DeadFocus.AlivePlayers");
             Slider(defs, "Dead players", "Ghost voices while you hold this key.",
                 s.DeadFocusDeadVolume, VolumePct, key: "DeadFocus.DeadPlayers");
         }
-        Rebind(defs, VoiceChatKeybinds.LocalVoiceRefresh, "Reconnect your voice chat once every 10 seconds.");
     }
 
-    private static void BuildHud(List<Entry> defs, VoiceChatLocalSettings s)
+    private static void BuildHud(Options defs, VoiceChatLocalSettings s)
     {
         Func<VoiceHudFeatureVisibility> visibility = () => VoiceHudFeatureVisibility.Resolve(
             s.DisableVoiceControlsHud.Value,
@@ -1077,6 +1141,7 @@ public static class VoiceSettingsPanel
         Func<bool> showVoiceControls = () => visibility().VoiceControlsHudVisible;
         Func<bool> showSpeakingBar = () => visibility().SpeakingBarVisible;
 
+        defs.Group("", kind: SettingKind.Parent);
         Toggle(
             defs,
             "Voice controls",
@@ -1097,6 +1162,7 @@ public static class VoiceSettingsPanel
 #else
             "Show the microphone and speaker buttons. Keyboard shortcuts still work when the buttons are hidden.");
 #endif
+        defs.Group("", DenseHeight, SettingKind.Child);
         Toggle(defs, "Compact mode",
 #if ANDROID
             "Tap the icon to expand it. Drag to move it.",
@@ -1116,14 +1182,15 @@ public static class VoiceSettingsPanel
             "Click the icon to expand the voice controls. Drag it to move them. Keyboard shortcuts still work in compact mode.",
 #endif
             showVoiceControls);
+        defs.Kind = SettingKind.CompactChild;
 #if ANDROID
         defs.Add(new Entry
         {
             Key = "Button position",
             Summary = "Drag the buttons to a new spot.",
             Visible = showVoiceControls,
-            Build = (pane, paneW, y) => new VoiceUiKit.ActionRow(AndroidHudPlacement.Open)
-                .Build(pane, "Button position", "Move controls", paneW, y, RowHeight,
+            Build = (pane, paneW, y, height) => new VoiceUiKit.ActionRow(AndroidHudPlacement.Open)
+                .Build(pane, "Button position", "Move controls", paneW, y, height,
                     "Drag the buttons or tap a new position in the preview. Save to apply it.")
                 .WithReset(() => s.ButtonPositionX.Value != VoiceHudLayout.DefaultX ||
                                  s.ButtonPositionY.Value != VoiceHudLayout.DefaultY,
@@ -1150,6 +1217,7 @@ public static class VoiceSettingsPanel
         Toggle(defs, "Connection status", "Show voice connection progress and retries.",
             s.ShowVoiceConnectionStatus, showVoiceControls);
 
+        defs.Group("", kind: SettingKind.Parent);
         Toggle(
             defs,
             "Speaking bar",
@@ -1162,6 +1230,7 @@ public static class VoiceSettingsPanel
             },
             !(bool)s.DisableSpeakingBar.DefaultValue,
             "Show speaking players in a bar on your screen. Turning it off hides the bar and its layout settings.");
+        defs.Kind = SettingKind.CompactChild;
         Toggle(defs, "Show all players", "Keep everyone on the bar, even when silent.",
             s.SpeakingBarFixedAllPlayers, showSpeakingBar);
         Toggle(defs, "Live preview", "See the bar with 15 sample players as you edit.",
@@ -1195,14 +1264,16 @@ public static class VoiceSettingsPanel
         Toggle(defs, "Speaking bar backdrop", "Add a dark background behind the bar.",
             s.SpeakingBarBackdrop, showSpeakingBar);
 
+        defs.Group("Meetings");
         Toggle(defs, "Meeting glow", "Highlight the meeting cards of players who talk.",
             s.MeetingSpeakingOverlay);
     }
 
-    private static void BuildAdvanced(List<Entry> defs, VoiceChatLocalSettings s)
+    private static void BuildAdvanced(Options defs, VoiceChatLocalSettings s)
     {
         if (_resetReview is { } review)
         {
+            defs.Group(review.HostLobby == null ? "Reset personal settings" : "Reset host settings");
             Action(defs, review.HostLobby == null ? "Keep my settings" : "Keep host settings",
                 "Return without changes.", "Cancel", CancelReset, "Keep current settings and return to Advanced.");
             if (review.HostLobby != null)
@@ -1215,6 +1286,7 @@ public static class VoiceSettingsPanel
                     "Resets audio, devices, shortcuts, HUD and advanced preferences. Keeps lobby rules, integrations and player volumes.");
             return;
         }
+        defs.Group("Setup");
 #if ANDROID
         EnumStep(defs, "Menu size", "Resize voice menus without moving the HUD.",
             s.MenuSize, new[] { "Compact", "Standard", "Large" });
@@ -1222,14 +1294,7 @@ public static class VoiceSettingsPanel
         Action(defs, "First-time setup", "Review your audio, controls and HUD.", "Run setup again", ShowFirstRunSetup,
             "Reopens the guided audio, controls, and HUD setup. Your current settings are kept unless you finish with changes.");
 
-        Action(defs, "Reset personal settings", "Restore defaults for audio, devices, shortcuts and HUD.",
-            "Review reset", () => ReviewReset(null),
-            "Review before resetting. Lobby rules, integrations and player volumes are kept.");
-        if (VoiceMembership.HostedLobby is { } lobby)
-            Action(defs, "Reset host settings", "Restore lobby voice rules and mod options for everyone.",
-                "Review reset", () => ReviewReset(lobby),
-                "Review before resetting all Host voice settings. Your personal settings and player volumes are kept.");
-
+        defs.Group("Troubleshooting");
         Toggle(defs, "Show 15 sample players", "Test the in-game speaking bar until you restart.",
             s.ShowFake15Players, () => !s.DisableSpeakingBar.Value);
         Toggle(defs, "Diagnostics", "Log voice and mic levels for troubleshooting.",
@@ -1237,6 +1302,15 @@ public static class VoiceSettingsPanel
             v => s.ApplyDiagnosticsToggle(v),
             false,
             "Writes detailed voice logs and microphone calibration data for troubleshooting. Leave this off unless you are diagnosing an issue.");
+
+        defs.Group("Reset");
+        Action(defs, "Reset personal settings", "Restore defaults for audio, devices, shortcuts and HUD.",
+            "Review reset", () => ReviewReset(null),
+            "Review before resetting. Lobby rules, integrations and player volumes are kept.");
+        if (VoiceMembership.HostedLobby is { } lobby)
+            Action(defs, "Reset host settings", "Restore lobby voice rules and mod options for everyone.",
+                "Review reset", () => ReviewReset(lobby),
+                "Review before resetting all Host voice settings. Your personal settings and player volumes are kept.");
     }
 
     private static void ReviewReset(VoiceRoster? hostLobby)

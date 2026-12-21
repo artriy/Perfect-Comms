@@ -54,6 +54,21 @@ public sealed class HostSettingsResetTests : IDisposable
     }
 
     [Fact]
+    public void WallEffectIsHiddenWithoutDiscardingTheChoiceWhenWallsAreOff()
+    {
+        var config = new ConfigFile(Path.Combine(_root.FullName, "walls.cfg"), false, Metadata);
+        var rules = new VoiceChatGameOptions(config);
+        rules.OcclusionMode.Value = (int)VoiceOcclusionMode.SoftMuffle;
+        rules.WallsBlockSound.Value = false;
+        Assert.False(rules.OcclusionMode.IsVisible);
+        Assert.True(rules.OnlyHearInSight.IsVisible);
+
+        rules.WallsBlockSound.Value = true;
+        Assert.True(rules.OcclusionMode.IsVisible);
+        Assert.Equal((int)VoiceOcclusionMode.SoftMuffle, rules.OcclusionMode.Value);
+    }
+
+    [Fact]
     public void ModOnlyResetPublishesRegisteredDefaultsEvenForHiddenOptions()
     {
         string id = $"tests.reset.{Guid.NewGuid():N}";

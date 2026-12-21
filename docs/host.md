@@ -14,7 +14,7 @@ To restore all defaults between rounds, open **Voice settings > Advanced > Reset
 
 ## Proximity tab
 
-The controls below are the tab's first five settings: **Max distance**, **Voice falloff**, **Walls block audio**, **Wall effect** and **Visible players only**. Change a rule and the strip shows who you would hear. **Visible players only** can silence a player even if the wall effect would only muffle them.
+**Voice range** groups **Max distance** and **Voice falloff**. Under **Walls and vision**, turn on **Walls block audio** to choose a **Wall effect**. Turning it off hides the effect but keeps your choice. **Visible players only** can silence a player even if the wall effect would only muffle them. Change a rule below to see who you would hear.
 
 <HostProximity />
 

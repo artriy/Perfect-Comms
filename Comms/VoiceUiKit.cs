@@ -1434,6 +1434,7 @@ internal static partial class VoiceUiKit
         private bool _resetVisible;
         private RectTransform? _clip;
         private string? _helpText;
+        private Color32 _hoverColor = RowHover;
         public float Height = 72f;
         protected float PaneW;
         public virtual void Tick(float dt) { }
@@ -1524,18 +1525,46 @@ internal static partial class VoiceUiKit
                 BuildHelp(helpText);
         }
 
-        public void ShowDescription(string? summary = null)
+        internal void PresentSetting(SettingPosition position, SettingKind kind, string? summary)
+        {
+            if (position.Indent > 0f)
+            {
+                Root.sizeDelta = new Vector2(-position.Indent, Height);
+                Root.anchoredPosition = new Vector2(position.Indent * 0.5f, -position.Top);
+            }
+            if (kind == SettingKind.Banner) return;
+            _hoverColor = kind == SettingKind.ActionHeading ? Clear : new Color32(255, 255, 255, 10);
+            if (kind == SettingKind.ActionHeading)
+                Root.sizeDelta = new Vector2(2f * EdgePad, Height);
+            float size = kind switch
+            {
+                SettingKind.ActionHeading => 31f,
+                SettingKind.Parent => 29f,
+                SettingKind.CompactChild or SettingKind.Child or SettingKind.Grandchild => 23f,
+                _ => 25f,
+            };
+#if ANDROID
+            size = Mathf.Max(size, 26f);
+#endif
+            Title.fontSize = size;
+            Title.fontSizeMax = size;
+            LayoutTitleActions();
+            if (summary != null && kind != SettingKind.CompactChild)
+                ShowDescription(summary, true);
+        }
+
+        public void ShowDescription(string? summary = null, bool setting = false)
         {
             string? content = summary ?? _helpText;
             if (string.IsNullOrWhiteSpace(content)) return;
 #if ANDROID
             const float fontSize = 22f;
 #else
-            float fontSize = Height < 100f ? 18f : 23f;
+            float fontSize = setting ? 21f : Height < 100f ? 18f : 23f;
 #endif
-            float titleHeight = Height < 100f ? 30f : 39f;
+            float titleHeight = setting ? Title.fontSizeMax + 9f : Height < 100f ? 30f : 39f;
             float available = CaptionHeight - titleHeight;
-            var description = Text("Description", Title.rectTransform, content, fontSize, TextMuted, TextAlignmentOptions.Left);
+            var description = Text("Description", Title.rectTransform, content, fontSize, setting ? TextFaint : TextMuted, TextAlignmentOptions.Left);
             description.richText = false;
             description.enableWordWrapping = true;
             description.overflowMode = TextOverflowModes.Ellipsis;
@@ -1674,7 +1703,7 @@ internal static partial class VoiceUiKit
         {
             if (Hover == null) return;
             bool over = PointerWithinClip && Contains(Root);
-            Hover.color = Lerp(Hover.color, over ? RowHover : Clear, 0.22f);
+            Hover.color = Lerp(Hover.color, over ? _hoverColor : Clear, 0.22f);
             TickHelp();
             if (_modified != null) TickReset(over);
         }
@@ -1860,8 +1889,8 @@ internal static partial class VoiceUiKit
             float visualWidth = Mathf.Min(width, this is ToggleRow ? 208f : 400f);
             const float visualHeight = 72f;
 #else
-            float visualWidth = Mathf.Min(width, this is ToggleRow ? 192f : 384f);
-            const float visualHeight = 52f;
+            float visualWidth = Mathf.Min(width, this is ToggleRow ? 182f : 374f);
+            float visualHeight = Height < 80f ? 43f : 50f;
 #endif
             _frame = Panel(name, _hit, SegmentWell).rectTransform;
             _frame.Anchor(new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), Vector2.one * 0.5f);
@@ -2164,6 +2193,7 @@ internal static partial class VoiceUiKit
         private readonly Func<int> _count;
         private readonly Func<int, string> _labelOf;
         private readonly bool _fullWidthValue;
+        internal bool DevicePicker { get; init; }
         private Image _left = null!;
         private Image _right = null!;
         private TextMeshProUGUI _value = null!;
@@ -2196,15 +2226,17 @@ internal static partial class VoiceUiKit
         {
             BuildBase(pane, label, width, y, height, helpText);
 
-            float groupW = _fullWidthValue ? PaneW - EdgePad * 2f : Mathf.Round((PaneW - EdgePad - ControlLeft) * 0.8f);
-            var group = Rect("Stepper", Root);
+            float available = PaneW - EdgePad - ControlLeft;
+            float groupW = _fullWidthValue ? PaneW - EdgePad * 2f :
+                DevicePicker ? Mathf.Min(425f, available) : Mathf.Round(available * 0.8f);
+            var group = _fullWidthValue ? Rect("Stepper", Root) : Panel("Stepper", Root, ControlBg).rectTransform;
             group.Anchor(new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f));
 #if ANDROID
             const float arrowSpace = 100f;
             const float groupHeight = 92f;
 #else
             const float arrowSpace = 62f;
-            const float groupHeight = 68f;
+            float groupHeight = DevicePicker ? 55f : height < 80f ? 43f : 50f;
 #endif
             group.sizeDelta = new Vector2(groupW, _fullWidthValue ? 82f : groupHeight);
             group.anchoredPosition = new Vector2(-EdgePad, _fullWidthValue ? -CaptionHeight * 0.5f : 0f);
@@ -2220,7 +2252,7 @@ internal static partial class VoiceUiKit
             _value.enableAutoSizing = true;
             _value.fontSizeMin = 20f;
             _value.enableWordWrapping = true;
-            _value.richText = !_fullWidthValue;
+            _value.richText = !_fullWidthValue && !DevicePicker;
             _value.rectTransform.Anchor(Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f));
             _value.rectTransform.offsetMin = new Vector2(8f, 0f);
             _value.rectTransform.offsetMax = new Vector2(-8f, 0f);
@@ -2265,7 +2297,7 @@ internal static partial class VoiceUiKit
             }
             else
             {
-                _value.text = _fullWidthValue ? "No devices found" : "--";
+                _value.text = _fullWidthValue || DevicePicker ? "No devices found" : "--";
                 _value.color = TextFaint;
             }
         }
@@ -2298,7 +2330,7 @@ internal static partial class VoiceUiKit
                 ArrowTick(_left);
                 ArrowTick(_right);
             }
-            if ((_fullWidthValue || _value.isTextTruncated) && PointerWithinClip && Contains(_valuePill))
+            if ((_fullWidthValue || DevicePicker || _value.isTextTruncated) && PointerWithinClip && Contains(_valuePill))
             {
                 int n = _count();
                 int i = n > 0 ? Mathf.Clamp(_getIndex(), 0, n - 1) : 0;

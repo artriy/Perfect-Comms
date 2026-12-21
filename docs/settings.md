@@ -14,22 +14,24 @@ A curved arrow appears beside a setting when it differs from its default. Tap or
 
 ![The Audio tab of Perfect Comms voice settings](../assets/readme/settings/audio.png)
 
+**Voice session** controls how you join a room. **Microphone** changes what you send, **Playback** changes what you hear, and **Audio processing** filters your mic. Turning off a parent setting hides its indented options without resetting them.
+
 | Setting | Default | What it controls |
 | :--- | :---: | :--- |
+| **Auto-join voice** | On | Connects audio when joining a game. Turn this off to wait for **Join voice**. Use **Leave voice** to stop microphone capture and playback without leaving the game. You can still manage the room as host. |
+| **Start Muted** | Off | Starts each voice session muted. |
+| **Start Deafened** | Off | Starts each voice session deafened (playback muted, mic paused). |
 | **Mic Mode** | Open&nbsp;Mic | **Open Mic** (voice activation) or **Push To Talk**. |
 | **Mic Volume** | 100% | How loudly your mic is sent; does not affect speech detection. |
 | **Mic Sensitivity** | 1.00 | How easily quiet speech is detected; higher picks up quieter audio. |
 | **Speaker Volume** | 100% | Overall Perfect Comms voice volume you hear. |
 | **Meeting Spatial Audio** | Low | Off, Low, or Full stereo spread for Meeting and End Game voices; Team Radio stays centered. |
+| **Voice Falloff Softness** | 30% | Keeps voices clearer through more of the host's range before fading near the edge; never extends the range. |
 | **Noise Gate** | Off | Removes residual room noise between phrases; off preserves the quietest speech and word endings. |
 | **Noise Suppression** | On | Reduces steady background noise in outgoing audio. |
-| **Stronger Noise Suppression** | Off | Removes more noise when Noise Suppression is on. Quiet speech may sound less natural. |
+| **Stronger Noise Suppression** | Off | Shown when Noise Suppression is on. Removes more noise, but quiet speech may sound less natural. |
 | **Echo Cancellation** | On | Reduces other players' voices feeding back into your mic through your speakers. |
 | **Automatic Mic Gain** | On | Android only. Raises quiet speech and lowers loud speech before applying Mic Volume. Turn it off if your phone already adjusts the level. |
-| **Voice Falloff Softness** | 30% | Keeps voices clearer through more of the host's range before fading near the edge; never extends the range. |
-| **Auto-join voice** | On | Connects audio when joining a game. Turn this off to wait for **Join voice**. Use **Leave voice** to stop microphone capture and playback without leaving the game. You can still manage the room as host. |
-| **Start Muted** | Off | Starts each voice session muted. |
-| **Start Deafened** | Off | Starts each voice session deafened (playback muted, mic paused). |
 | **OBS Compatibility Mode** | Off | Adds a minimized Perfect Comms Audio window for OBS Application Audio Capture; not needed with the OBS plugin. See [OBS Compatibility Mode](/obs#obs-compatibility-mode). |
 | **OBS Recording Integration** | Off | Saves separate voice files beside your OBS recording via the optional plugin; excludes your own mic. See [OBS Recording Integration](/obs#obs-recording-integration). |
 | **Separate Voice Files** | Per player | Shown while OBS Recording Integration is on. **Per player** or **Alive / dead**; applies to the next recording. |
@@ -137,11 +139,11 @@ Manual layout adds **Speaking Bar Layout** (Vertical or Horizontal, default Hori
 ![The Advanced tab of Perfect Comms voice settings](../assets/readme/settings/advanced.png)
 
 - **First-Time Setup > Run setup again** reopens guided setup. Settings change only if you finish with changes; **Use existing settings** keeps everything and marks setup complete.
+- Under **Troubleshooting**, **Show 15 sample players** fills the speaking bar with a test roster. Hidden while the bar is disabled; resets off each launch.
+- **Diagnostics** writes detailed voice and mic-calibration logs. Resets off each launch; leave it off unless investigating a problem.
 - **Reset personal settings > Review reset** opens a confirmation. **Cancel** or Back keeps your settings. **Confirm reset** restores audio, devices, shortcuts, HUD, and advanced preferences, including hidden controls. It stops tests and previews. This cannot be undone.
 - Personal reset does not join or leave voice, unmute you, or undeafen you. If you use Push To Talk in a live session, it switches to Open Mic with the mic muted. It keeps host rules, integrations, player volumes, microphone permission, and setup progress.
 - **Reset host settings > Review reset** appears only for the host between rounds. **Confirm reset** restores all [lobby voice rules](/host), including hidden rules and registered mod options, without changing personal settings or player volumes. **Cancel** or Back keeps the current rules.
-- **Show 15 sample players** fills the speaking bar with a test roster. Hidden while the bar is disabled; resets off each launch.
-- **Diagnostics** writes detailed voice and mic-calibration logs. Resets off each launch; leave it off unless investigating a problem.
 
 ## Player volume mixer
 

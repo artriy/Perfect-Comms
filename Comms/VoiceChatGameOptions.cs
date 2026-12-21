@@ -46,12 +46,15 @@ public class VoiceChatGameOptions
             (int)VoiceFalloffMode.Smooth, typeof(VoiceFalloffMode),
             new[] { "Linear", "Smooth", "Voice Focused" },
             "Chooses how voice volume fades as a player approaches the maximum hearing distance.");
+        WallsBlockSound = new ToggleHolder(cfg, Section, "WallsBlockSound", "Walls Block Audio", true,
+            "Lets map walls obstruct voice audio according to the selected Voice Occlusion mode.");
         OcclusionMode = new EnumHolder(cfg, Section, "OcclusionMode", "Voice Occlusion",
             (int)VoiceOcclusionMode.VisionOnly, typeof(VoiceOcclusionMode),
             new[] { "Off", "Soft Muffle", "Soft Fade", "Hard Block", "Vision Only" },
-            "Chooses how walls and lost line of sight affect nearby voice audio during tasks.");
-        WallsBlockSound = new ToggleHolder(cfg, Section, "WallsBlockSound", "Walls Block Audio", true,
-            "Lets map walls obstruct voice audio according to the selected Voice Occlusion mode.");
+            "Chooses how walls and lost line of sight affect nearby voice audio during tasks.")
+        {
+            Visible = () => WallsBlockSound.Value
+        };
         OnlyHearInSight = new ToggleHolder(cfg, Section, "OnlyHearInSight", "Hear People in Vision Only", true,
             "Restricts normal task-phase voice to players inside the listener's current vision range.");
         ImpostorHearGhosts = new ToggleHolder(cfg, Section, "ImpostorHearGhosts", "Impostors Hear Dead", false,

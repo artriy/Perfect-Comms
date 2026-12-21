@@ -238,45 +238,31 @@ public static class HostSettingsPanel
 #endif
         _selectedCategoryKey = categoryKey;
         var holders = CollectVisible(category);
-        float y = 0f;
+        var list = new VoiceUiKit.SettingsList(_shell);
         if (category == 1)
         {
+            var position = list.Add("Lobby access", RowH);
             _requirementHint = VoiceMembership.RequirementHint;
             var row = new VoiceUiKit.ToggleRow(() => VoiceMembership.RequirePerfectComms,
                 required => VoiceMembership.TrySetRequired(required)) { Locked = _requirementHint.Length != 0 }
-                .Build(_shell.PaneRoot, "Require Perfect Comms", _shell.PaneWidth, y, RowH,
+                .Build(list.Root, "Require Perfect Comms", position.Width, -position.Top, RowH,
                     "When off, players without the mod can join and use text chat. Installed versions must still match.");
             if (!row.Locked)
                 row.WithReset(() => !VoiceMembership.RequirePerfectComms, () => VoiceMembership.TrySetRequired(true));
-            row.ShowDescription(row.Locked ? _requirementHint : "Turn off to let players without the mod join.");
+            row.PresentSetting(position, SettingKind.Option,
+                row.Locked ? _requirementHint : "Turn off to let players without the mod join.");
             _rows.Add(row);
-            y -= RowH;
-            AddDivider(y);
         }
-        for (int i = 0; i < holders.Count; i++)
+        foreach (var holder in holders)
         {
-            var holder = holders[i];
-            float indent = DependencyIndent(holder);
-            var (title, summary) = CaptionFor(holder);
-            var row = BuildRow(holder, title, _shell.PaneRoot, _shell.PaneWidth - indent, y);
-            if (row != null)
-            {
-                row.Root.sizeDelta = new Vector2(-indent, RowH);
-                row.Root.anchoredPosition = new Vector2(indent * 0.5f, y);
-                row.ShowDescription(summary);
-                _rows.Add(row);
-            }
-            y -= RowH;
-            if (i != holders.Count - 1) AddDivider(y);
+            var (section, kind, title, summary) = CaptionFor(holder);
+            var position = list.Add(section, RowH, kind);
+            var row = BuildRow(holder, title, list.Root, position.Width, -position.Top);
+            if (row == null) continue;
+            row.PresentSetting(position, kind, summary);
+            _rows.Add(row);
         }
-
-        void AddDivider(float offset)
-        {
-            var div = VoiceUiKit.Panel("Div", _shell!.PaneRoot, VoiceUiKit.Divider, false);
-            div.rectTransform.Anchor(new Vector2(0f, 1f), Vector2.one, new Vector2(0.5f, 1f));
-            div.rectTransform.sizeDelta = new Vector2(-2f * VoiceUiKit.Row.EdgePad, 1.5f);
-            div.rectTransform.anchoredPosition = new Vector2(0f, offset + 1f);
-        }
+        _contentHeight = list.Height;
         if (_rows.Count == 0)
         {
             var empty = VoiceUiKit.Text("NoVisibleRules", _shell.PaneRoot,
@@ -286,9 +272,8 @@ public static class HostSettingsPanel
             empty.rectTransform.Anchor(new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f));
             empty.rectTransform.sizeDelta = new Vector2(-48f, 120f);
             empty.rectTransform.anchoredPosition = new Vector2(-12f, -48f);
-            y = -176f;
+            _contentHeight = 176f;
         }
-        _contentHeight = -y;
         _scroll = Mathf.Clamp(_scroll, 0f, MaxScroll());
         _smoothScroll.Cancel(_scroll);
         _shell.PaneRoot.anchoredPosition = new Vector2(0f, _scroll);
@@ -340,44 +325,35 @@ public static class HostSettingsPanel
         return null;
     }
 
-    private static float DependencyIndent(OptionHolder holder)
+    private static (string Section, SettingKind Kind, string Title, string Summary) CaptionFor(OptionHolder holder)
     {
         var g = VoiceChatGameOptions.Instance;
-        if (holder == g.TeamRadioInTasks) return 40f;
-        return holder == g.GracePeriodSeconds || holder == g.MeetingOnlyImpostorChat ||
-            holder == g.OnlyMeetingOrLobbyAffectsGhosts || holder == g.ImpostorsTalkAcrossDeathInMeetings ||
-            holder == g.TeamRadioImpostors || holder == g.TeamRadioInMeetings ? 24f : 0f;
-    }
-
-    private static (string Title, string? Summary) CaptionFor(OptionHolder holder)
-    {
-        var g = VoiceChatGameOptions.Instance;
-        if (holder == g.PublicVoiceLobby) return ("Public voice lobby", "List this lobby in the Perfect Comms browser.");
-        if (holder == g.MaxChatDistance) return ("Max distance", "How far voices travel during tasks.");
-        if (holder == g.FalloffMode) return ("Voice falloff", "How voices fade as players move apart.");
-        if (holder == g.WallsBlockSound) return ("Walls block audio", "Apply the wall effect to nearby voices.");
-        if (holder == g.OcclusionMode) return ("Wall effect", "What you hear through walls and doors.");
-        if (holder == g.OnlyHearInSight) return ("Visible players only", "Only hear nearby players you can see.");
-        if (holder == g.CameraCanHear) return ("Hear through cameras", "Listen near the camera you're watching.");
-        if (holder == g.GracePeriodEnabled) return ("Meeting floor grace period", "Let the caller speak first without interruption.");
-        if (holder == g.GracePeriodSeconds) return ("Grace period seconds", "How long the caller speaks alone.");
-        if (holder == g.OnlyMeetingOrLobby) return ("Meetings/lobby only", "Mute living players during tasks.");
-        if (holder == g.OnlyMeetingOrLobbyAffectsGhosts) return ("Ghosts also meeting/lobby only", "Apply the same restriction to ghosts.");
-        if (holder == g.MeetingOnlyImpostorChat) return ("Meeting only - impostor chat", "Impostors can talk during tasks. Ghosts and spectators can listen.");
-        if (holder == g.OnlyGhostsCanTalk) return ("Only ghosts can talk/hear", "Limit voice chat to ghosts during tasks.");
-        if (holder == g.GhostsHearLivingDuringTasks) return ("Ghosts hear living during tasks", "Ghosts can hear nearby living players even when living chat is off.");
-        if (holder == g.GhostsHearEachOtherUnlimited) return ("Ghosts hear each other anywhere", "Remove the distance limit between ghosts.");
-        if (holder == g.ImpostorHearGhosts) return ("Impostors hear dead", "Living impostors can hear ghosts who can speak.");
-        if (holder == g.ImpostorsTalkAcrossDeath) return ("Impostors talk across death", "Dead impostors can reply in impostor chat and on the radio.");
-        if (holder == g.ImpostorsTalkAcrossDeathInMeetings) return ("Impostors talk across death in meetings", "Hold radio for impostor chat. Ghosts and spectators can listen.");
-        if (holder == g.HearInVent) return ("Hear impostors in vents", "Hear nearby impostors while they're in a vent.");
-        if (holder == g.VentPrivateChat) return ("Private talk in vents", "Only players in vents can hear vented players.");
-        if (holder == g.CommsSabDisables) return ("Comms sabotage disables voice", "Mute normal voice chat until Comms is fixed.");
-        if (holder == g.TeamRadio) return ("Team radio", "Allow private channels for teams and roles.");
-        if (holder == g.TeamRadioImpostors) return ("Impostor radio", "Give impostors a private channel.");
-        if (holder == g.TeamRadioInMeetings) return ("Radio in meetings", "Allow team radio during meetings.");
-        if (holder == g.TeamRadioInTasks) return ("Radio during tasks", "Allow team radio outside meetings.");
-        return (holder.Label, null);
+        if (holder == g.PublicVoiceLobby) return ("Lobby access", SettingKind.Option, "Public voice lobby", "List this lobby in the Perfect Comms browser.");
+        if (holder == g.MaxChatDistance) return ("Voice range", SettingKind.Option, "Max distance", "How far voices travel during tasks.");
+        if (holder == g.FalloffMode) return ("Voice range", SettingKind.Option, "Voice falloff", "How voices fade as players move apart.");
+        if (holder == g.WallsBlockSound) return ("Walls and vision", SettingKind.Option, "Walls block audio", "Apply the wall effect to nearby voices.");
+        if (holder == g.OcclusionMode) return ("Walls and vision", SettingKind.Child, "Wall effect", "What you hear through walls and doors.");
+        if (holder == g.OnlyHearInSight) return ("Walls and vision", SettingKind.Option, "Visible players only", "Only hear nearby players you can see.");
+        if (holder == g.CameraCanHear) return ("Walls and vision", SettingKind.Option, "Hear through cameras", "Listen near the camera you're watching.");
+        if (holder == g.GracePeriodEnabled) return ("Meetings", SettingKind.Option, "Meeting floor grace period", "Let the caller speak first without interruption.");
+        if (holder == g.GracePeriodSeconds) return ("Meetings", SettingKind.Child, "Grace period seconds", "How long the caller speaks alone.");
+        if (holder == g.OnlyMeetingOrLobby) return ("Meetings", SettingKind.Option, "Meetings/lobby only", "Mute living players during tasks.");
+        if (holder == g.OnlyMeetingOrLobbyAffectsGhosts) return ("Meetings", SettingKind.Child, "Ghosts also meeting/lobby only", "Apply the same restriction to ghosts.");
+        if (holder == g.MeetingOnlyImpostorChat) return ("Meetings", SettingKind.Child, "Meeting only - impostor chat", "Impostors can talk during tasks. Ghosts and spectators can listen.");
+        if (holder == g.OnlyGhostsCanTalk) return ("Ghosts", SettingKind.Option, "Only ghosts can talk/hear", "Limit voice chat to ghosts during tasks.");
+        if (holder == g.GhostsHearLivingDuringTasks) return ("Ghosts", SettingKind.Option, "Ghosts hear living during tasks", "Ghosts can hear nearby living players even when living chat is off.");
+        if (holder == g.GhostsHearEachOtherUnlimited) return ("Ghosts", SettingKind.Option, "Ghosts hear each other anywhere", "Remove the distance limit between ghosts.");
+        if (holder == g.ImpostorHearGhosts) return ("Impostors", SettingKind.Option, "Impostors hear dead", "Living impostors can hear ghosts who can speak.");
+        if (holder == g.ImpostorsTalkAcrossDeath) return ("Impostors", SettingKind.Option, "Impostors talk across death", "Dead impostors can reply in impostor chat and on the radio.");
+        if (holder == g.ImpostorsTalkAcrossDeathInMeetings) return ("Impostors", SettingKind.Child, "Impostors talk across death in meetings", "Hold radio for impostor chat. Ghosts and spectators can listen.");
+        if (holder == g.HearInVent) return ("Vents and sabotage", SettingKind.Option, "Hear impostors in vents", "Hear nearby players while they're in a vent.");
+        if (holder == g.VentPrivateChat) return ("Vents and sabotage", SettingKind.Option, "Private talk in vents", "Only players in vents can hear vented players.");
+        if (holder == g.CommsSabDisables) return ("Vents and sabotage", SettingKind.Option, "Comms sabotage disables voice", "Mute normal voice chat until Comms is fixed.");
+        if (holder == g.TeamRadio) return ("", SettingKind.Parent, "Team radio", "Allow private channels for teams and roles.");
+        if (holder == g.TeamRadioImpostors) return ("", SettingKind.Child, "Impostor radio", "Give impostors a private channel.");
+        if (holder == g.TeamRadioInMeetings) return ("", SettingKind.Child, "Radio in meetings", "Allow team radio during meetings.");
+        if (holder == g.TeamRadioInTasks) return ("", SettingKind.Grandchild, "Radio during tasks", "Allow team radio outside meetings.");
+        return ("Mod options", SettingKind.Option, holder.Label, holder.HelpText);
     }
 
     private static List<OptionHolder> CollectVisible(int cat)
