@@ -125,9 +125,8 @@ Build both macOS architecture slices before `mac-universal`; the normal
 
 ## Optional Windows OBS plugin
 
-The recording integration targets native Windows x64 and is built and tested with
-official OBS Studio 32.2.2, independently of desktop mod installation. Other OBS
-versions are unverified. With PowerShell, CMake 3.24+,
+The recording integration targets native Windows x64. Build against OBS 32.2.2
+so the same DLL loads on both OBS 32.2.2 and 33.0.3. With PowerShell, CMake 3.24+,
 Visual Studio x64 C++ tools, and a Windows SDK installed, run from the repository
 root:
 
@@ -146,13 +145,17 @@ MSVC builds statically link the C/C++ runtime. Before uploading the ZIP, CI runs
 `scripts/verify-release-assets.py --pe-no-private-runtime` against the plugin DLL
 to reject unbundled compiler-runtime dependencies.
 
-The ZIP contains `obs-plugins/64bit/perfect-comms-obs.dll`, the plugin README,
-GPL/LGPL texts, and the scoped GPL conversion notice. It contains no OBS runtime
-and is not an installer. Users extract it into their OBS installation folder and
-restart OBS;
-the script does not write into an installed OBS copy. See
-[`native/obs-plugin/README.md`](native/obs-plugin/README.md) for source/track
-routing, supported recording outputs, and timeline-zero WAV import.
+The script checks the extracted ZIP for `plugins/perfect-comms-obs/perfect-comms-obs.dll`,
+the README, GPL/LGPL texts, and the scoped GPL conversion notice. It does not
+install anything. See [installation by OBS version](native/obs-plugin/README.md)
+for the modern, portable, and OBS 32 locations.
+
+Close OBS and Among Us before adding `-TestRuntimes`, as CI does. This option
+uses the current user's local voice pipe and downloads the SHA-256-pinned
+OBS 33.0.3 source and runtime. The tests load the packaged DLL with both
+versions of libobs in a temporary folder. They check discovery with an old
+copy present, source registration, connection failures, reconnection, and
+stereo audio delivery. They do not test recording sync in the OBS frontend.
 
 The native-helper workflow builds/uploads `obs-plugin-win-x64`; the release
 workflow publishes `PerfectComms-OBS-win-x64.zip` alongside the existing desktop

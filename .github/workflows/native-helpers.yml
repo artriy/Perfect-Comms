@@ -497,15 +497,17 @@ jobs:
         run: |
           PC_PION_LIB="$(cd dl && pwd -W)/pc-pion.x64.dll" PC_REQUIRE_PION=1 \
             cargo test --locked --manifest-path native/pc-capture/Cargo.toml loopback_two_engines_exchange_opus -- --nocapture
+      - name: OBS helper handshake and voice export
+        run: cargo test --locked --manifest-path native/pc-capture/Cargo.toml --lib obs_recording
 
   obs-plugin:
     name: OBS recording plugin (Windows x64)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Build, test, and package OBS plugin
+      - name: Build and test the packaged plugin on OBS 32 and 33
         shell: pwsh
-        run: ./scripts/build-obs-plugin.ps1
+        run: ./scripts/build-obs-plugin.ps1 -TestRuntimes
       - name: Verify OBS plugin runtime dependencies
         run: python scripts/verify-release-assets.py --pe-no-private-runtime artifacts/obs-plugin-build/Release/perfect-comms-obs.dll
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

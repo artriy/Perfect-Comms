@@ -21,8 +21,7 @@ public sealed class ObsCompatibilityLifecycleTests
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var levelReceived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var disableReceived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var recordingError = new TaskCompletionSource<VoiceObsRecordingStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var recordingWaiting = new TaskCompletionSource<VoiceObsRecordingStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        VoiceObsRecordingStatus? recordingStatus = null;
         var deaths = 0;
         var microphoneErrors = 0;
         var client = new SidecarVoiceClient((_, _) => new SidecarLaunchResult
@@ -33,11 +32,7 @@ public sealed class ObsCompatibilityLifecycleTests
         {
             PingIntervalMs = 10_000,
         };
-        client.OnObsRecordingStatus += status =>
-        {
-            if (status.State == "error") recordingError.TrySetResult(status);
-            if (status.State == "waiting") recordingWaiting.TrySetResult(status);
-        };
+        client.OnObsRecordingStatus += status => Volatile.Write(ref recordingStatus, status);
         client.OnDead += _ => Interlocked.Increment(ref deaths);
         client.OnRecoverableError += (_, _) => Interlocked.Increment(ref microphoneErrors);
         client.OnLevel += (_, _) => levelReceived.TrySetResult(true);
@@ -68,12 +63,18 @@ public sealed class ObsCompatibilityLifecycleTests
         try
         {
             Assert.True(client.Start(null, null));
-            if (recording) client.SetObsRecording(true, VoiceObsRecordingMode.PerPlayer);
+            if (recording)
+            {
+                client.SetObsRecording(true, (VoiceObsRecordingMode)99);
+                Assert.Equal("Recording error", Volatile.Read(ref recordingStatus)?.Label);
+                Assert.Equal(CaptureHealth.Healthy, client.Health);
+                client.SetObsRecording(true, VoiceObsRecordingMode.PerPlayer);
+            }
             else client.SetObsCompatibilityMode(true);
             await levelReceived.Task.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken);
             Assert.Equal(CaptureHealth.Healthy, client.Health);
             if (recording)
-                Assert.Equal("OBS setup failed", (await recordingError.Task.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken)).Message);
+                Assert.Equal(new VoiceObsRecordingStatus("error", "OBS setup failed"), Volatile.Read(ref recordingStatus));
             Assert.Equal(0, Volatile.Read(ref deaths));
             Assert.Equal(0, Volatile.Read(ref microphoneErrors));
             if (recording) client.SetObsRecording(false, (VoiceObsRecordingMode)99);
@@ -81,7 +82,7 @@ public sealed class ObsCompatibilityLifecycleTests
             await disableReceived.Task.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken);
             Assert.Equal(CaptureHealth.Healthy, client.Health);
             client.Stop();
-            Assert.Equal("waiting", (await recordingWaiting.Task.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken)).State);
+            Assert.Equal("Waiting for voice", Volatile.Read(ref recordingStatus)?.Label);
         }
         finally
         {
@@ -108,7 +109,7 @@ public sealed class ObsCompatibilityLifecycleTests
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var recording = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var disconnected = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disconnected = new TaskCompletionSource<VoiceObsRecordingStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
         var closeHelper = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var streamingStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var globalStatus = VoiceObsRecording.Status;
@@ -119,7 +120,7 @@ public sealed class ObsCompatibilityLifecycleTests
         client.OnObsRecordingStatus += status =>
         {
             if (status.State == "recording") recording.TrySetResult(true);
-            if (status.State == "waiting" && recording.Task.IsCompleted) disconnected.TrySetResult(true);
+            else if (recording.Task.IsCompleted) disconnected.TrySetResult(status);
         };
         var server = Task.Run(async () =>
         {
@@ -140,7 +141,8 @@ public sealed class ObsCompatibilityLifecycleTests
             await recording.Task.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken);
             Assert.Same(globalStatus, VoiceObsRecording.Status);
             closeHelper.TrySetResult(true);
-            await disconnected.Task.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken);
+            var status = await disconnected.Task.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken);
+            Assert.Equal("Waiting for voice", status.Label);
             Assert.Equal(CaptureHealth.Dead, client.Health);
             Assert.Same(globalStatus, VoiceObsRecording.Status);
             await server;

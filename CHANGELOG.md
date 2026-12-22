@@ -53,6 +53,8 @@
 - Echo cancellation follows what actually comes out of your speakers, including playback delay, and readjusts when you switch outputs.
 - **macOS:** fixed voice failing to start after an update or under Porting Kit. Voice no longer disconnects while you answer the microphone permission prompt.
 - Updated the JSON libraries in the desktop plugin and audio helper to fix security vulnerabilities.
+- **OBS 33:** copy the ZIP's `plugins` folder into `%ProgramData%\obs-studio` to install without the Legacy badge. Portable OBS and OBS 32 use [different folders](https://artriy.github.io/Perfect-Comms/obs#install-and-set-up). Existing scenes keep their Perfect Comms source.
+- OBS recording status now distinguishes waiting for voice from waiting for OBS. Source Properties explain access problems, another OBS instance using the connection, and a missing response. OBS no longer takes the connection just because the plugin is installed.
 
 ### Mod integrations
 

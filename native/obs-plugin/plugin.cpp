@@ -175,6 +175,7 @@ void frontend_event(obs_frontend_event event, void *)
     if (!bridge) return;
     if (event == OBS_FRONTEND_EVENT_RECORDING_STARTING) {
         detach_output();
+        if (!bridge->has_source()) return;
         recording_output = obs_frontend_get_recording_output();
         if (!recording_output) { bridge->refuse("OBS recording output is unavailable."); return; }
         const auto flags = obs_output_get_flags(recording_output);
@@ -185,15 +186,10 @@ void frontend_event(obs_frontend_event event, void *)
             detach_output();
             return;
         }
-        if (!bridge->source_ready()) {
-            bridge->refuse("Add the Perfect Comms source once and keep its Sync Offset at 0 ms before recording.");
+        if (!bridge->arm_recording()) {
             detach_output();
             return;
         }
-        pcobs::Event arm;
-        arm.kind = pcobs::EventKind::arm;
-        arm.mode = bridge->mode();
-        bridge->post(arm);
         {
             std::lock_guard lock(packet_mutex);
             mux_headers_pending = id == "ffmpeg_muxer";
@@ -211,6 +207,8 @@ void frontend_event(obs_frontend_event event, void *)
         signal_handler_connect(obs_output_get_signal_handler(recording_output), "stop", output_stopped, nullptr);
         signal_handler_connect(obs_output_get_signal_handler(recording_output), "activate", activated, nullptr);
         obs_output_add_packet_callback(recording_output, packet_clock, nullptr);
+    } else if (!recording_output) {
+        return;
     } else if (event == OBS_FRONTEND_EVENT_RECORDING_STOPPED) {
         // Active captures finalize on deactivate, after encoder callbacks have returned.
         if (!capture_started.load() && !capture_finished.exchange(true)) {

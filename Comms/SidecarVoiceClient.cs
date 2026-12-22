@@ -458,10 +458,12 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
 
     public void SetObsRecording(bool enabled, VoiceObsRecordingMode mode)
     {
-        SendCommand(
+        var sent = SendCommand(
             "set-obs-recording",
             () => SidecarProtocol.SetObsRecordingFrame(enabled, mode),
             $"enabled={enabled} mode={mode}");
+        if (!sent && Health == CaptureHealth.Healthy)
+            PublishObsRecordingStatus(new VoiceObsRecordingStatus("error", "Could not apply OBS recording settings."));
     }
 
     public void SetSynthetic(bool enabled)
@@ -967,10 +969,12 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
             _heartbeat = null;
             SetHealth(CaptureHealth.Dead);
         }
-        PublishObsRecordingStatus(new VoiceObsRecordingStatus("waiting", "Voice helper stopped."));
         var launch = Interlocked.Exchange(ref _launchResult, null);
         if (wasRunning || stream != null)
+        {
+            PublishObsRecordingStatus(VoiceObsRecordingStatus.WaitingForVoice);
             VoiceDiagnostics.Log("sidecar.lifecycle", "event=stop-detached health=Dead cleanup=background");
+        }
 
         if (stream == null && client == null && launch == null)
             return;
@@ -1271,7 +1275,7 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
         {
             VoiceDiagnostics.Log("sidecar.lifecycle", $"event=reader-ended reason={exitReason} health=Dead bufferedBytes={have}");
             SetHealth(CaptureHealth.Dead);
-            PublishObsRecordingStatus(new VoiceObsRecordingStatus("waiting", "Voice helper disconnected."));
+            PublishObsRecordingStatus(VoiceObsRecordingStatus.WaitingForVoice);
         }
     }
 
@@ -2274,7 +2278,7 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
             VoicePeerPaths.Stop(_pathSession);
             SetHealth(CaptureHealth.Dead);
         }
-        PublishObsRecordingStatus(new VoiceObsRecordingStatus("waiting", "Voice helper disconnected."));
+        PublishObsRecordingStatus(VoiceObsRecordingStatus.WaitingForVoice);
         VoiceDiagnostics.Log("sidecar.lifecycle", $"event=dead reason=\"{SafeDiagnosticText(reason, 160)}\"");
         try { OnDead?.Invoke(reason); }
         catch (Exception ex)

@@ -107,6 +107,7 @@ public:
         std::function<void(const std::filesystem::path &)> locate;
     };
     StemWriter(HANDLE shutdown, Status status);
+    bool needs_audio() const { return awaiting_start_ || recorder_.active(); }
     void expire(uint64_t now);
     void handle(const Event &event, uint64_t now);
     void fail(const char *message);

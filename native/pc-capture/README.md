@@ -94,6 +94,9 @@ and payload. Version-1 HELLO declares mode and 48000 Hz stereo; AUDIO carries
 shared-QPC nanosecond timestamps, opaque identity/group, safe name, and up to
 960 frames of interleaved float32 PCM. Track `0` is the combined incoming mix;
 nonzero tracks are stems. STATUS returns ready/recording/paused/error.
+The helper waits for the first complete, valid STATUS before sending any audio.
+If the plugin does not reply within three seconds, the helper drops that client
+and accepts a new connection.
 `obs-recording-status` relays `state` and `message` to the mod, also reporting
 waiting or disabled lifecycle states. Bounded queues fail visibly rather than
 stalling voice.

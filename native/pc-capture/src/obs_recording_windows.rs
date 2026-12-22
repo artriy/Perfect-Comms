@@ -218,7 +218,7 @@ fn track(frame: &AudioFrame) -> u32 {
     }
 }
 
-const WAITING: &str = "Waiting for OBS Perfect Comms source";
+const WAITING: &str = "Add the Perfect Comms source in OBS under the same Windows account.";
 
 // ERROR_BROKEN_PIPE, ERROR_NO_DATA (closing pipe) and ERROR_PIPE_LISTENING all mean the client left.
 fn client_gone(error: &io::Error) -> bool {
@@ -287,9 +287,10 @@ fn serve_named(
             }
             continue;
         }
-        let generation = shared.begin_connection();
+        let mut generation = None;
+        let deadline = Instant::now() + Duration::from_secs(3);
         input.clear();
-        shared.status("ready", "OBS connected");
+        shared.status("waiting", "Waiting for the Perfect Comms source to reply.");
         let connection = (|| -> io::Result<()> {
             while !stop.load(Ordering::Acquire) {
                 if shared.failed.load(Ordering::Acquire) {
@@ -333,10 +334,21 @@ fn serve_named(
                             break;
                         }
                         let (state, text) = parse_status(&input[4..length + 4])?;
+                        generation.get_or_insert_with(|| shared.begin_connection());
                         shared.status(state, text);
                         input.drain(..length + 4);
                     }
                 }
+                let Some(generation) = generation else {
+                    if Instant::now() >= deadline {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "OBS did not reply. Check the plugin version and restart OBS.",
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                };
                 for _ in 0..MAX_STEMS + 1 {
                     let Ok(frame) = pending.try_recv() else {
                         break;
@@ -462,7 +474,7 @@ mod pipe_tests {
     use crate::gamestate::{LocalState, PeerState, RecordingIdentity};
     use crate::obs_recording::SAMPLES;
     use std::fs::{File, OpenOptions};
-    use std::io::Read;
+    use std::io::{Read, Write};
     use std::sync::Arc;
     use std::thread::JoinHandle;
 
@@ -520,7 +532,12 @@ mod pipe_tests {
             }
         }
 
-        fn wait_ready(&self) {
+        fn greet(&self, client: &mut File) {
+            let mut greeting = [0u8; 16];
+            client.read_exact(&mut greeting).unwrap();
+            assert_eq!(greeting[..], hello(0)[..]);
+            assert!(!self.shared.active());
+            client.write_all(&[4, 0, 0, 0, 3, 0, 0, 0]).unwrap();
             loop {
                 let (state, text) = self.next_status();
                 assert_ne!(state, "error", "{text}");
@@ -546,18 +563,37 @@ mod pipe_tests {
     }
 
     #[test]
+    fn silent_client_gets_no_voice_and_does_not_hold_the_bridge() {
+        let server = Server::start("silent", Arc::new(GameState::new()));
+        let mut silent = server.connect();
+        let mut greeting = [0u8; 16];
+        silent.read_exact(&mut greeting).unwrap();
+        assert_eq!(greeting[..], hello(0)[..]);
+        silent.write_all(&[4, 0, 0, 0, 3]).unwrap();
+        loop {
+            let (state, text) = server.next_status();
+            assert!(!server.shared.active());
+            if state == "error" {
+                assert!(text.contains("did not reply"), "{text}");
+                break;
+            }
+            assert_eq!(state, "waiting");
+        }
+        let mut replacement = server.connect();
+        server.greet(&mut replacement);
+        server.finish().unwrap();
+    }
+
+    #[test]
     fn client_close_returns_to_waiting_and_accepts_reconnect() {
         let server = Server::start("reconnect", Arc::new(GameState::new()));
-        let client = server.connect();
-        server.wait_ready();
+        let mut client = server.connect();
+        server.greet(&mut client);
         drop(client);
         assert_eq!(server.next_status().0, "waiting");
         drop(server.connect());
         let mut client = server.connect();
-        server.wait_ready();
-        let mut greeting = [0u8; 16];
-        client.read_exact(&mut greeting).unwrap();
-        assert_eq!(greeting[..], hello(0)[..]);
+        server.greet(&mut client);
         drop(client);
         server.finish().unwrap();
     }
@@ -581,7 +617,7 @@ mod pipe_tests {
         );
         let server = Server::start("tokens", gs.clone());
         let mut client = server.connect();
-        server.wait_ready();
+        server.greet(&mut client);
         let (sender, received) = crossbeam_channel::bounded(1);
         std::thread::spawn(move || {
             let mut tracks = Vec::new();

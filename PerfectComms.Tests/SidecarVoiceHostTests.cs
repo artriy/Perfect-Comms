@@ -1152,6 +1152,7 @@ public sealed class SidecarVoiceHostTests
             Volatile.Write(ref enabled, 1);
             host.ApplyObsRecording();
             var retirement = lease.ReleaseAsync();
+            Assert.Equal("Waiting for voice", VoiceObsRecording.Status.Label);
             Assert.False(lease.SendGameState(false, 1f, named));
             unblock.Set();
             await AwaitCompletion(retirement);
@@ -1181,8 +1182,97 @@ public sealed class SidecarVoiceHostTests
     }
 
     [Fact]
+    public async Task RecordingWaitsForVoiceUntilHelperStartupAndReturnsThereOnShutdown()
+    {
+        var previous = VoiceObsRecording.Status;
+        using var entered = new ManualResetEventSlim();
+        using var unblock = new ManualResetEventSlim();
+        var fake = new FakeSidecarVoiceClient { StartEntered = entered, AllowStart = unblock };
+        var host = new SidecarVoiceHostCore(() => fake,
+            obsRecordingSettings: () => new SidecarObsRecordingSettings(true, VoiceObsRecordingMode.PerPlayer));
+        var lease = Assert.IsType<SidecarVoiceLease>(host.TryAcquire(Callbacks(), out _));
+        try
+        {
+            VoiceObsRecording.SettingChanged(false);
+            VoiceObsRecording.SettingChanged(true);
+            Assert.Equal("Waiting for voice", VoiceObsRecording.Status.Label);
+            Assert.Contains("Join voice in an online lobby", VoiceObsRecording.Status.Message);
+            var token = TestContext.Current.CancellationToken;
+            var startup = Task.Run(() => lease.EnsureStarted("mic", "speaker"), token);
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(2), token));
+            host.ApplyObsRecording();
+            fake.RaiseObsRecordingStatus("waiting");
+            Assert.Equal("Waiting for voice", VoiceObsRecording.Status.Label);
+
+            unblock.Set();
+            Assert.True(await startup);
+            Assert.True(lease.SendOutputTestFrameAndWait(new[] { 0f, 0f }));
+            Assert.True(Assert.Single(fake.ObsRecordingCalls).Enabled);
+            Assert.Equal("Connecting to OBS", VoiceObsRecording.Status.Label);
+            var report = fake.CaptureObsRecordingStatusCallback();
+            report(new VoiceObsRecordingStatus("waiting", "Add the source in OBS."));
+            Assert.Equal("Waiting for OBS", VoiceObsRecording.Status.Label);
+            Assert.Equal("Add the source in OBS.", VoiceObsRecording.Status.Message);
+            fake.RaiseObsRecordingStatus("ready");
+            Assert.Equal("Connected", VoiceObsRecording.Status.Label);
+
+            host.Shutdown("exit");
+            report(new VoiceObsRecordingStatus("waiting", "stale"));
+            Assert.Equal("Waiting for voice", VoiceObsRecording.Status.Label);
+        }
+        finally
+        {
+            unblock.Set();
+            await AwaitCompletion(lease.ReleaseAsync());
+            VoiceObsRecording.Publish(previous);
+        }
+    }
+
+    [Fact]
+    public async Task RecordingKeepsNativeStatusIfDisableIsSupersededBeforeDelivery()
+    {
+        var previous = VoiceObsRecording.Status;
+        using var entered = new ManualResetEventSlim();
+        using var unblock = new ManualResetEventSlim();
+        var fake = new FakeSidecarVoiceClient
+        {
+            BlockNextMicActive = true, CommandEntered = entered, AllowCommand = unblock,
+        };
+        var enabled = true;
+        var host = new SidecarVoiceHostCore(() => fake,
+            obsRecordingSettings: () => new SidecarObsRecordingSettings(enabled, VoiceObsRecordingMode.PerPlayer));
+        var lease = Assert.IsType<SidecarVoiceLease>(host.TryAcquire(Callbacks(), out _));
+        try
+        {
+            Assert.True(lease.EnsureStarted("mic", "speaker"));
+            lease.SetMicActive(true);
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken));
+            fake.RaiseObsRecordingStatus("recording");
+            enabled = false;
+            VoiceObsRecording.SettingChanged(false);
+            host.ApplyObsRecording();
+            Assert.Equal("Off", VoiceObsRecording.Status.Label);
+            enabled = true;
+            VoiceObsRecording.SettingChanged(true);
+            host.ApplyObsRecording();
+            unblock.Set();
+            Assert.True(lease.SendOutputTestFrameAndWait(new[] { 0f, 0f }));
+            Assert.Contains(fake.ObsRecordingCalls, call => call.Enabled);
+            Assert.DoesNotContain(fake.ObsRecordingCalls, call => !call.Enabled);
+            Assert.Equal("Recording", VoiceObsRecording.Status.Label);
+        }
+        finally
+        {
+            unblock.Set();
+            await AwaitCompletion(lease.ReleaseAsync());
+            VoiceObsRecording.Publish(previous);
+        }
+    }
+
+    [Fact]
     public async Task RecordingStatusRejectsRetiredClientEvenWhenItsLeaseRestarts()
     {
+        var previous = VoiceObsRecording.Status;
         var first = new FakeSidecarVoiceClient();
         var second = new FakeSidecarVoiceClient();
         int created = 0;
@@ -1197,29 +1287,36 @@ public sealed class SidecarVoiceHostTests
             Assert.Equal("recording", VoiceObsRecording.Status.State);
             var lateFirstStatus = first.CaptureObsRecordingStatusCallback();
             first.RaiseDead("disconnected");
-            Assert.Equal("waiting", VoiceObsRecording.Status.State);
+            Assert.Equal("Waiting for voice", VoiceObsRecording.Status.Label);
             lateFirstStatus(new VoiceObsRecordingStatus("recording", "stale"));
-            Assert.Equal("waiting", VoiceObsRecording.Status.State);
+            lateFirstStatus(new VoiceObsRecordingStatus("waiting", "stale"));
+            Assert.Equal("Waiting for voice", VoiceObsRecording.Status.Label);
             Assert.False(lease.EnsureStarted("mic", "speaker"));
             Assert.True(await TryUntilAsync(() => lease.EnsureStarted("mic", "speaker")));
+            Assert.Equal("Connecting to OBS", VoiceObsRecording.Status.Label);
             second.RaiseObsRecordingStatus("ready");
             lateFirstStatus(new VoiceObsRecordingStatus("error", "retired helper"));
             Assert.Equal("ready", VoiceObsRecording.Status.State);
             var lateSecondStatus = second.CaptureObsRecordingStatusCallback();
             var retirement = lease.ReleaseAsync();
-            Assert.Equal("waiting", VoiceObsRecording.Status.State);
+            Assert.Equal("Waiting for voice", VoiceObsRecording.Status.Label);
             lateSecondStatus(new VoiceObsRecordingStatus("recording", "retired lease"));
-            Assert.Equal("waiting", VoiceObsRecording.Status.State);
+            Assert.Equal("Waiting for voice", VoiceObsRecording.Status.Label);
             await AwaitCompletion(retirement);
             Assert.Equal(0, first.HandlerCount);
             Assert.Equal(0, second.HandlerCount);
         }
-        finally { await AwaitCompletion(lease.ReleaseAsync()); }
+        finally
+        {
+            await AwaitCompletion(lease.ReleaseAsync());
+            VoiceObsRecording.Publish(previous);
+        }
     }
 
     [Fact]
     public async Task DisabledRecordingIgnoresInFlightHelperStatus()
     {
+        var previous = VoiceObsRecording.Status;
         var fake = new FakeSidecarVoiceClient();
         bool enabled = true;
         var host = new SidecarVoiceHostCore(() => fake,
@@ -1235,8 +1332,26 @@ public sealed class SidecarVoiceHostTests
             host.ApplyObsRecording();
             fake.RaiseObsRecordingStatus("error");
             Assert.Equal("disabled", VoiceObsRecording.Status.State);
+            Assert.True(lease.SendOutputTestFrameAndWait(new[] { 0f, 0f }));
+            Assert.False(fake.ObsRecordingCalls.Last().Enabled);
+
+            enabled = true;
+            VoiceObsRecording.SettingChanged(true);
+            host.ApplyObsRecording();
+            Assert.True(lease.SendOutputTestFrameAndWait(new[] { 0f, 0f }));
+            Assert.True(fake.ObsRecordingCalls.Last().Enabled);
+            fake.RaiseObsRecordingStatus("disabled");
+            Assert.Equal("Connecting to OBS", VoiceObsRecording.Status.Label);
+            fake.RaiseObsRecordingStatus("waiting");
+            Assert.Equal("Waiting for OBS", VoiceObsRecording.Status.Label);
+            fake.RaiseObsRecordingStatus("error");
+            Assert.Equal("Recording error", VoiceObsRecording.Status.Label);
         }
-        finally { await AwaitCompletion(lease.ReleaseAsync()); }
+        finally
+        {
+            await AwaitCompletion(lease.ReleaseAsync());
+            VoiceObsRecording.Publish(previous);
+        }
     }
 
     private static async Task AwaitCompletion(Task completion)
@@ -1445,7 +1560,7 @@ public sealed class SidecarVoiceHostTests
         public void RaiseDead(string reason)
         {
             Health = CaptureHealth.Dead;
-            RaiseObsRecordingStatus("waiting");
+            _onObsRecordingStatus?.Invoke(VoiceObsRecordingStatus.WaitingForVoice);
             _onDead?.Invoke(reason);
         }
 

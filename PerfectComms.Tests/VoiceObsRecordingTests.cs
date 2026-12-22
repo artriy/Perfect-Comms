@@ -4,6 +4,17 @@ using Xunit;
 
 public sealed class VoiceObsRecordingTests
 {
+    [Fact]
+    public void HelperCannotReportLocalVoiceOrConnectionStates()
+    {
+        static bool Accepts(string state) => SidecarProtocol.TryReadObsRecordingStatus(
+            $"{{\"op\":\"obs-recording-status\",\"state\":\"{state}\",\"message\":\"\"}}", out _);
+
+        Assert.True(Accepts("waiting"));
+        Assert.False(Accepts(VoiceObsRecordingStatus.WaitingForVoice.State));
+        Assert.False(Accepts(VoiceObsRecordingStatus.Connecting.State));
+    }
+
     [Theory]
     [InlineData((int)VoiceIdentityPrivacyDecision.HideSource)]
     [InlineData((int)VoiceIdentityPrivacyDecision.HideAllForViewer)]

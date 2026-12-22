@@ -143,7 +143,7 @@ The `private-radio` control operation carries `active` and a `receivers` array o
 
 The helper's OBS bridge is disabled by default and implemented only on native Windows. It connects locally to the separately installed Windows x64 OBS plugin, not to a network service. It does not change the desktop helper's launch or Pion packaging requirements. The existing OBS Compatibility Mode remains a separate combined Application Audio Capture path.
 
-From the repository root, `pwsh -File scripts/build-obs-plugin.ps1 -Configuration Release` builds/tests/packages the plugin against SHA-256-pinned official OBS 32.2.2 source/runtime downloads. Prerequisites: CMake 3.24+, Visual Studio x64 C++ tools, and a Windows SDK. Output: `artifacts/PerfectComms-OBS-win-x64.zip`, also built by the native-helper workflow and published as an optional release asset. It contains the plugin, locale, README, and license notices, not OBS or an installer. Extract into the OBS installation folder and restart OBS. See [plugin setup and output restrictions](../obs-plugin/README.md) and the [repository build guide](../../BUILD.md#optional-windows-obs-plugin).
+From the repository root, `pwsh -File scripts/build-obs-plugin.ps1 -Configuration Release` builds the OBS 32.2.2-compatible DLL and packages it for the OBS 33 plugin loader in `artifacts/PerfectComms-OBS-win-x64.zip`. See [installation by OBS version](../obs-plugin/README.md) and the [build and runtime checks](../../BUILD.md#optional-windows-obs-plugin).
 
 ## Media diagnostics
 

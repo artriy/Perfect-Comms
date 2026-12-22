@@ -473,6 +473,8 @@ internal sealed class SidecarVoiceHostCore
         private CommandWork? _pendingGameState;
         private bool _accepting = true;
 
+        internal VoiceObsRecordingStatus ObsRecordingStatus = VoiceObsRecordingStatus.Connecting;
+
         internal CommandSession(
             ISidecarVoiceClient client,
             SidecarVoiceLease lease,
@@ -823,7 +825,6 @@ internal sealed class SidecarVoiceHostCore
             if (accepted)
             {
                 _session = session;
-                ResetObsRecordingStatusLocked();
                 ApplyObsCompatibilityMode();
                 ApplyObsRecording();
             }
@@ -894,9 +895,30 @@ internal sealed class SidecarVoiceHostCore
     {
         lock (_gate)
         {
-            if (_obsRecordingSettings == null || _owner == null || !OwnsLocked(_owner) || _starting != null)
+            if (_obsRecordingSettings == null) return;
+            if (_session is not { Client.Health: CaptureHealth.Healthy } session)
+            {
+                ResetObsRecordingStatusLocked();
                 return;
-            _session?.ApplyObsRecording(_obsRecordingSettings);
+            }
+            var settings = _obsRecordingSettings();
+            VoiceObsRecording.Publish(settings?.Enabled == true
+                ? session.ObsRecordingStatus
+                : VoiceObsRecordingStatus.Disabled);
+            if (settings.HasValue)
+                session.ApplyObsRecording(TakeObsRecordingSettings);
+        }
+    }
+
+    private SidecarObsRecordingSettings? TakeObsRecordingSettings()
+    {
+        lock (_gate)
+        {
+            if (_session == null) return null;
+            var settings = _obsRecordingSettings?.Invoke();
+            if (settings is { Enabled: false })
+                _session.ObsRecordingStatus = VoiceObsRecordingStatus.Connecting;
+            return settings;
         }
     }
 
@@ -905,11 +927,17 @@ internal sealed class SidecarVoiceHostCore
     {
         lock (_gate)
         {
-            if (!OwnsLocked(lease) || !ReferenceEquals(_session?.Client, client) ||
+            if (!OwnsLocked(lease) || _session is not { } session || !ReferenceEquals(session.Client, client) ||
                 _obsRecordingSettings?.Invoke() is not { Enabled: true })
                 return;
-            if (status.State != "waiting" && client.Health != CaptureHealth.Healthy) return;
-            VoiceObsRecording.Publish(status.State, status.Message);
+            if (client.Health != CaptureHealth.Healthy)
+            {
+                VoiceObsRecording.HelperUnavailable(true);
+                return;
+            }
+            if (!status.IsActiveHelperStatus) return;
+            session.ObsRecordingStatus = status;
+            VoiceObsRecording.Publish(status);
         }
     }
 

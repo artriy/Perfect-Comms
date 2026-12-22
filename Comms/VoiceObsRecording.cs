@@ -143,9 +143,19 @@ internal sealed class VoiceObsRecordingProjection
 
 internal sealed record VoiceObsRecordingStatus(string State, string Message)
 {
+    internal static readonly VoiceObsRecordingStatus Disabled = new("disabled", string.Empty);
+    internal static readonly VoiceObsRecordingStatus WaitingForVoice =
+        new("waiting-voice", "Join voice in an online lobby to connect to OBS.");
+    internal static readonly VoiceObsRecordingStatus Connecting = new("connecting", string.Empty);
+
+    internal bool IsActiveHelperStatus =>
+        State is "waiting" or "ready" or "recording" or "paused" or "error" && Message.Length <= 1024;
+
     internal string Label => State switch
     {
         "disabled" => "Off",
+        "waiting-voice" => "Waiting for voice",
+        "connecting" => "Connecting to OBS",
         "ready" => "Connected",
         "recording" => "Recording",
         "paused" => "Paused",
@@ -156,7 +166,7 @@ internal sealed record VoiceObsRecordingStatus(string State, string Message)
 
 internal static class VoiceObsRecording
 {
-    private static VoiceObsRecordingStatus _status = new("disabled", string.Empty);
+    private static VoiceObsRecordingStatus _status = VoiceObsRecordingStatus.Disabled;
     internal static VoiceObsRecordingStatus Status => Volatile.Read(ref _status);
 
     internal static VoiceObsRecordingMode NormalizeMode(VoiceObsRecordingMode mode)
@@ -165,23 +175,15 @@ internal static class VoiceObsRecording
             : VoiceObsRecordingMode.PerPlayer;
 
     internal static void HelperUnavailable(bool enabled)
-        => Publish(enabled ? "waiting" : "disabled",
-            enabled ? "Join voice, then add the Perfect Comms source in OBS." : string.Empty);
+        => Publish(enabled ? VoiceObsRecordingStatus.WaitingForVoice : VoiceObsRecordingStatus.Disabled);
 
     internal static void SettingChanged(bool enabled)
     {
-        if (!enabled)
-            Publish("disabled", string.Empty);
-        else if (Status.State == "disabled")
-            Publish("waiting", "Join voice, then add the Perfect Comms source in OBS.");
+        if (enabled)
+            Interlocked.CompareExchange(ref _status, VoiceObsRecordingStatus.WaitingForVoice, VoiceObsRecordingStatus.Disabled);
+        else
+            Publish(VoiceObsRecordingStatus.Disabled);
     }
 
-    internal static bool Publish(string state, string? message)
-    {
-        if (state is not ("disabled" or "waiting" or "ready" or "recording" or "paused" or "error"))
-            return false;
-        if (message is { Length: > 1024 }) return false;
-        Volatile.Write(ref _status, new VoiceObsRecordingStatus(state, message ?? string.Empty));
-        return true;
-    }
+    internal static void Publish(VoiceObsRecordingStatus status) => Volatile.Write(ref _status, status);
 }

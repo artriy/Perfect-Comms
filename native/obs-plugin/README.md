@@ -1,11 +1,15 @@
 # Perfect Comms OBS recording
 
-Optional Windows x64 plugin for native Windows Perfect Comms and official 64-bit OBS Studio. Tested with OBS Studio 32.2.2; other OBS versions may work, but compatibility and recording synchronization are unverified. The integration is off by default. One combined OBS audio source accompanies separate synchronized incoming-voice files; it does not create an OBS track per player or record your own microphone. Linux/Proton, macOS/Wine/CrossOver, and Android are not supported by this integration.
+Optional Windows x64 plugin for native Windows Perfect Comms and 64-bit OBS Studio. The same DLL supports OBS 32.2.2 and 33.0.3. The integration is off by default. It provides one combined OBS audio source and separate synchronized files for incoming voices. Record your own microphone separately. Linux/Proton, macOS/Wine/CrossOver, and Android are not supported.
 
 ## Install and record
 
-1. Install the matching desktop `PerfectComms.dll` in Among Us as usual. Close OBS, then extract `PerfectComms-OBS-win-x64.zip` into your OBS installation folder, alongside its existing `bin`, `data`, and `obs-plugins` folders. Merge the folders and restart OBS. Do not install this ZIP into BepInEx.
-2. Check the layout: `obs-plugins/64bit/perfect-comms-obs.dll`. The ZIP also includes this README, `GPL-2.0.txt`, `LGPL-2.1.txt`, and `LICENSE-NOTICE.txt`. It contains no OBS runtime or automatic installer.
+1. Install the matching desktop `PerfectComms.dll` in Among Us. Close OBS and extract `PerfectComms-OBS-win-x64.zip` to a temporary folder. Do not put the OBS plugin in BepInEx.
+2. Use one of these [Windows plugin locations](https://obsproject.com/kb/legacy-plugin-developer-info), then restart OBS. Create missing folders as needed.
+   - **OBS 33 or newer:** copy `plugins` into `%ProgramData%\obs-studio`. Check for `%ProgramData%\obs-studio\plugins\perfect-comms-obs\perfect-comms-obs.dll`.
+   - **Portable OBS 33 or newer:** copy `plugins` into the portable OBS root, next to `bin`. Portable OBS ignores ProgramData.
+   - **OBS 32, installed or portable:** copy only `plugins\perfect-comms-obs\perfect-comms-obs.dll` into the OBS installation's `obs-plugins\64bit` folder.
+   - **Upgrading to OBS 33:** keep the new DLL directly under `plugins\perfect-comms-obs`. Remove any old `perfect-comms-obs.dll` in `obs-plugins\64bit` or `%ProgramData%\obs-studio\plugins\perfect-comms-obs\bin\64bit`. Keep existing sources and scenes.
 3. In Perfect Comms **Voice Settings > Audio**, enable **OBS Recording Integration**, then join voice. Set **Separate Voice Files** to **Per player** (default) or **Alive / dead**. Mode changes apply to the next recording.
 4. In OBS Sources, add **Perfect Comms** once and reuse it through **Add Existing** across scenes. Duplicate new instances stay silent. Keep **Advanced Audio Properties > Sync Offset** at **0 ms**; offset changes are rejected.
 5. Avoid capturing voice chat twice. Turn **OBS Compatibility Mode** off in Perfect Comms and remove any Application Audio Capture of **Perfect Comms Audio**; the **Perfect Comms** source replaces it. Capture game sound with an **Application Audio Capture** of **Among Us** instead of **Desktop Audio**, because Desktop Audio also contains voice chat. A typical setup has three audio sources: **Perfect Comms** (voice chat), **Among Us** (game sound), and your microphone.
@@ -25,10 +29,12 @@ Stems follow permitted incoming voice, local deafen and Speaker Volume, player/g
 
 ## Status and troubleshooting
 
-Perfect Comms **Audio > OBS recording status** shows Off, Waiting for OBS, Connected, Recording, Paused, or Recording error. **Open Guide** opens the [player setup guide](https://github.com/artriy/Perfect-Comms/wiki/Players#obs-recording-integration). OBS source Properties shows status and output folder; click **Refresh connection and recording status** to update it.
+Check **Audio > OBS recording status** in Perfect Comms. **Open guide** opens the [player setup guide](https://artriy.github.io/Perfect-Comms/obs#obs-recording-integration). In the OBS source's Properties, click **Refresh connection and recording status** for the latest message and output folder.
 
-- Missing source: check that `obs-plugins/64bit/perfect-comms-obs.dll` is inside your OBS installation folder, restart 64-bit OBS, and inspect the OBS log for load errors.
-- Waiting for OBS: join voice with the integration enabled, add the source, and run OBS and Among Us as the same Windows user.
+- Missing source or Legacy badge: check the installation folder for your OBS version and portable mode. Restart OBS and check the OBS log for load errors.
+- Waiting for voice: join voice in an online lobby. A private lobby with no other players is enough. The main menu and Freeplay do not start lobby voice.
+- Connecting to OBS or Waiting for OBS: add the source and refresh Properties. You should see Connected in the game and Ready in OBS before you record.
+- Access denied: run OBS and Among Us under the same Windows account without administrator privileges. If the bridge is busy, close extra OBS instances. If the handshake times out, check the plugin version and restart OBS. The plugin retries automatically.
 - Echo/doubling: disable duplicate application/desktop voice capture and check monitoring. In your editor, do not mix the combined voice track with the same separate voices.
 - Missing named files: check hearing rules, deafen, Speaker Volume, and player volumes. Hidden identities intentionally merge into Private voices.
 - Recording error: read the displayed message. Check supported output, Sync Offset 0, disabled file splitting, disk space/permissions, sparse-file support, and junctions/symbolic links in the whole recording path. Invalid timestamps, output errors, exhausted bounded queues, and disconnects during finalization fail visibly. Voice chat continues; an errored folder may be incomplete. Correct the cause before starting a new recording.
@@ -63,6 +69,6 @@ From the repository root, with PowerShell, CMake 3.24+, Visual Studio x64 C++ to
 pwsh -File scripts/build-obs-plugin.ps1 -Configuration Release
 ```
 
-The script downloads SHA-256-pinned official OBS 32.2.2 source/runtime archives, generates import libraries from official DLL exports, builds the plugin, runs CTest unless `-SkipTests` is supplied, and packages `artifacts/PerfectComms-OBS-win-x64.zip`. It does not install into OBS. `-ObsRoot` and `-ObsSource` can select existing official runtime/source roots; those overrides are caller-supplied inputs rather than hash-verified downloads.
+The script targets the SHA-256-pinned OBS 32.2.2 SDK, runs CTest unless `-SkipTests` is supplied, and checks `artifacts/PerfectComms-OBS-win-x64.zip`. `-ObsRoot` and `-ObsSource` select caller-supplied runtime and source roots instead of verified downloads. Close OBS and the game before using `-TestRuntimes`. This also downloads the pinned OBS 33.0.3 SDK and tests the extracted plugin with both versions of libobs. The script never installs the plugin.
 
 The OBS-linked plugin is GPL-2.0-or-later under the scoped LGPL-2.1 section 3 conversion in `LICENSE-NOTICE.txt`. The rest of the Perfect Comms repository keeps its existing license.
