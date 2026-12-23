@@ -2519,17 +2519,27 @@ fn authenticate_session(
         .ok();
     stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
     let mut reader = BufReader::new(stream.try_clone()?);
+    eprintln!("pc-capture: startup stage=hello-read");
     let first = match read_frame_checked(&mut reader) {
         Ok(Frame::Control(s)) => s,
-        _ => return Ok(None),
+        _ => {
+            eprintln!("pc-capture: startup stage=hello-rejected reason=frame");
+            return Ok(None);
+        }
     };
     let op = match parse_inbound(&first) {
         Ok(op) => op,
-        Err(_) => return Ok(None),
+        Err(_) => {
+            eprintln!("pc-capture: startup stage=hello-rejected reason=parse");
+            return Ok(None);
+        }
     };
-    if validate_hello(&op, &cfg.token) != HelloResult::Accept {
+    let result = validate_hello(&op, &cfg.token);
+    if result != HelloResult::Accept {
+        eprintln!("pc-capture: startup stage=hello-rejected reason={result:?}");
         return Ok(None);
     }
+    eprintln!("pc-capture: startup stage=hello-accepted");
     stream.set_read_timeout(None).ok();
     Ok(Some(reader))
 }
@@ -2551,6 +2561,7 @@ fn run_authenticated_session(
     // Codec initialization is a session prerequisite even when microphone capture is absent:
     // receive-only users still need decoding, and a helper that can report levels but never
     // encode RTP must not advertise itself as ready.
+    eprintln!("pc-capture: startup stage=opus");
     let encoder = OpusCodec::new().map_err(|error| {
         eprintln!("pc-capture: opus encoder init failed before ready: {error}");
         std::io::Error::other(format!("opus encoder init failed: {error}"))
@@ -2576,15 +2587,18 @@ fn run_authenticated_session(
             "Pion transport init failed: {detail}"
         )));
     }
+    eprintln!("pc-capture: startup stage=dsp");
     let dsp = Arc::new(Mutex::new(crate::dsp::Dsp::new(
         crate::dsp::DspConfig::default(),
     )));
     let devices = session_devices(cfg.synthetic);
     let output_devices = session_devices(cfg.synthetic);
+    eprintln!("pc-capture: startup stage=ready-write");
     write_frame(
         &conn,
         &encode_control(&ready_json(&devices, &output_devices)),
     )?;
+    eprintln!("pc-capture: startup stage=ready-sent");
 
     let playback = Arc::new(Mutex::new(PlaybackRing::new(8 * proto::AUDIO_OUT_FRAMES)));
     let monitor_playback = Arc::new(Mutex::new(PlaybackRing::new(MONITOR_RING_CAPACITY_PAIRS)));
@@ -4361,6 +4375,7 @@ pub fn serve(cfg: ServerConfig) -> std::io::Result<()> {
     });
 
     let (first, reader) = loop {
+        eprintln!("pc-capture: startup stage=accept");
         let candidate = accept_single(&listener)?;
         if let Some(reader) = authenticate_session(&candidate, &cfg)? {
             break (candidate, reader);

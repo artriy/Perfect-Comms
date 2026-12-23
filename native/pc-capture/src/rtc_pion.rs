@@ -53,7 +53,9 @@ struct PionBackend {
 impl PionBackend {
     fn load() -> Result<(Arc<Self>, PathBuf), String> {
         let configured = transport_library_path();
+        eprintln!("pc-capture: startup stage=pion-load");
         let (api, path) = pion_sys::Api::load_default(configured.as_deref())?;
+        eprintln!("pc-capture: startup stage=pion-engine");
         let handle = api
             .engine_new()
             .map_err(|status| format!("engine-create:{status}"))?;

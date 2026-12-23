@@ -132,6 +132,7 @@ impl Api {
             get_counters: symbol!(b"pc_pion_get_counters"),
             _library: library,
         };
+        eprintln!("pc-capture: startup stage=pion-abi");
         let actual = (api.abi_version)();
         if actual != ABI_VERSION {
             return Err(format!("abi:{actual}:expected:{ABI_VERSION}"));

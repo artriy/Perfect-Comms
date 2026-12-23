@@ -206,6 +206,7 @@ func newEngine() (*engine, error) {
 	// Prefer dual stack, while retaining an IPv4 fallback for hosts without a
 	// usable IPv6 interface.
 	muxClosing := &atomic.Bool{}
+	fmt.Fprintln(os.Stderr, "pc-capture: startup stage=pion-udp")
 	udpMux, networkTypes, err := newSharedUDPMux(muxClosing)
 	if err != nil {
 		return nil, fmt.Errorf("shared udp mux: %w", err)
@@ -213,6 +214,7 @@ func newEngine() (*engine, error) {
 	settings.SetICEUDPMux(udpMux)
 	var tcpMux ice.TCPMux
 	if os.Getenv("PC_PION_TEST_DISABLE_TCP_MUX") != "1" {
+		fmt.Fprintln(os.Stderr, "pc-capture: startup stage=pion-tcp")
 		candidateMux, tcpErr := newSharedTCPMux(muxClosing)
 		if tcpErr == nil {
 			tcpMux = candidateMux
@@ -221,6 +223,7 @@ func newEngine() (*engine, error) {
 		}
 	}
 	settings.SetNetworkTypes(networkTypes)
+	fmt.Fprintln(os.Stderr, "pc-capture: startup stage=pion-api")
 	return &engine{
 		peers:      make(map[string]*peer),
 		retired:    make(map[*peer]struct{}),
