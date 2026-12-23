@@ -8,11 +8,11 @@
 		<Product>Perfect Comms</Product>
 		<Company>Perfect Comms</Company>
 		<Description>Native proximity voice for modded Among Us.</Description>
-		<Version>4.1.14</Version>
-		<PerfectCommsApiPackageVersion>4.1.14</PerfectCommsApiPackageVersion>
-		<AssemblyVersion>4.1.14.0</AssemblyVersion>
-		<FileVersion>4.1.14.0</FileVersion>
-		<InformationalVersion>4.1.14</InformationalVersion>
+		<Version>4.2.0</Version>
+		<PerfectCommsApiPackageVersion>4.2.0</PerfectCommsApiPackageVersion>
+		<AssemblyVersion>4.2.0.0</AssemblyVersion>
+		<FileVersion>4.2.0.0</FileVersion>
+		<InformationalVersion>4.2.0</InformationalVersion>
 		<AmongUsGameLibsVersion Condition="'$(AmongUsGameLibsVersion)' == ''">2026.9.29</AmongUsGameLibsVersion>
 		<LangVersion>preview</LangVersion>
 		<Nullable>enable</Nullable>

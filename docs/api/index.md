@@ -8,12 +8,12 @@ description: "Add voice rules to your Among Us mod with the PerfectComms.Api pac
 
 ## Safe setup
 
-Reference package `4.1.14` targets API 1.3, introduced in Perfect Comms 4.1.14:
+Reference package `4.2.0` targets API 1.3, introduced in Perfect Comms 4.2.0:
 
 ```xml
 <ItemGroup>
   <PackageReference Include="PerfectComms.Api"
-                    Version="4.1.14"
+                    Version="4.2.0"
                     PrivateAssets="all" />
 </ItemGroup>
 ```
@@ -84,7 +84,7 @@ bool ready = PerfectCommsApi.Supports(
     VoiceApiCapability.ListenerSightObscuration);
 ```
 
-`Supports` requires every requested flag and returns `false` for `None`. The example checks API 1.2 features available since Perfect Comms 4.1.7. Probe `InputBlocking` separately before reading `IsInputBlocked` on 4.1.14 or later. Builds before 4.1.0 have no probe members. See [Runtime version and capabilities](/api/reference#runtime-version-and-capabilities).
+`Supports` requires every requested flag and returns `false` for `None`. The example checks API 1.2 features available since Perfect Comms 4.1.7. Probe `InputBlocking` separately before reading `IsInputBlocked` on 4.2.0 or later. Builds before 4.1.0 have no probe members. See [Runtime version and capabilities](/api/reference#runtime-version-and-capabilities).
 
 ## API building blocks
 

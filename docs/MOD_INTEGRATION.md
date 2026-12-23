@@ -6,12 +6,12 @@ Perfect Comms API 1.3 lets a role mod add voice policy without forking Perfect C
 
 ## Build-time package
 
-Package `4.1.14` targets API 1.3, introduced in Perfect Comms 4.1.14. Package `4.1.7.1` targets API 1.2, introduced in Perfect Comms 4.1.7.
+Package `4.2.0` targets API 1.3, introduced in Perfect Comms 4.2.0. Package `4.1.7.1` targets API 1.2, introduced in Perfect Comms 4.1.7.
 
 ```xml
 <ItemGroup>
   <PackageReference Include="PerfectComms.Api"
-                    Version="4.1.14"
+                    Version="4.2.0"
                     PrivateAssets="all" />
 </ItemGroup>
 ```
@@ -105,7 +105,7 @@ internal static bool BlocksInput() =>
 private static bool ReadInputBlock() => PerfectCommsApi.IsInputBlocked;
 ```
 
-Keep the getter in its own method so runtimes before 4.1.14 can skip it. Read the current state on each input pass. See the [input handler example](api/reference.md#input-blocking).
+Keep the getter in its own method so runtimes before 4.2.0 can skip it. Read the current state on each input pass. See the [input handler example](api/reference.md#input-blocking).
 
 ## Implemented primitives
 

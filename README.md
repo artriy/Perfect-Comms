@@ -143,7 +143,7 @@ See the [role-by-role guide and version requirements](https://artriy.github.io/P
 Add voice behavior to your roles mod **without forking Perfect Comms**: mutes, private routes, persistent host options, concealment-safe overlays, animated colors, and Team Radio on Perfect Comms' own controls and network path. Compile against the reference-only API package; it never copies the runtime into your mod.
 
 ```xml
-<PackageReference Include="PerfectComms.Api" Version="4.1.14" PrivateAssets="all" />
+<PackageReference Include="PerfectComms.Api" Version="4.2.0" PrivateAssets="all" />
 ```
 
 ```csharp
@@ -155,7 +155,7 @@ PerfectCommsApi.RegisterVoiceRule("com.me.mymod", ctx =>
         : VoiceRuleResult.Pass);
 ```
 
-Package `4.1.14` targets API 1.3. Perfect Comms 4.1.14 adds only `PerfectCommsApi.IsInputBlocked` and `VoiceApiCapability.InputBlocking` so mods can skip wheel controls and hotkeys while Perfect Comms blocks input. Existing integrations need no rebuild. Players install Perfect Comms separately; declare it as a soft dependency. **[Mod integration docs](https://artriy.github.io/Perfect-Comms/api/)**.
+Package `4.2.0` targets API 1.3. This API adds `PerfectCommsApi.IsInputBlocked` and `VoiceApiCapability.InputBlocking` so mods can skip wheel controls and hotkeys while Perfect Comms blocks input. Existing integrations need no rebuild. Players install Perfect Comms separately; declare it as a soft dependency. **[Mod integration docs](https://artriy.github.io/Perfect-Comms/api/)**.
 
 ## Credits
 

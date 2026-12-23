@@ -8,7 +8,7 @@ Supported namespace: `PerfectComms.Api` in `PerfectComms.dll`. Current API versi
 
 ## Compatibility contract
 
-API 1.3 preserves every earlier enum value, positional record constructor, and registration signature. Existing integrations need no rebuild. Perfect Comms 4.1.14 adds only `PerfectCommsApi.IsInputBlocked` and `VoiceApiCapability.InputBlocking`. The original signatures:
+API 1.3 preserves every earlier enum value, positional record constructor, and registration signature. Existing integrations need no rebuild. Perfect Comms 4.2.0 adds two API members: `PerfectCommsApi.IsInputBlocked` and `VoiceApiCapability.InputBlocking`. The original signatures:
 
 ```csharp
 RegisterVoiceRule(string, Func<VoiceRuleContext, VoiceRuleResult>);
@@ -75,7 +75,7 @@ Bit `1 << 13` is unused.
 | 4.0.x and older | constant reads `"1.1"` | None of `RuntimeApiVersion`, `Capabilities`, `Supports`; reflect before calling. |
 | 4.1.0 to 4.1.6 | 1.1 | `RuntimeApiVersion` (`"1.1"`), `Capabilities`, `Supports`; flags up to `OverlayPrivacy`. |
 | 4.1.7 to 4.1.13 (API package `4.1.7.1`) | 1.2 | All flags through `ListenerSightObscuration`. |
-| 4.1.14+ (API package `4.1.14`) | 1.3 | All flags, including `InputBlocking`. |
+| 4.2.0+ (API package `4.2.0`) | 1.3 | All flags, including `InputBlocking`. |
 
 Added in API 1.2 (absent before 4.1.7): the `ManagedTeamRadio`, `PersistentHostOptions`, `OverlayAppearance`, `ListenerTaskGateBypass`, and `ListenerSightObscuration` flags; `RegisterManagedRadioChannel` and `VoiceManagedRadioChannelResult`; `RegisterAnimatedColorRule`; `VoiceListenerResult.BypassTaskVoiceGates`; `VoiceListenerFilterResult.SightObscured`; `VoiceHostOptionContext.TeamRadioEnabled`; `LegacyBinding`/`VoiceHostOptionLegacyBinding`.
 

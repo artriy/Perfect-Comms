@@ -1,8 +1,8 @@
 # Changelog
 
-## Perfect Comms v4.1.14
+## Perfect Comms v4.2.0
 
-**Perfect Comms v4.1.14 supports Android through the Starlight app.** No separate DLL download or manual installation needed.
+**Perfect Comms v4.2.0 supports Android through the Starlight app.** No separate DLL download or manual installation needed.
 
 ### Android and Starlight
 
@@ -10,7 +10,8 @@
 - Fixed the startup crashes and connection failures that could keep Starlight players from reaching the main menu or joining voice.
 - Android has its own first-time setup with optional audio tests and illustrated instructions for the mic, speaker, and radio buttons.
 - Choose your microphone in setup or **Devices** when Android offers multiple inputs. Try the phone's built-in mic with a headset and check which mic Android actually uses.
-- Adjusted Android microphone capture to reduce gaps and choppy speech. **Devices > Microphone test** records three seconds privately and plays it back once. Desktop keeps live monitoring and optional delayed playback.
+- Android keeps more of each word when packets arrive in bursts or the game briefly stalls. Push to Talk reuses the mic between presses, and lowering **Mic Volume** no longer makes the noise gate cut off quiet speech.
+- **Devices > Microphone test** records three seconds privately and plays it back once. Desktop keeps live monitoring and optional delayed playback.
 - Starlight asks for microphone access when you test the mic or first try to speak. If you decline, you can still listen and retry later by unmuting. Cancelling a mic test while the prompt is open leaves the mic off.
 - Added noise suppression, stronger noise suppression, echo cancellation, and automatic mic gain. If your phone already adjusts quiet and loud speech, you can turn off **Automatic mic gain** under **Audio**.
 - **Advanced > Menu size** offers Compact, Standard, and Large without resizing the HUD. Menus fit around screen cutouts, remember each tab's scroll position while open, and distinguish vertical scrolling from sideways slider adjustments.
@@ -50,6 +51,7 @@
 
 ### Desktop audio
 
+- Fixed short voice cutouts when a delayed packet arrived out of order but was still in time to play.
 - Echo cancellation follows what actually comes out of your speakers, including playback delay, and readjusts when you switch outputs.
 - **macOS:** fixed voice failing to start after an update or under Porting Kit. Voice no longer disconnects while you answer the microphone permission prompt.
 - Updated the JSON libraries in the desktop plugin and audio helper to fix security vulnerabilities.

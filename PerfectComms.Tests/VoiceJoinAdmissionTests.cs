@@ -5,12 +5,12 @@ using Xunit;
 
 public sealed class VoiceJoinAdmissionTests
 {
-    private const string Version = "4.1.14";
+    private const string Version = "4.2.0";
 
     [Fact]
     public void MatchingSceneAdmitsAnInstalledClientInBothModes()
     {
-        byte[] frame = [0xac, 0x02, .. "\u0005LobbyPCV1\u00064.1.14"u8];
+        byte[] frame = [0xac, 0x02, .. "\u0005LobbyPCV1\u00054.2.0"u8];
         var join = VoiceJoinAdmission.ClassifyScene(frame, Version);
         Assert.Equal(300, join.ClientId);
         Assert.Equal(VoiceJoinMarker.Exact, join.Marker);
@@ -32,7 +32,7 @@ public sealed class VoiceJoinAdmissionTests
     [Fact]
     public void OldInstallationCannotJoinAsTextOnlyAfterAnEarlierMatch()
     {
-        var matching = VoiceJoinAdmission.ClassifyScene("\u0001\u0005LobbyPCV1\u00064.1.14"u8, Version);
+        var matching = VoiceJoinAdmission.ClassifyScene("\u0001\u0005LobbyPCV1\u00054.2.0"u8, Version);
         var old = VoiceJoinAdmission.ClassifyScene("\u0001\u0005LobbyPCV1\u00064.1.13"u8, Version);
         Assert.Equal(matching.ClientId, old.ClientId);
         Assert.True(matching.Installed);
@@ -43,7 +43,7 @@ public sealed class VoiceJoinAdmissionTests
     [Fact]
     public void PartialSceneOrMarkerNeverCountsAsCleanAbsence()
     {
-        ReadOnlySpan<byte> frame = "\u0001\u0005LobbyPCV1\u00064.1.14"u8;
+        ReadOnlySpan<byte> frame = "\u0001\u0005LobbyPCV1\u00054.2.0"u8;
         int vanillaLength = "\u0001\u0005Lobby"u8.Length;
         for (int length = 0; length < frame.Length; length++)
         {
@@ -54,9 +54,9 @@ public sealed class VoiceJoinAdmissionTests
 
     [Theory]
     [InlineData("reactor")]
-    [InlineData("PCV2\u00064.1.14")]
+    [InlineData("PCV2\u00054.2.0")]
     [InlineData("\0")]
-    [InlineData("otherPCV1\u00064.1.14")]
+    [InlineData("otherPCV1\u00054.2.0")]
     public void ForeignSuffixNeverCountsAsCleanAbsence(string suffix)
     {
         var join = VoiceJoinAdmission.ClassifyScene(Encoding.UTF8.GetBytes("\u0001\u0005Lobby" + suffix), Version);
@@ -68,8 +68,8 @@ public sealed class VoiceJoinAdmissionTests
     [InlineData("\u0001\u0002  ")]
     [InlineData("\u0001\u0005Lob\0y")]
     [InlineData("\u0001\u0005LobbyPCV1\0")]
-    [InlineData("\u0001\u0005LobbyPCV1\u00064.1.14!")]
-    [InlineData("\u0001\u0005LobbyPCV1\u00064.1.14PCV1\u00064.1.14")]
+    [InlineData("\u0001\u0005LobbyPCV1\u00054.2.0!")]
+    [InlineData("\u0001\u0005LobbyPCV1\u00054.2.0PCV1\u00054.2.0")]
     [InlineData("\u0001\u0005LobbyPCV1\u0006<bold>")]
     public void InvalidSceneOrVersionIsRejectedInBothModes(string packet)
         => AssertRejected(VoiceJoinAdmission.ClassifyScene(Encoding.UTF8.GetBytes(packet), Version), VoiceJoinMarker.Malformed);
@@ -84,7 +84,7 @@ public sealed class VoiceJoinAdmissionTests
             [1, 0x81, 0, 65],
             [1, 0xff, 0xff, 0xff, 0xff, 7, 65],
             [1, 1, 0xff],
-            [1, 1, 65, .. "PCV1"u8, 0x86, 0, .. "4.1.14"u8],
+            [1, 1, 65, .. "PCV1"u8, 0x85, 0, .. "4.2.0"u8],
             [1, 1, 65, .. "PCV1"u8, 1, 0xff],
             [1, 1, 65, .. "PCV1"u8, 65, .. Encoding.ASCII.GetBytes(new string('1', 65))],
             [1, 0x80, 8, .. Encoding.ASCII.GetBytes(new string('A', 1024))]
