@@ -19,7 +19,7 @@ function Get-VerifiedArchive([string]$Version, [string]$Name, [string]$Hash) {
     New-Item -ItemType Directory -Force -Path $sdk | Out-Null
     $path = Join-Path $sdk $Name
     if (-not (Test-Path -LiteralPath $path)) {
-        Invoke-WebRequest -Uri "https://github.com/obsproject/obs-studio/releases/download/$version/$Name" -OutFile $path
+        Invoke-WebRequest -Uri "https://github.com/obsproject/obs-studio/releases/download/$version/$Name" -OutFile $path -MaximumRetryCount 2
     }
     if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $Hash) {
         throw "OBS SDK archive checksum mismatch: $path. Remove the invalid download and retry."
