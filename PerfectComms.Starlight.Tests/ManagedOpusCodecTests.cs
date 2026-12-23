@@ -269,6 +269,38 @@ public sealed class ManagedOpusCodecTests
         Assert.True(afterGate.AsSpan(0, afterGateLength).SequenceEqual(afterSilence.AsSpan(0, afterSilenceLength)));
     }
 
+    [Fact]
+    public void QuietWordEndingsSurviveTheGateButNotAMicrophoneReset()
+    {
+        using var gated = new ManagedOpusEncoder();
+        using var reference = new ManagedOpusEncoder();
+        gated.Configure(0.1f, 0.02f, 0.05f);
+        reference.Configure(0.1f, 0.02f, 0f);
+        var samples = new float[ManagedOpusEncoder.FrameSamples];
+        var actual = new byte[ManagedOpusEncoder.MaxPacketBytes];
+        var expected = new byte[actual.Length];
+        for (int i = 0; i <= 6; i++)
+        {
+            FillSignal(samples, i * samples.Length, 223f, i == 0 ? 0.2f : 0.01f);
+            int size = gated.Encode(samples, actual, out float peak, out bool speaking);
+            Assert.Equal(i == 0, speaking);
+            Assert.InRange(peak, 0f, 0.021f);
+            if (i == 6) Array.Clear(samples);
+            int length = reference.Encode(samples, expected, out _, out _);
+            Assert.True(actual.AsSpan(0, size).SequenceEqual(expected.AsSpan(0, length)));
+        }
+
+        FillSignal(samples, 0, 223f, 0.2f);
+        gated.Encode(samples, actual, out _, out _);
+        gated.Reset();
+        reference.Reset();
+        FillSignal(samples, 0, 223f, 0.01f);
+        int resetSize = gated.Encode(samples, actual, out _, out _);
+        Array.Clear(samples);
+        int silentSize = reference.Encode(samples, expected, out _, out _);
+        Assert.True(actual.AsSpan(0, resetSize).SequenceEqual(expected.AsSpan(0, silentSize)));
+    }
+
     private static void FillSignal(Span<float> samples, int sampleOffset, float frequency, float amplitude)
     {
         for (int i = 0; i < samples.Length; i++)

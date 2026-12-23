@@ -32,6 +32,8 @@ Microphone audio goes directly to other players over WebRTC. If a direct connect
 
 Audio is not stored during ordinary voice use. Packets can carry up to 100 ms of earlier speech to repair short packet loss; that history resets when your mic stops or starts and before a newly allowed player is added.
 
+On Android, Push to Talk can keep the microphone open after the first press. Input between presses is discarded on your device, not sent. Deafening, leaving voice, or putting the app in the background stops capture.
+
 On Android, the microphone test in settings pauses transmission and keeps up to three seconds of audio in memory. It plays the clip once on your device, clearing the audio as it plays or when you cancel. The test never sends the clip to other players or saves it to disk. The first-run meter does not make a playback clip.
 
 ## Voice lobby directory

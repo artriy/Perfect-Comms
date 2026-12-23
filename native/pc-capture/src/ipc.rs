@@ -2,10 +2,7 @@ use crate::audio::{
     monotonic_ns, now_ns, peak, plan_hfp_audio_route, spawn_cubeb_capture, spawn_cubeb_playback,
     AecTiming, HfpRoutePlan, MicrophoneMonitorState, PlaybackProgress, ToneSource,
 };
-use crate::codec::{
-    decode_with_media_gap_report, EncodedPacketBuffer, EncodedRtpPacket, OpusCodec,
-    MAX_CONCEAL_FRAMES,
-};
+use crate::codec::{EncodedPacketBuffer, EncodedRtpPacket, OpusCodec, MAX_CONCEAL_FRAMES};
 use crate::diagnostics::{
     media_state_json, send_media_state, CaptureDiagnostics, MediaDiagnostics, MediaStateEvent,
     StreamDescriptor,
@@ -3243,9 +3240,6 @@ fn run_authenticated_session(
                         }
                         continue;
                     };
-                    drain_counters
-                        .decode_packets
-                        .fetch_add(1, Ordering::Relaxed);
                     if packet.reset_decoder {
                         if let Err(error) = reset_decoded_peer_timeline(
                             &mut decoders,
@@ -3273,34 +3267,28 @@ fn run_authenticated_session(
                         }
                     }
                     let last = last_seq.get(&peer).copied();
-                    let (frames, advance, report) = {
-                        let codec = decoders.get_mut(&peer).unwrap();
-                        decode_with_media_gap_report(
-                            codec,
-                            last,
-                            packet.sequence,
-                            packet.media_gap_before,
-                            &packet.payload,
-                        )
-                    };
-                    if let Some(buffer) = encoded.get(&peer) {
-                        buffer.record_decode(report);
-                    }
-                    if frames.is_empty() {
+                    let batch = encoded.get_mut(&peer).unwrap().decode_playout(
+                        decoders.get_mut(&peer).unwrap(),
+                        last,
+                        &packet,
+                        now,
+                    );
+                    drain_counters
+                        .decode_packets
+                        .fetch_add(batch.packets, Ordering::Relaxed);
+                    if batch.frames.is_empty() {
                         drain_counters.decode_empty.fetch_add(1, Ordering::Relaxed);
                     } else {
                         drain_counters
                             .decode_frames
-                            .fetch_add(frames.len() as u64, Ordering::Relaxed);
+                            .fetch_add(batch.frames.len() as u64, Ordering::Relaxed);
                     }
-                    let recovered_frames =
-                        report.dred_frames + report.fec_frames + report.plc_frames;
-                    for f in &frames {
+                    for f in &batch.frames {
                         peer_levels.observe(&peer, peak(f));
                     }
-                    jitter.push_batch(&peer, frames, recovered_frames);
-                    if advance {
-                        last_seq.insert(peer.clone(), packet.sequence);
+                    jitter.push_batch(&peer, batch.frames, batch.recovered_frames);
+                    if let Some(sequence) = batch.last_sequence {
+                        last_seq.insert(peer.clone(), sequence);
                     }
                     if keep_scanning {
                         encoded_scan.push(peer);

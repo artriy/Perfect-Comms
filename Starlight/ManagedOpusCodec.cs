@@ -18,6 +18,7 @@ public sealed class ManagedOpusEncoder : IDisposable
     private float _inputGain = 1f;
     private float _vadThreshold = 0.015f;
     private float _noiseGateThreshold = 0.005f;
+    private int _gateHoldFrames;
     private bool _disposed;
 
     public ManagedOpusEncoder() : this(64_000) { }
@@ -61,6 +62,7 @@ public sealed class ManagedOpusEncoder : IDisposable
 
         _inputGain = Math.Clamp(gain, 0f, MaxInputGain);
         _vadThreshold = vadThreshold;
+        if (_noiseGateThreshold != noiseGateThreshold) _gateHoldFrames = 0;
         _noiseGateThreshold = noiseGateThreshold;
     }
 
@@ -81,7 +83,7 @@ public sealed class ManagedOpusEncoder : IDisposable
             throw new ArgumentException($"Output must hold at least {MaxPacketBytes} bytes.", nameof(output));
         }
 
-        peak = 0f;
+        float inputPeak = 0f;
         for (int i = 0; i < FrameSamples; i++)
         {
             float sample = samples[i];
@@ -90,21 +92,20 @@ public sealed class ManagedOpusEncoder : IDisposable
                 sample = 0f;
             }
 
-            float amplified = sample * _inputGain;
-            float limited = SoftLimitCaptureSample(amplified);
-
-            _pcm[i] = limited;
-            float magnitude = MathF.Abs(limited);
-            if (magnitude > peak)
-            {
-                peak = magnitude;
-            }
+            inputPeak = MathF.Max(inputPeak, MathF.Abs(sample));
+            _pcm[i] = SoftLimitCaptureSample(sample * _inputGain);
         }
 
-        speaking = peak > 0f && peak >= _vadThreshold;
-        if (peak < _noiseGateThreshold)
+        peak = SoftLimitCaptureSample(inputPeak * _inputGain);
+        speaking = peak > 0f && inputPeak >= _vadThreshold;
+        if (inputPeak >= _noiseGateThreshold)
+            _gateHoldFrames = 5;
+        else if (_gateHoldFrames > 0)
+            _gateHoldFrames--;
+        else
         {
             _pcm.AsSpan().Clear();
+            speaking = false;
         }
 
         return _encoder.Encode(_pcm, FrameSamples, output, MaxPacketBytes);
@@ -133,6 +134,7 @@ public sealed class ManagedOpusEncoder : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         _pcm.AsSpan().Clear();
+        _gateHoldFrames = 0;
         _encoder.ResetState();
     }
 

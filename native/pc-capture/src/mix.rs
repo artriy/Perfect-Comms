@@ -1081,10 +1081,6 @@ impl PeerJitter {
         self.push_at(peer, frame, Instant::now());
     }
 
-    /// Enqueues one decoder drain atomically from the playout layer's point of view.  `recovered`
-    /// is the number of leading DRED/FEC/PLC frames; the final frame is normally the live RTP
-    /// packet.  Recording exact recovered sample debt lets playout catch up only the time that was
-    /// reconstructed, rather than treating ordinary encoded jitter-buffer depth as stale audio.
     pub fn push_batch(&mut self, peer: &str, frames: Vec<Vec<f32>>, recovered: usize) {
         self.push_batch_at(peer, frames, recovered, Instant::now());
     }
@@ -1094,7 +1090,7 @@ impl PeerJitter {
             return;
         }
         let recovered = recovered.min(frames.len());
-        let recovered_samples = frames.iter().take(recovered).map(Vec::len).sum::<usize>();
+        let excess_samples = frames.iter().skip(1).map(Vec::len).sum::<usize>();
 
         // Every decoded frame in one drain has the same network arrival.  Reusing one timestamp
         // keeps the arrival estimator from mistaking FEC/PLC frames for a zero-millisecond burst.
@@ -1102,22 +1098,19 @@ impl PeerJitter {
             self.push_at_with_concealment(peer, frame, now, index < recovered);
         }
 
-        if recovered_samples > 0 {
+        if recovered > 0 {
             self.metrics
                 .recovery_batches
                 .fetch_add(1, Ordering::Relaxed);
             self.metrics
                 .recovery_frames
                 .fetch_add(recovered as u64, Ordering::Relaxed);
-
-            // Credit debt only after format/talkspurt resets and hard-cap eviction have settled.
-            // Never credit more than the retained excess above one live playout frame, otherwise
-            // a dropped/empty current decode could leave stale debt after the queue drains.
+        }
+        if excess_samples > 0 {
             if let Some(q) = self.peers.get_mut(peer) {
                 let retained_excess = q.available_samples().saturating_sub(q.frame_samples);
-                let credit_capacity = retained_excess.saturating_sub(q.recovery_debt_samples);
-                let credited = recovered_samples.min(credit_capacity);
-                q.recovery_debt_samples = q.recovery_debt_samples.saturating_add(credited);
+                q.recovery_debt_samples =
+                    retained_excess.min(q.recovery_debt_samples + excess_samples);
             }
         }
     }
@@ -1681,6 +1674,25 @@ mod tests {
                 < 0.03,
             "resume from silence introduced a click"
         );
+    }
+
+    #[test]
+    fn surplus_speech_catches_up_without_marking_it_as_concealed() {
+        let mut jb = PeerJitter::with_staging_limits(1, 8);
+        jb.push_batch("a", vec![vec![0.2; FRAME_SIZE], vec![0.4; FRAME_SIZE]], 0);
+        for i in 0..JITTER_CATCHUP_MAX_RATE_DIVISOR {
+            if i > 0 {
+                jb.push("a", vec![0.4; FRAME_SIZE]);
+            }
+            let round = jb.playout_round();
+            assert_eq!(round.len(), 1);
+            assert!(!round[0].2);
+            assert_eq!(round[0].1.len(), FRAME_SIZE);
+            assert!(round[0].1.iter().all(|s| (0.19..=0.41).contains(s)));
+        }
+        assert_eq!(jb.depth_samples_for("a"), Some(0));
+        assert_eq!(jb.metrics_snapshot().recovery_frames, 0);
+        assert_eq!(jb.metrics_snapshot().catchup_samples, FRAME_SIZE as u64);
     }
 
     #[test]

@@ -27,7 +27,7 @@ internal struct AndroidSendClock
 
     internal void Sent(long now, int remainingFrames)
     {
-        if (remainingFrames >= 2) _next = now + Frame * 3 / 4;
+        if (remainingFrames > 0) _next = now + Frame * 3 / 4;
         else _next = now - _next > Frame / 4 ? now + Frame : _next + Frame;
     }
 }
@@ -1122,7 +1122,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
 
     public void SetMicrophonePolicy(bool mute, bool keepCaptureWarm)
     {
-#if !WINDOWS
+#if !WINDOWS && !STARLIGHT
         keepCaptureWarm = false;
 #endif
         mute |= _privateRadioScopePending;
@@ -1162,6 +1162,21 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
                 _loopBack);
             routeSynthetic = _captureOptions.SyntheticMicToneEnabled;
             Interlocked.Increment(ref _audioRouteRevision);
+        }
+#elif STARLIGHT
+        if (_mute == mute && _keepCaptureWarm == keepCaptureWarm) return;
+        bool reuseCapture = !_loopBack && !_applicationPaused && (!mute || keepCaptureWarm) &&
+            _androidMicrophone?.CaptureRequested == true;
+        lock (_captureFrameSync)
+        {
+            if (reuseCapture && _mute != mute)
+            {
+                _captureEpoch++;
+                DiscardQueuedCapture();
+                _mobileVoice?.SetMicActive(!mute && _microphoneReady);
+            }
+            _keepCaptureWarm = keepCaptureWarm;
+            _mute = mute;
         }
 #else
         if (_mute == mute && _keepCaptureWarm == keepCaptureWarm) return;
@@ -1227,10 +1242,14 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
                 ScheduleVoiceRecovery("unmuted", immediate: true);
         }
 #elif ANDROID
+#if STARLIGHT
+        if (!_loopBack && !reuseCapture)
+#else
         if (!_loopBack)
+#endif
         {
             if (mute) StopAndroidMicrophone("muted");
-            else StartAndroidMicrophone("unmuted");
+            else if (_microphoneRequested) StartAndroidMicrophone("unmuted");
         }
 #endif
         VoiceDiagnostics.Log(
@@ -1439,6 +1458,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         {
             if (_loopBack) SetLoopBack(false, false, 1f);
             else if (CanTransmit && _microphoneRequested) StartAndroidMicrophone("capture-options");
+            else if (_androidMicrophone != null) StopAndroidMicrophone("capture-options");
         }
 #endif
         VoiceDiagnostics.Log("voice.capture-options",
@@ -1627,6 +1647,11 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         if (_loopBack)
         {
             if (restartSidecar) SetLoopBack(false, false, 1f);
+            return;
+        }
+        if (!restartSidecar && _androidMicrophone?.CaptureRequested == true)
+        {
+            _mobileVoice?.SetInput(_micVolume, _vadThreshold, _noiseGateThreshold);
             return;
         }
         if (Mute)
@@ -4507,8 +4532,11 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
             else if (test.WaitingForCaptureStop && androidMicrophone != null)
                 StopAndroidMicrophone("microphone-test-replay");
         }
-        else if (routeChanged && CanTransmit && _microphoneRequested)
-            StartAndroidMicrophone("route-changed");
+        else if (routeChanged)
+        {
+            if (CanTransmit && _microphoneRequested) StartAndroidMicrophone("route-changed");
+            else StopAndroidMicrophone("route-changed");
+        }
 #elif WINDOWS
         _androidMicrophone?.Tick();
         RefreshVoiceRecoveryBudgetAfterStableUptime();

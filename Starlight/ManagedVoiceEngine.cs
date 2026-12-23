@@ -17,7 +17,7 @@ public sealed class ManagedVoiceEngine : IDisposable
     private const int FrameSamples = ManagedOpusEncoder.FrameSamples;
     private const int StereoFrameSamples = FrameSamples * 2;
     private const int PlaybackCapacitySamples = StereoFrameSamples * 16;
-    private const int PlaybackPrimeSamples = StereoFrameSamples * 4;
+    internal const int PlaybackPrimeSamples = StereoFrameSamples * 5;
     private const int PlaybackMaximumLatencySamples = StereoFrameSamples * 8;
     private const int MaximumPeers = 32;
     private const int MaximumConcealFrames = 5;
@@ -759,7 +759,10 @@ public sealed class ManagedVoiceEngine : IDisposable
             else
             {
                 Interlocked.Increment(ref _playbackPumpLateCycles);
-                next = Stopwatch.GetTimestamp();
+                long current = Stopwatch.GetTimestamp();
+                next = PlaybackDepthSamples < PlaybackPrimeSamples
+                    ? Math.Max(next, current - 2 * interval)
+                    : current;
             }
         }
     }
@@ -789,7 +792,7 @@ public sealed class ManagedVoiceEngine : IDisposable
                     {
                         case RtpJitterDecisionKind.Packet:
                             context.ConcealmentFrames = 0;
-                            decoded = context.Decoder.Decode(context.PacketScratch.AsSpan(0, decision.PayloadLength), context.DecodedSamples);
+                            decoded = context.DecodePacket(now, decision.PayloadLength);
                             measurementEligible = true;
                             break;
                         case RtpJitterDecisionKind.Fec:
@@ -811,8 +814,14 @@ public sealed class ManagedVoiceEngine : IDisposable
                         case RtpJitterDecisionKind.Discontinuity:
                             context.ResetDecoder();
                             continue;
-                        default: continue;
+                        default:
+                            if (context.PendingSamples == 0) continue;
+                            decoded = 0;
+                            measurementEligible = false;
+                            break;
                     }
+                    if (context.PendingSamples != 0)
+                        decoded = context.RenderPending(decoded);
                 }
                 catch { context.ResetMedia(); continue; }
                 _decodedFrames.Add(new DecodedPeerFrame(context.Peer.PeerId, context.DecodedSamples, decoded, measurementEligible));
@@ -1033,6 +1042,8 @@ public sealed class ManagedVoiceEngine : IDisposable
         public readonly RtpIngressRing Ingress = new(64, ManagedOpusEncoder.MaxPacketBytes);
         public readonly byte[] PacketScratch = new byte[ManagedOpusEncoder.MaxPacketBytes];
         public readonly float[] DecodedSamples = new float[FrameSamples];
+        private readonly float[] _pending = new float[FrameSamples * 2];
+        public int PendingSamples { get; private set; }
         public int ConcealmentFrames;
         private int _resetMediaRequested;
         public int SourceEpoch;
@@ -1095,10 +1106,68 @@ public sealed class ManagedVoiceEngine : IDisposable
                 Jitter.Push(sequence, timestamp, PacketScratch.AsSpan(0, length), arrival);
         }
         public void RequestMediaReset() => Volatile.Write(ref _resetMediaRequested, 1);
+        public int DecodePacket(long now, int length)
+        {
+            int decoded = Decoder.Decode(PacketScratch.AsSpan(0, length), DecodedSamples);
+            if (decoded != FrameSamples || PendingSamples != 0 || !Jitter.HasSustainedSurplus()) return decoded;
+            DecodedSamples.CopyTo(_pending, 0);
+            PendingSamples = decoded;
+            var next = Jitter.GetDecision(now, PacketScratch);
+            return Decoder.Decode(PacketScratch.AsSpan(0, next.PayloadLength), DecodedSamples);
+        }
+
+        public int RenderPending(int decoded)
+        {
+            DecodedSamples.AsSpan(0, decoded).CopyTo(_pending.AsSpan(PendingSamples));
+            int available = PendingSamples + decoded;
+            if (available <= FrameSamples)
+            {
+                _pending.AsSpan(0, available).CopyTo(DecodedSamples);
+                int fade = Math.Min(48, available);
+                for (int i = 0; i < fade; i++)
+                    DecodedSamples[available - 1 - i] *= i / (float)fade;
+                DecodedSamples.AsSpan(available).Clear();
+                PendingSamples = 0;
+                return available;
+            }
+
+            int extra = Math.Min(FrameSamples / 15, available - FrameSamples);
+            const int overlap = FrameSamples / 12;
+            int cut = FrameSamples / 4;
+            float best = float.MaxValue;
+            for (int start = cut; start <= FrameSamples * 3 / 4 - overlap; start += 8)
+            {
+                float error = 0f;
+                for (int i = start; i < start + overlap; i += 2)
+                {
+                    float delta = _pending[i] - _pending[i + extra];
+                    error += delta * delta;
+                }
+                if (error >= best) continue;
+                best = error;
+                cut = start;
+            }
+            _pending.AsSpan(0, cut).CopyTo(DecodedSamples);
+            for (int i = 0; i < overlap; i++)
+            {
+                float t = i / (float)(overlap - 1);
+                float weight = t * t * (3f - 2f * t);
+                float sample = _pending[cut + i];
+                DecodedSamples[cut + i] = sample + weight * (_pending[cut + extra + i] - sample);
+            }
+            int tail = cut + overlap;
+            _pending.AsSpan(tail + extra, FrameSamples - tail).CopyTo(DecodedSamples.AsSpan(tail));
+            PendingSamples = available - FrameSamples - extra;
+            _pending.AsSpan(FrameSamples + extra, PendingSamples).CopyTo(_pending);
+            return FrameSamples;
+        }
+
         public void ResetDecoder()
         {
             Decoder.Reset();
             DecodedSamples.AsSpan().Clear();
+            _pending.AsSpan().Clear();
+            PendingSamples = 0;
             ConcealmentFrames = 0;
         }
         public void ResetMedia()

@@ -288,7 +288,7 @@ public sealed class ManagedVoiceEngineTests
     public void ShortCallbackStretchesOnlyAvailableStereoAndCountsTheRemainingSilence()
     {
         using var engine = new ManagedVoiceEngine();
-        var initial = new float[ManagedOpusEncoder.FrameSamples * 8];
+        var initial = new float[ManagedVoiceEngine.PlaybackPrimeSamples];
         engine.QueuePlaybackForTest(initial);
         engine.ReadPlayback(initial, initial.Length);
         var voice = new float[ManagedOpusEncoder.FrameSamples * 2];
@@ -320,7 +320,7 @@ public sealed class ManagedVoiceEngineTests
     public void PlaybackResumesOnFirstFrameAfterUnderrun()
     {
         using var engine = new ManagedVoiceEngine();
-        var frames = new float[ManagedOpusEncoder.FrameSamples * 8];
+        var frames = new float[ManagedVoiceEngine.PlaybackPrimeSamples];
         engine.QueuePlaybackForTest(frames);
         engine.ReadPlayback(frames, frames.Length);
         engine.ReadPlayback(frames, frames.Length);
@@ -356,9 +356,10 @@ public sealed class ManagedVoiceEngineTests
         Assert.Equal(0, engine.PlaybackDepthSamples);
         Assert.False(engine.IngestOpusForTest("peer", 1, 1, 4, 3840, packet));
         engine.ConfigureGameState(false, 1f, [audible]);
-        for (int i = 0; i < 4; i++) engine.PumpPlaybackFrameForTest();
+        var output = new float[ManagedVoiceEngine.PlaybackPrimeSamples];
+        for (int i = 0; i < output.Length; i += ManagedOpusEncoder.FrameSamples * 2)
+            engine.PumpPlaybackFrameForTest();
         Assert.Equal(0f, engine.PeerDecodedPeakForTest("peer"));
-        var output = new float[ManagedOpusEncoder.FrameSamples * 8];
         Assert.Equal(output.Length, engine.PlaybackDepthSamples);
         engine.ReadPlayback(output, output.Length);
         Assert.Equal(0d, Energy(output));
@@ -389,8 +390,9 @@ public sealed class ManagedVoiceEngineTests
         engine.PumpPlaybackFrameForTest();
         engine.BeforeMixerWorkForTest = null;
         Assert.Equal(0, engine.PlaybackDepthSamples);
-        for (int i = 0; i < 4; i++) engine.PumpPlaybackFrameForTest();
-        var output = new float[ManagedOpusEncoder.FrameSamples * 8];
+        var output = new float[ManagedVoiceEngine.PlaybackPrimeSamples];
+        for (int i = 0; i < output.Length; i += ManagedOpusEncoder.FrameSamples * 2)
+            engine.PumpPlaybackFrameForTest();
         Assert.Equal(output.Length, engine.PlaybackDepthSamples);
         engine.ReadPlayback(output, output.Length);
         Assert.Equal(0d, Energy(output));
@@ -468,7 +470,8 @@ public sealed class ManagedVoiceEngineTests
         Assert.Equal(stereoFrameSamples * 16, engine.PlaybackDepthSamples);
         Assert.Equal((long)stereoFrameSamples, engine.PlaybackDroppedSamples);
         var playback = new float[stereoFrameSamples];
-        for (int frame = 14; frame <= 17; frame++)
+        int retained = ManagedVoiceEngine.PlaybackPrimeSamples / stereoFrameSamples;
+        for (int frame = 18 - retained; frame <= 17; frame++)
         {
             engine.ReadPlayback(playback, playback.Length);
             for (int sample = 0; sample < ManagedOpusEncoder.FrameSamples; sample++)
@@ -477,7 +480,7 @@ public sealed class ManagedVoiceEngineTests
                 Assert.Equal((float)-frame, playback[sample * 2 + 1]);
             }
         }
-        Assert.Equal((long)stereoFrameSamples * 12, engine.PlaybackSkippedSamples);
+        Assert.Equal((long)stereoFrameSamples * (16 - retained), engine.PlaybackSkippedSamples);
     }
 
     [Fact]
@@ -553,6 +556,43 @@ public sealed class ManagedVoiceEngineTests
     }
 
     [Fact]
+    public void BackloggedSpeechCatchesUpWithoutDroppingWordsOrSurvivingDeafen()
+    {
+        using var engine = new ManagedVoiceEngine();
+        using var encoder = new ManagedOpusEncoder();
+        engine.AddPeerForTest("peer");
+        var route = new ManagedPeerRoute("peer", 1f, 0f, 0, false);
+        engine.ConfigureGameState(false, 1f, [route]);
+        var samples = new float[ManagedOpusEncoder.FrameSamples];
+        var encoded = new byte[ManagedOpusEncoder.MaxPacketBytes];
+        var output = new float[samples.Length * 2];
+        var paths = new List<ManagedPeerNetworkStats>();
+        for (ushort i = 0; i < 46; i++)
+        {
+            FillSignal(samples, i * samples.Length, 223f, 0.25f);
+            int size = encoder.Encode(samples, encoded, out _, out _);
+            Assert.True(engine.IngestOpusForTest("peer", 1, 1, i, i * 960u, encoded[..size]));
+            if (i < 11) continue;
+            engine.PumpPlaybackFrameForTest();
+            if (i < 15) continue;
+            engine.ReadPlayback(output, output.Length);
+            Assert.True(Energy(output) > 0.01d);
+        }
+        engine.ReadNetworkStats(paths);
+        var peer = Assert.Single(paths);
+        Assert.InRange(peer.Depth, 1, 9);
+        Assert.Equal(0, peer.Dropped + peer.Lost + peer.Late);
+        Assert.Equal(0, engine.PlaybackUnderruns + engine.PlaybackSkippedSamples);
+
+        engine.ConfigureGameState(true, 1f, []);
+        engine.ConfigureGameState(false, 1f, [route]);
+        for (int i = 0; i < ManagedVoiceEngine.PlaybackPrimeSamples; i += output.Length)
+            engine.PumpPlaybackFrameForTest();
+        engine.ReadPlayback(output, output.Length);
+        Assert.Equal(0d, Energy(output));
+    }
+
+    [Fact]
     public void DiscontinuityPacketRendersInTheSamePlaybackPump()
     {
         using var engine = new ManagedVoiceEngine();
@@ -597,7 +637,7 @@ public sealed class ManagedVoiceEngineTests
 
         int stereoFrameSamples = ManagedOpusEncoder.FrameSamples * 2;
         Assert.Equal(stereoFrameSamples, engine.PlaybackDepthSamples);
-        engine.QueuePlaybackForTest(new float[stereoFrameSamples * 3]);
+        engine.QueuePlaybackForTest(new float[ManagedVoiceEngine.PlaybackPrimeSamples - stereoFrameSamples]);
         var playback = new float[stereoFrameSamples];
         engine.ReadPlayback(playback, playback.Length);
         Assert.True(Energy(playback) > 0.001d);

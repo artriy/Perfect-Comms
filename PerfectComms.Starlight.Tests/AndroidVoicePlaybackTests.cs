@@ -101,7 +101,7 @@ public sealed class AndroidVoicePlaybackTests
     {
         using var engine = new ManagedVoiceEngine();
         var playback = new AndroidVoicePlayback(new AndroidMicrophoneMonitor(), engine.ReadPlayback, () => engine.PlaybackVersion);
-        var prime = new float[4 * 1920];
+        var prime = new float[ManagedVoiceEngine.PlaybackPrimeSamples];
         engine.QueuePlaybackForTest(prime);
         engine.ReadPlayback(prime, prime.Length);
         const int frames = 4096;
@@ -161,6 +161,22 @@ public sealed class AndroidVoicePlaybackTests
     }
 
     [Fact]
+    public void ASecondQueuedFrameDoesNotLeaveTheSenderOneFrameBehind()
+    {
+        var clock = new AndroidSendClock();
+        long frame = System.Diagnostics.Stopwatch.Frequency / 50;
+        long now = 3 * frame;
+        clock.Sent(now, 1);
+        for (int i = 0; i < 4; i++)
+        {
+            now += frame * 3 / 4;
+            Assert.Equal(0, clock.WaitMilliseconds(now));
+            clock.Sent(now, i < 3 ? 1 : 0);
+        }
+        Assert.Equal(20, clock.WaitMilliseconds(now));
+    }
+
+    [Fact]
     public void SenderDoesNotAccumulateClockDriftOrSendExpiredFrames()
     {
         var clock = new AndroidSendClock();
@@ -186,7 +202,7 @@ public sealed class AndroidVoicePlaybackTests
     {
         using var engine = new ManagedVoiceEngine();
         var playback = new AndroidVoicePlayback(new AndroidMicrophoneMonitor(), engine.ReadPlayback, () => engine.PlaybackVersion);
-        var voice = Enumerable.Repeat(0.5f, 1920 * 4).ToArray();
+        var voice = Enumerable.Repeat(0.5f, ManagedVoiceEngine.PlaybackPrimeSamples).ToArray();
         var output = new float[512 * channels];
         engine.QueuePlaybackForTest(voice);
         playback.Render(output, channels, rate);
@@ -209,7 +225,7 @@ public sealed class AndroidVoicePlaybackTests
     public void DeafeningAfterReadDiscardsTheInFlightBlockAndItsHistory(int rate)
     {
         using var engine = new ManagedVoiceEngine();
-        engine.QueuePlaybackForTest(Enumerable.Repeat(0.5f, 1920 * 4).ToArray());
+        engine.QueuePlaybackForTest(Enumerable.Repeat(0.5f, ManagedVoiceEngine.PlaybackPrimeSamples).ToArray());
         void ReadAndDeafen(float[] samples, int count, int samplesLeft, bool firstBlock)
         {
             engine.ReadPlayback(samples, count, samplesLeft, firstBlock);
@@ -233,13 +249,13 @@ public sealed class AndroidVoicePlaybackTests
         engine.ConfigureGameState(false, 1f, [audible]);
         var playback = new AndroidVoicePlayback(new AndroidMicrophoneMonitor(), engine.ReadPlayback, () => engine.PlaybackVersion);
         var output = new float[1024];
-        engine.QueuePlaybackForTest(Enumerable.Repeat(0.5f, 1920 * 4).ToArray());
+        engine.QueuePlaybackForTest(Enumerable.Repeat(0.5f, ManagedVoiceEngine.PlaybackPrimeSamples).ToArray());
         playback.Render(output, 2, 96000);
         Assert.Equal(0.5f, output[^1]);
 
         engine.ConfigureGameState(false, 1f, []);
         engine.ConfigureGameState(false, 1f, [audible]);
-        engine.QueuePlaybackForTest(Enumerable.Repeat(-0.5f, 1920 * 4).ToArray());
+        engine.QueuePlaybackForTest(Enumerable.Repeat(-0.5f, ManagedVoiceEngine.PlaybackPrimeSamples).ToArray());
         playback.Render(output, 2, 96000);
         Assert.All(output, sample => Assert.True(sample <= 0f));
         Assert.Equal(-0.5f, output[^1]);
@@ -300,7 +316,7 @@ public sealed class AndroidVoicePlaybackTests
     public void SwitchingToMonoCombinesBothChannelsAndReturnsToStereoWithoutStaleAudio()
     {
         using var engine = new ManagedVoiceEngine();
-        var voice = new float[1920 * 4];
+        var voice = new float[ManagedVoiceEngine.PlaybackPrimeSamples];
         for (int i = 0; i < voice.Length; i += 2)
         {
             voice[i] = 0.6f;

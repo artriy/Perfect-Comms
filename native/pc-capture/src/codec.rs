@@ -18,7 +18,7 @@ pub const RTP_FRAME_TICKS: u32 = 960;
 /// large enough to absorb a severe burst/reorder event without allowing the normal latency target
 /// to grow beyond 300 ms.
 pub const ENCODED_PACKET_CAPACITY: usize = 64;
-pub const MIN_PLAYOUT_FRAMES: usize = 2;
+pub const MIN_PLAYOUT_FRAMES: usize = 3;
 pub const MAX_PLAYOUT_FRAMES: usize = 15;
 
 const TALKSPURT_RESET: Duration = Duration::from_millis(300);
@@ -391,6 +391,13 @@ pub struct ReadyEncodedPacket {
     pub media_gap_before: usize,
 }
 
+pub(crate) struct PlayoutBatch {
+    pub frames: Vec<Vec<f32>>,
+    pub recovered_frames: usize,
+    pub last_sequence: Option<u16>,
+    pub packets: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PacketInsertOutcome {
     Accepted,
@@ -424,6 +431,7 @@ pub struct EncodedPacketBuffer {
     /// Cushion already acquired without interrupting an active talkspurt.
     playout_target_frames: usize,
     stable_packets: usize,
+    surplus_rounds: usize,
     primed: bool,
     /// Once a packet has been emitted, `expected_extended` is the authoritative media timeline
     /// even while an underrun is re-priming. Initial priming alone may still move it backward to
@@ -449,6 +457,7 @@ impl EncodedPacketBuffer {
             target_frames: MIN_PLAYOUT_FRAMES,
             playout_target_frames: MIN_PLAYOUT_FRAMES,
             stable_packets: 0,
+            surplus_rounds: 0,
             primed: false,
             timeline_started: false,
             missing_since: None,
@@ -501,6 +510,7 @@ impl EncodedPacketBuffer {
             self.target_frames -= 1;
         }
         self.stable_packets = 0;
+        self.surplus_rounds = 0;
         self.primed = false;
         self.timeline_started = false;
         self.playout_target_frames = self.target_frames;
@@ -528,6 +538,7 @@ impl EncodedPacketBuffer {
             .first_key_value()
             .map(|(sequence, _)| *sequence);
         self.last_emitted_timestamp = None;
+        self.surplus_rounds = 0;
         self.primed = false;
         self.timeline_started = true;
         self.playout_target_frames = keep;
@@ -547,57 +558,6 @@ impl EncodedPacketBuffer {
         let dropped = self.fast_forward_to_fresh_tail(self.target_frames);
         self.metrics
             .encoded_overflow_drops
-            .fetch_add(dropped as u64, Ordering::Relaxed);
-    }
-
-    /// Initial ingress can outrun the playout task before the decoder has consumed anything.
-    /// One frame beyond the acquired target is the frame due for the current playout turn, not
-    /// scheduler debt. If a normally contiguous backlog grows beyond that allowance, start from
-    /// its freshest acquired target-sized tail instead of playing stale audio.
-    fn shed_startup_debt(&mut self) {
-        if self.timeline_started || self.packets.len() <= self.target_frames.saturating_add(1) {
-            return;
-        }
-
-        let normally_spaced = {
-            let mut packets = self.packets.values();
-            let Some(mut previous) = packets.next() else {
-                return;
-            };
-            packets.all(|packet| {
-                let contiguous = packet.sequence == previous.sequence.wrapping_add(1)
-                    && packet.timestamp.wrapping_sub(previous.timestamp) == RTP_FRAME_TICKS;
-                previous = packet;
-                contiguous
-            })
-        };
-        if !normally_spaced {
-            return;
-        }
-
-        let dropped = self.packets.len() - self.target_frames;
-        for _ in 0..dropped {
-            self.packets.pop_first();
-        }
-        self.expected_extended = self
-            .packets
-            .first_key_value()
-            .map(|(sequence, _)| *sequence);
-        self.metrics
-            .latency_catchup_drops
-            .fetch_add(dropped as u64, Ordering::Relaxed);
-    }
-
-    /// Once playout has started, any queue depth beyond the learned jitter target is scheduler
-    /// debt, not useful network cushion. One packet arriving and one packet playing per cycle
-    /// cannot remove that debt, so discard the stale prefix and restart from a target-sized tail.
-    fn shed_playout_debt(&mut self) {
-        if !self.timeline_started || self.packets.len() <= self.target_frames {
-            return;
-        }
-        let dropped = self.fast_forward_to_fresh_tail(self.target_frames);
-        self.metrics
-            .latency_catchup_drops
             .fetch_add(dropped as u64, Ordering::Relaxed);
     }
 
@@ -622,8 +582,6 @@ impl EncodedPacketBuffer {
         self.last_arrival = Some(arrival);
         self.highest_timestamp = Some(timestamp);
 
-        // Four jitter deviations is conservative enough for bursty Wi-Fi. It is based on packet
-        // arrival variance, never ICE RTT, so a stable 300 ms path remains at the 40 ms minimum.
         let jitter_frames = ((self.jitter_ms * 4.0) / 20.0).ceil() as usize;
         let desired = MIN_PLAYOUT_FRAMES
             .saturating_add(jitter_frames)
@@ -762,6 +720,7 @@ impl EncodedPacketBuffer {
 
     pub fn pop_ready(&mut self, now: Instant) -> Option<ReadyEncodedPacket> {
         if self.packets.is_empty() {
+            self.surplus_rounds = 0;
             if self.primed {
                 self.primed = false;
                 self.metrics.underruns.fetch_add(1, Ordering::Relaxed);
@@ -771,10 +730,29 @@ impl EncodedPacketBuffer {
             return None;
         }
 
-        self.shed_startup_debt();
-        self.shed_playout_debt();
+        if self.packets.len() > MAX_PLAYOUT_FRAMES {
+            let dropped = self.fast_forward_to_fresh_tail(self.target_frames);
+            self.metrics
+                .latency_catchup_drops
+                .fetch_add(dropped as u64, Ordering::Relaxed);
+        }
         if !self.primed {
-            if self.packets.len() < self.target_frames {
+            let deadline = Duration::from_millis((self.target_frames - 1) as u64 * 20);
+            let continuing = self
+                .packets
+                .first_key_value()
+                .is_some_and(|(&seq, packet)| {
+                    Some(seq) == self.expected_extended
+                        && self.last_emitted_timestamp
+                            == Some(packet.timestamp.wrapping_sub(RTP_FRAME_TICKS))
+                });
+            if !continuing
+                && self.packets.len() < self.target_frames
+                && self
+                    .packets
+                    .values()
+                    .all(|p| now.saturating_duration_since(p.arrival) < deadline)
+            {
                 self.publish_gauge();
                 return None;
             }
@@ -874,6 +852,56 @@ impl EncodedPacketBuffer {
             sequence_gap_before,
             media_gap_before,
         })
+    }
+
+    pub(crate) fn decode_playout(
+        &mut self,
+        codec: &mut OpusCodec,
+        last: Option<u16>,
+        packet: &ReadyEncodedPacket,
+        now: Instant,
+    ) -> PlayoutBatch {
+        let (frames, advance, report) = decode_with_media_gap_report(
+            codec,
+            last,
+            packet.sequence,
+            packet.media_gap_before,
+            &packet.payload,
+        );
+        self.record_decode(report);
+        let mut batch = PlayoutBatch {
+            frames,
+            recovered_frames: report.dred_frames + report.fec_frames + report.plc_frames,
+            last_sequence: advance.then_some(packet.sequence),
+            packets: 1,
+        };
+        if self.packets.len() < self.target_frames
+            || packet.reset_decoder
+            || packet.media_gap_before != 0
+            || report.decoded_frames != 1
+        {
+            self.surplus_rounds = 0;
+            return batch;
+        }
+        self.surplus_rounds += 1;
+        if self.surplus_rounds < 10 {
+            return batch;
+        }
+        self.surplus_rounds = 0;
+        if self.packets.first_key_value().is_some_and(|(&seq, next)| {
+            seq == packet.extended_sequence + 1
+                && next.timestamp == packet.timestamp.wrapping_add(RTP_FRAME_TICKS)
+        }) {
+            let next = self.pop_ready(now).expect("contiguous primed packet");
+            let mut pcm = [0f32; FRAME_SIZE];
+            let samples = codec.decode(&next.payload, &mut pcm);
+            if samples > 0 {
+                batch.frames.push(pcm[..samples].to_vec());
+            }
+            batch.last_sequence = Some(next.sequence);
+            batch.packets += 1;
+        }
+        batch
     }
 
     pub fn record_decode(&self, report: ConcealmentReport) {
@@ -1361,14 +1389,14 @@ mod tests {
             assert_eq!(buffer.insert(second), PacketInsertOutcome::Accepted);
             assert_eq!(
                 buffer
-                    .pop_ready(start + Duration::from_millis(20))
-                    .expect("production minimum should prime the buffer")
+                    .pop_ready(start + Duration::from_millis(40))
+                    .expect("a short input should start by its deadline")
                     .sequence,
                 100
             );
             assert_eq!(
                 buffer
-                    .pop_ready(start + Duration::from_millis(40))
+                    .pop_ready(start + Duration::from_millis(60))
                     .expect("a primed buffer should drain its available tail")
                     .sequence,
                 101
@@ -1526,8 +1554,8 @@ mod tests {
         before_wrap.timestamp = 0;
         assert_eq!(buffer.insert(after_wrap), PacketInsertOutcome::Accepted);
         assert_eq!(buffer.insert(before_wrap), PacketInsertOutcome::Reordered);
-        let first = buffer.pop_ready(start + Duration::from_millis(5)).unwrap();
-        let second = buffer.pop_ready(start + Duration::from_millis(25)).unwrap();
+        let first = buffer.pop_ready(start + Duration::from_millis(40)).unwrap();
+        let second = buffer.pop_ready(start + Duration::from_millis(60)).unwrap();
         assert_eq!(first.sequence, u16::MAX);
         assert_eq!(first.extended_sequence, 65_535);
         assert_eq!(second.sequence, 0);
@@ -1599,27 +1627,28 @@ mod tests {
         let start = Instant::now();
         buffer.insert(rtp(0, start));
         buffer.insert(rtp(1, start + Duration::from_millis(20)));
+        buffer.insert(rtp(2, start + Duration::from_millis(40)));
         assert_eq!(
             buffer
-                .pop_ready(start + Duration::from_millis(20))
+                .pop_ready(start + Duration::from_millis(40))
                 .unwrap()
                 .sequence,
             0
         );
-        assert_eq!(buffer.playout_target_frames(), 2);
+        assert_eq!(buffer.playout_target_frames(), MIN_PLAYOUT_FRAMES);
 
         // Simulate an immediate estimator jump while voiced packets continue at exactly 20 ms.
         // The old implementation returned None here until depth reached five, creating a cut.
         buffer.target_frames = 5;
-        for sequence in 2..8u16 {
+        for sequence in 3..8u16 {
             let at = start + Duration::from_millis(u64::from(sequence) * 20);
             buffer.insert(rtp(sequence, at));
             let ready = buffer
                 .pop_ready(at)
                 .expect("active target growth must not withhold voiced audio");
-            assert_eq!(ready.sequence, sequence - 1);
+            assert_eq!(ready.sequence, sequence - 2);
         }
-        assert_eq!(buffer.playout_target_frames(), 2);
+        assert_eq!(buffer.playout_target_frames(), MIN_PLAYOUT_FRAMES);
         assert_eq!(metrics.snapshot().rebuffers, 0);
 
         // A real arrival burst supplies extra cushion, so the acquired target can advance without
@@ -1633,8 +1662,8 @@ mod tests {
         let ready = buffer
             .pop_ready(start + Duration::from_millis(180))
             .unwrap();
-        assert_eq!(ready.sequence, 7);
-        assert_eq!(buffer.playout_target_frames(), 3);
+        assert_eq!(ready.sequence, 6);
+        assert_eq!(buffer.playout_target_frames(), MIN_PLAYOUT_FRAMES + 1);
         assert_eq!(metrics.snapshot().rebuffers, 0);
     }
 
@@ -1646,9 +1675,12 @@ mod tests {
         buffer.insert(rtp(0, start));
         buffer.insert(rtp(1, start + Duration::from_millis(20)));
 
+        assert!(buffer
+            .pop_ready(start + Duration::from_millis(20))
+            .is_none());
         assert_eq!(
             buffer
-                .pop_ready(start + Duration::from_millis(20))
+                .pop_ready(start + Duration::from_millis(40))
                 .unwrap()
                 .sequence,
             0
@@ -1656,7 +1688,7 @@ mod tests {
         assert_eq!(buffer.depth_frames(), 1);
         assert_eq!(
             buffer
-                .pop_ready(start + Duration::from_millis(40))
+                .pop_ready(start + Duration::from_millis(60))
                 .expect("a present tail frame must not be held for a timeout")
                 .sequence,
             1
@@ -1674,20 +1706,20 @@ mod tests {
 
         assert_eq!(
             buffer
-                .pop_ready(start + Duration::from_millis(20))
+                .pop_ready(start + Duration::from_millis(40))
                 .unwrap()
                 .sequence,
             10
         );
         assert_eq!(
             buffer
-                .pop_ready(start + Duration::from_millis(40))
+                .pop_ready(start + Duration::from_millis(60))
                 .unwrap()
                 .sequence,
             11
         );
         assert!(buffer
-            .pop_ready(start + Duration::from_millis(60))
+            .pop_ready(start + Duration::from_millis(80))
             .is_none());
 
         assert_eq!(
@@ -1705,11 +1737,35 @@ mod tests {
         );
 
         let resumed = buffer
-            .pop_ready(start + Duration::from_millis(60))
+            .pop_ready(start + Duration::from_millis(80))
             .expect("fresh consecutive packets must re-prime the retained timeline");
         assert_eq!(resumed.sequence, 12);
         assert_eq!(resumed.sequence_gap_before, 0);
         assert_eq!(metrics.snapshot().late_drops, 1);
+    }
+
+    #[test]
+    fn short_sender_stall_does_not_rebuffer_contiguous_speech() {
+        let metrics = Arc::new(MediaReceiveCounters::default());
+        let mut buffer = EncodedPacketBuffer::new("stall", metrics.clone());
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        for i in 0..3 {
+            buffer.insert(rtp(i, at(u64::from(i) * 20)));
+        }
+        for i in 0..3 {
+            assert_eq!(
+                buffer.pop_ready(at(40 + i * 20)).unwrap().sequence,
+                i as u16
+            );
+        }
+        assert!(buffer.pop_ready(at(100)).is_none());
+        buffer.insert(rtp(3, at(120)));
+        let packet = buffer.pop_ready(at(120)).unwrap();
+        assert_eq!(packet.sequence, 3);
+        assert!(!packet.reset_decoder);
+        assert_eq!(packet.media_gap_before, 0);
+        assert_eq!(metrics.snapshot().underruns, 1);
     }
 
     #[test]
@@ -1819,7 +1875,7 @@ mod tests {
         buffer.insert(rtp(11, start + Duration::from_millis(20)));
         assert_eq!(
             buffer
-                .pop_ready(start + Duration::from_millis(20))
+                .pop_ready(start + Duration::from_millis(40))
                 .unwrap()
                 .sequence,
             10
@@ -1905,14 +1961,14 @@ mod tests {
             });
         }
         let first = buffer
-            .pop_ready(start + Duration::from_millis(1_820))
+            .pop_ready(start + Duration::from_millis(1_840))
             .unwrap();
         let (frames, advance, _) =
             decode_with_concealment_report(&mut decoder, Some(89), first.sequence, &first.payload);
         assert!(advance);
         assert_eq!(frames.len(), 1);
         let second = buffer
-            .pop_ready(start + Duration::from_millis(1_840))
+            .pop_ready(start + Duration::from_millis(1_860))
             .unwrap();
         let (frames, advance, _) = decode_with_concealment_report(
             &mut decoder,
@@ -1925,7 +1981,7 @@ mod tests {
 
         // A playout tick with no packet is a real complete underrun and forces re-priming.
         assert!(buffer
-            .pop_ready(start + Duration::from_millis(1_860))
+            .pop_ready(start + Duration::from_millis(1_880))
             .is_none());
         for sequence in [99u16, 100] {
             buffer.insert(EncodedRtpPacket {
@@ -1936,7 +1992,7 @@ mod tests {
             });
         }
         let restarted = buffer
-            .pop_ready(start + Duration::from_millis(2_000))
+            .pop_ready(start + Duration::from_millis(2_020))
             .expect("re-primed stream must release after the buffered reorder deadline");
         assert_eq!(restarted.sequence, 99);
         assert_eq!(restarted.sequence_gap_before, 7);
@@ -1969,57 +2025,94 @@ mod tests {
     }
 
     #[test]
-    fn encoded_startup_backlog_begins_at_fresh_target_tail() {
+    fn small_reorders_keep_the_original_audio_at_high_rtt() {
+        for rtt in [300, 400, 600] {
+            let metrics = Arc::new(MediaReceiveCounters::default());
+            let mut buffer = EncodedPacketBuffer::new("speech", metrics.clone());
+            let start = Instant::now() + Duration::from_millis(rtt / 2);
+            let mut events = (0..100u16)
+                .map(|i| {
+                    let delay = if i == 90 { 30 } else { 0 };
+                    (u64::from(i) * 20 + delay, i)
+                })
+                .collect::<Vec<_>>();
+            events.sort_unstable();
+            let mut arrivals = events.into_iter().peekable();
+            for tick in 0..102 {
+                let now = tick * 20;
+                while let Some((at, sequence)) = arrivals.next_if(|(at, _)| *at <= now) {
+                    buffer.insert(rtp(sequence, start + Duration::from_millis(at)));
+                }
+                let ready = buffer.pop_ready(start + Duration::from_millis(now));
+                if tick < 2 {
+                    assert!(ready.is_none());
+                    continue;
+                }
+                let packet = ready.expect("no silent tick during a reorder");
+                assert_eq!(u64::from(packet.sequence), tick - 2);
+                assert!(!packet.reset_decoder);
+                assert_eq!(packet.media_gap_before, 0);
+            }
+            let stats = metrics.snapshot();
+            assert_eq!(stats.reordered_recovered, 1);
+            assert_eq!(stats.latency_catchup_drops + stats.underruns, 0);
+        }
+    }
+
+    #[test]
+    fn short_stall_decodes_every_frame_and_returns_to_live_depth() {
         let metrics = Arc::new(MediaReceiveCounters::default());
         let mut buffer = EncodedPacketBuffer::new("scheduler-stall", metrics.clone());
         let start = Instant::now();
-        for sequence in 0..10u16 {
-            assert_eq!(
-                buffer.insert(rtp(
-                    sequence,
-                    start + Duration::from_millis(u64::from(sequence) * 20),
-                )),
-                PacketInsertOutcome::Accepted
-            );
+        let packets = encoded_tone_packets(120);
+        let mut decoder = OpusCodec::new().unwrap();
+        let mut last = None;
+        let mut decoded = 0;
+        for (i, payload) in packets.into_iter().enumerate() {
+            let now = start + Duration::from_millis(i as u64 * 20);
+            buffer.insert(EncodedRtpPacket {
+                sequence: i as u16,
+                timestamp: i as u32 * RTP_FRAME_TICKS,
+                arrival: now,
+                payload,
+            });
+            if i < 2 || (15..23).contains(&i) {
+                continue;
+            }
+            let packet = buffer.pop_ready(now).unwrap();
+            assert!(!packet.reset_decoder);
+            assert_eq!(packet.sequence, decoded);
+            let batch = buffer.decode_playout(&mut decoder, last, &packet, now);
+            assert_eq!(batch.recovered_frames, 0);
+            assert_eq!(batch.frames.len(), batch.packets as usize);
+            for frame in batch.frames {
+                assert_eq!(frame.len(), FRAME_SIZE);
+                assert!(frame.iter().any(|sample| sample.abs() > 0.001));
+                decoded += 1;
+            }
+            last = batch.last_sequence;
+            assert_eq!(last, Some(decoded - 1));
         }
-        assert_eq!(buffer.target_frames(), MIN_PLAYOUT_FRAMES);
+        assert_eq!(buffer.depth_frames(), MIN_PLAYOUT_FRAMES - 1);
+        assert_eq!(metrics.snapshot().latency_catchup_drops, 0);
+    }
 
-        let first = buffer
-            .pop_ready(start + Duration::from_millis(200))
-            .expect("initial burst should begin at its fresh target tail");
-        assert_eq!(first.sequence, 8);
-        assert!(!first.reset_decoder);
-        assert_eq!(buffer.depth_frames(), 1);
-
-        let resumed_at = start + Duration::from_millis(200);
-        assert_eq!(
-            buffer.insert(rtp(10, resumed_at)),
-            PacketInsertOutcome::Accepted
-        );
-        let caught_up = buffer
-            .pop_ready(resumed_at)
-            .expect("fresh tail should keep playing without a decoder jump");
-        assert_eq!(caught_up.sequence, 9);
-        assert!(!caught_up.reset_decoder);
-        assert_eq!(
-            buffer.depth_frames(),
-            buffer.target_frames().saturating_sub(1)
-        );
-        assert_eq!(metrics.snapshot().latency_catchup_drops, 8);
-
-        for sequence in 11..31u16 {
-            let at = start + Duration::from_millis(u64::from(sequence) * 20);
-            assert_eq!(
-                buffer.insert(rtp(sequence, at)),
-                PacketInsertOutcome::Accepted
-            );
-            let played = buffer.pop_ready(at).expect("steady packet should play");
-            assert_eq!(played.sequence, sequence - 1);
-            assert_eq!(
-                buffer.depth_frames(),
-                buffer.target_frames().saturating_sub(1)
-            );
+    #[test]
+    fn excessive_scheduler_debt_keeps_only_a_fresh_bounded_tail() {
+        let metrics = Arc::new(MediaReceiveCounters::default());
+        let mut buffer = EncodedPacketBuffer::new("paused", metrics.clone());
+        let start = Instant::now();
+        for i in 0..=MAX_PLAYOUT_FRAMES {
+            buffer.insert(rtp(i as u16, start + Duration::from_millis(i as u64 * 20)));
         }
+        let packet = buffer
+            .pop_ready(start + Duration::from_millis(310))
+            .unwrap();
+        let skipped = MAX_PLAYOUT_FRAMES + 1 - MIN_PLAYOUT_FRAMES;
+        assert_eq!(packet.sequence, skipped as u16);
+        assert!(packet.reset_decoder);
+        assert_eq!(buffer.depth_frames(), MIN_PLAYOUT_FRAMES - 1);
+        assert_eq!(metrics.snapshot().latency_catchup_drops, skipped as u64);
     }
 
     #[test]

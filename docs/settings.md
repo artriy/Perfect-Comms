@@ -158,7 +158,7 @@ Switch between **Audio**, **Devices**, **HUD**, and **Advanced** at the top of V
 **Advanced > Menu size** changes the voice menus without resizing the in-game buttons. Choose **Compact**, **Standard** (default), or **Large**. Use **HUD > Button scale** for the in-game controls:
 
 - **Open Mic:** tap the mic button to mute or unmute.
-- **Push To Talk:** hold the mic button to speak.
+- **Push To Talk:** hold the mic button to speak. After the first press, Android can keep the mic open between presses. Audio captured while you aren't holding the button is discarded, not sent. Deafening, leaving voice, or putting the app in the background stops capture.
 - **Team Radio** (when available): tap to change channel, hold to transmit.
 - Tap the speaker button to deafen or undeafen.
 

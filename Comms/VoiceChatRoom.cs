@@ -392,7 +392,7 @@ public class VoiceChatRoom
     internal void SetMicrophonePolicy(bool mute, bool keepCaptureWarm)
     {
         if (!VoiceMembership.MediaEnabled) return;
-#if !WINDOWS
+#if !WINDOWS && !STARLIGHT
         keepCaptureWarm = false;
 #endif
         UpdatePrivateRadioScope();
@@ -461,7 +461,7 @@ public class VoiceChatRoom
         var action = MicrophonePermissionDecisions.DecideCompletion(
             granted, Volatile.Read(ref _closed) == 0, ReferenceEquals(Current, this), Mute);
         if (action == MicrophonePermissionCompletionAction.StartCapture)
-            _voiceBackend?.SetMicrophonePolicy(false, keepCaptureWarm: false);
+            _voiceBackend?.SetMicrophonePolicy(false, _keepCaptureWarm);
         else if (action == MicrophonePermissionCompletionAction.RestoreMuted)
             RestoreMutedAfterPermissionDenied();
     }

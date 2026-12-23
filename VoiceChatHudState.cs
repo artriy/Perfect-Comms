@@ -1029,7 +1029,11 @@ public static partial class VoiceChatHudState
                     pushToTalkMuted,
                     ShouldFailClosedWithoutLocalIdentity(phase),
                     policyMuted: false),
+#if STARLIGHT
+                keepCaptureWarm: false);
+#else
                 keepCaptureWarm: pushToTalkMode);
+#endif
             if (DateTime.UtcNow >= _nextAudioPolicyErrorLogUtc)
             {
                 _nextAudioPolicyErrorLogUtc = DateTime.UtcNow.AddSeconds(2);
@@ -1119,6 +1123,10 @@ public static partial class VoiceChatHudState
         }
 
         bool policyMuted = IsLocalRoomPolicyVoiceBlocked(phase, localDead, localImpostorTeam, localSpectator, out _);
+        bool keepCaptureWarm = pushToTalkMode;
+#if STARLIGHT
+        keepCaptureWarm &= !_speakerMuted && !_micMuted && !_pushToMuteHeld && !roleMuted && !policyMuted;
+#endif
         VoiceChatRoom.Current?.SetMicrophonePolicy(
             CombineTransmitMute(
                 _speakerMuted,
@@ -1127,7 +1135,7 @@ public static partial class VoiceChatHudState
                 pushToTalkMuted,
                 roleMuted,
                 policyMuted),
-            keepCaptureWarm: pushToTalkMode);
+            keepCaptureWarm);
     }
 
     private static bool IsSnapshotRoleVoiceBlocked(VoicePlayerSnapshot local, VoiceGamePhase phase)

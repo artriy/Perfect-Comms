@@ -1,6 +1,5 @@
 use crate::codec::{
-    decode_with_media_gap_report, EncodedPacketBuffer, EncodedRtpPacket, OpusCodec, FRAME_SIZE,
-    MAX_CONCEAL_FRAMES,
+    EncodedPacketBuffer, EncodedRtpPacket, OpusCodec, FRAME_SIZE, MAX_CONCEAL_FRAMES,
 };
 use crate::dsp::{Dsp, DspConfig};
 use crate::gamestate::{GameState, LocalState, PeerState};
@@ -376,26 +375,23 @@ impl Engine {
                 }
             }
             let last = state.last_seq.get(&peer).copied();
-            let (frames, advance, report) = {
-                let codec = state.decoders.get_mut(&peer).unwrap();
-                decode_with_media_gap_report(
-                    codec,
-                    last,
-                    packet.sequence,
-                    packet.media_gap_before,
-                    &packet.payload,
-                )
-            };
-            if let Some(buffer) = state.encoded.get(&peer) {
-                buffer.record_decode(report);
-            }
-            let recovered_frames = report.dred_frames + report.fec_frames + report.plc_frames;
-            for frame in &frames {
+            let DecodeState {
+                decoders, encoded, ..
+            } = &mut *state;
+            let batch = encoded.get_mut(&peer).unwrap().decode_playout(
+                decoders.get_mut(&peer).unwrap(),
+                last,
+                &packet,
+                now,
+            );
+            for frame in &batch.frames {
                 state.peer_levels.observe(&peer, peak(frame));
             }
-            state.jitter.push_batch(&peer, frames, recovered_frames);
-            if advance {
-                state.last_seq.insert(peer.clone(), packet.sequence);
+            state
+                .jitter
+                .push_batch(&peer, batch.frames, batch.recovered_frames);
+            if let Some(sequence) = batch.last_sequence {
+                state.last_seq.insert(peer.clone(), sequence);
             }
             if keep_scanning {
                 state.encoded_scan.push(peer);
@@ -802,7 +798,7 @@ mod tests {
         );
 
         let mut output = [0.0f32; FRAME_SIZE * 2];
-        assert_eq!(engine.pull_playback(&mut output), output.len());
+        assert_eq!(engine.pull_playback(&mut output), 0);
         engine.rtc.inject_received_for_test(
             "peer",
             7,
