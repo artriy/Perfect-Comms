@@ -118,6 +118,7 @@ type engine struct {
 	estimators     chan *feedbackAwareEstimator
 	epochGates     chan *epochGate
 	udpMux         ice.UDPMux
+	hostless       bool
 	muxClosing     *atomic.Bool
 	control        controlQueue
 	rtp            *rtpQueue
@@ -134,6 +135,10 @@ type engine struct {
 }
 
 func newEngine() (*engine, error) {
+	return newEngineWithNetwork(discoverHostNetwork, networkStartupTimeout)
+}
+
+func newEngineWithNetwork(discover networkDiscovery, timeout time.Duration) (*engine, error) {
 	mediaEngine := &webrtc.MediaEngine{}
 	if err := mediaEngine.RegisterCodec(webrtc.RTPCodecParameters{
 		RTPCodecCapability: webrtc.RTPCodecCapability{
@@ -200,29 +205,8 @@ func newEngine() (*engine, error) {
 		return nil, fmt.Errorf("default interceptors: %w", err)
 	}
 	settings := newSettingEngine()
-	// One shared mux per engine keeps host ICE traffic on one port per usable
-	// network family. Each ICE agent still owns its mDNS sockets, and Pion
-	// WebRTC v4.2.17 normal srflx gathering uses one socket per STUN URL.
-	// Prefer dual stack, while retaining an IPv4 fallback for hosts without a
-	// usable IPv6 interface.
 	muxClosing := &atomic.Bool{}
-	fmt.Fprintln(os.Stderr, "pc-capture: startup stage=pion-udp")
-	udpMux, networkTypes, err := newSharedUDPMux(muxClosing)
-	if err != nil {
-		return nil, fmt.Errorf("shared udp mux: %w", err)
-	}
-	settings.SetICEUDPMux(udpMux)
-	var tcpMux ice.TCPMux
-	if os.Getenv("PC_PION_TEST_DISABLE_TCP_MUX") != "1" {
-		fmt.Fprintln(os.Stderr, "pc-capture: startup stage=pion-tcp")
-		candidateMux, tcpErr := newSharedTCPMux(muxClosing)
-		if tcpErr == nil {
-			tcpMux = candidateMux
-			settings.SetICETCPMux(tcpMux)
-			networkTypes = append(networkTypes, webrtc.NetworkTypeTCP4, webrtc.NetworkTypeTCP6)
-		}
-	}
-	settings.SetNetworkTypes(networkTypes)
+	udpMux, tcpMux := configureNetwork(&settings, muxClosing, discover, timeout)
 	fmt.Fprintln(os.Stderr, "pc-capture: startup stage=pion-api")
 	return &engine{
 		peers:      make(map[string]*peer),
@@ -236,6 +220,7 @@ func newEngine() (*engine, error) {
 		estimators: estimators,
 		epochGates: epochGateFactory.created,
 		udpMux:     udpMux,
+		hostless:   udpMux == nil && tcpMux == nil,
 		tcpMux:     tcpMux,
 		muxClosing: muxClosing,
 		rtp:        newRTPQueue(),
@@ -263,44 +248,10 @@ func newSettingEngine() webrtc.SettingEngine {
 	return settings
 }
 
-func newSharedUDPMux(closing *atomic.Bool) (ice.UDPMux, []webrtc.NetworkType, error) {
-	options := func(networks ...ice.NetworkType) []ice.UDPMuxFromPortOption {
-		result := []ice.UDPMuxFromPortOption{
-			ice.UDPMuxFromPortWithLoopback(),
-			ice.UDPMuxFromPortWithReadBufferSize(1 << 20),
-			ice.UDPMuxFromPortWithWriteBufferSize(1 << 20),
-			ice.UDPMuxFromPortWithLogger(newMuxLogger(closing)),
-		}
-		if len(networks) > 0 {
-			result = append(result, ice.UDPMuxFromPortWithNetworks(networks...))
-		}
-		return result
-	}
-	mux, err := ice.NewMultiUDPMuxFromPort(0, options()...)
-	if err == nil {
-		return mux, []webrtc.NetworkType{
-			webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6,
-		}, nil
-	}
-	mux, ipv4Err := ice.NewMultiUDPMuxFromPort(0, options(ice.NetworkTypeUDP4)...)
-	if ipv4Err == nil {
-		return mux, []webrtc.NetworkType{webrtc.NetworkTypeUDP4}, nil
-	}
-	mux, ipv6Err := ice.NewMultiUDPMuxFromPort(0, options(ice.NetworkTypeUDP6)...)
-	if ipv6Err == nil {
-		return mux, []webrtc.NetworkType{webrtc.NetworkTypeUDP6}, nil
-	}
-	return nil, nil, fmt.Errorf(
-		"dual stack: %v; IPv4 fallback: %v; IPv6 fallback: %w",
-		err,
-		ipv4Err,
-		ipv6Err,
-	)
-}
-
 func newSharedTCPMux(closing *atomic.Bool) (ice.TCPMux, error) {
 	listener, err := net.Listen("tcp", "[::]:0")
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "pc-capture: startup stage=pion-tcp-ipv4-retry dualStackCode=%d\n", networkErrorCode(err))
 		listener, err = net.Listen("tcp4", "0.0.0.0:0")
 	}
 	if err != nil {
@@ -354,6 +305,8 @@ func (e *engine) configuration(relayOnly bool) webrtc.Configuration {
 	policy := webrtc.ICETransportPolicyAll
 	if relayOnly {
 		policy = webrtc.ICETransportPolicyRelay
+	} else if e.hostless {
+		policy = webrtc.ICETransportPolicyNoHost
 	}
 	return webrtc.Configuration{
 		ICEServers:         servers,
@@ -437,7 +390,11 @@ func (e *engine) addPeerLocked(id string, offerer, relayOnly bool, generation ui
 		e.removePeerLocked(id)
 	}
 
-	pc, err := e.api.NewPeerConnection(e.configuration(relayOnly))
+	started := time.Now()
+	config := e.configuration(relayOnly)
+	fmt.Fprintf(os.Stderr, "pc-capture: detail stage=pion-peer-create generation=%d policy=%s servers=%d offerer=%t\n", generation, config.ICETransportPolicy, len(config.ICEServers), offerer)
+	pc, err := e.api.NewPeerConnection(config)
+	fmt.Fprintf(os.Stderr, "pc-capture: detail stage=pion-peer-created generation=%d success=%t elapsedMs=%d\n", generation, err == nil, time.Since(started).Milliseconds())
 	if err != nil {
 		// The interceptor factory can publish before a later PeerConnection setup step fails.
 		// Serialized peer creation means any queued estimator belongs to this failed attempt.

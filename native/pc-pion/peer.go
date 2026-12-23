@@ -229,6 +229,9 @@ func (p *peer) start() {
 				return
 			}
 			value = init.Candidate
+			fmt.Fprintf(os.Stderr, "pc-capture: detail stage=pion-ice-local instance=%d generation=%d type=%s protocol=%s\n", p.instance, p.generation, candidate.Typ, candidate.Protocol)
+		} else {
+			fmt.Fprintf(os.Stderr, "pc-capture: detail stage=pion-gather-complete instance=%d generation=%d\n", p.instance, p.generation)
 		}
 		p.emitOrBufferCandidate(value)
 	})
@@ -389,6 +392,8 @@ func (p *peer) createOfferLocked(restart bool) error {
 		defer p.rtpTransitionMu.Unlock()
 	}
 	p.holdLocalCandidates()
+	started := time.Now()
+	fmt.Fprintf(os.Stderr, "pc-capture: detail stage=pion-offer instance=%d restart=%t\n", p.instance, restart)
 	offer, err := p.pc.CreateOffer(&webrtc.OfferOptions{
 		OfferAnswerOptions: trickleOptions(),
 		ICERestart:         restart,
@@ -397,6 +402,7 @@ func (p *peer) createOfferLocked(restart bool) error {
 		p.discardLocalCandidates()
 		return fmt.Errorf("create offer: %w", err)
 	}
+	fmt.Fprintf(os.Stderr, "pc-capture: detail stage=pion-local-offer instance=%d elapsedMs=%d\n", p.instance, time.Since(started).Milliseconds())
 	if err = p.pc.SetLocalDescription(offer); err != nil {
 		p.discardLocalCandidates()
 		return fmt.Errorf("set local offer: %w", err)
@@ -436,12 +442,15 @@ func (p *peer) setRemoteSDP(sdpType, sdp string) error {
 	if isOffer {
 		p.holdLocalCandidates()
 	}
+	started := time.Now()
+	fmt.Fprintf(os.Stderr, "pc-capture: detail stage=pion-remote instance=%d type=%s\n", p.instance, typ)
 	if err := p.pc.SetRemoteDescription(webrtc.SessionDescription{Type: typ, SDP: sdp}); err != nil {
 		if isOffer {
 			p.discardLocalCandidates()
 		}
 		return fmt.Errorf("set remote SDP: %w", err)
 	}
+	fmt.Fprintf(os.Stderr, "pc-capture: detail stage=pion-remote-applied instance=%d elapsedMs=%d\n", p.instance, time.Since(started).Milliseconds())
 	p.remoteSet = true
 	pending := append([]webrtc.ICECandidateInit(nil), p.pendingICE...)
 	p.pendingICE = p.pendingICE[:0]
@@ -461,6 +470,7 @@ func (p *peer) setRemoteSDP(sdpType, sdp string) error {
 		p.discardLocalCandidates()
 		return fmt.Errorf("create answer: %w", err)
 	}
+	fmt.Fprintf(os.Stderr, "pc-capture: detail stage=pion-local-answer instance=%d elapsedMs=%d\n", p.instance, time.Since(started).Milliseconds())
 	if err = p.pc.SetLocalDescription(answer); err != nil {
 		p.discardLocalCandidates()
 		return fmt.Errorf("set local answer: %w", err)
