@@ -633,7 +633,12 @@ pub enum CaptureMode {
 #[serde(tag = "op")]
 pub enum InboundOp {
     #[serde(rename = "hello")]
-    Hello { proto: u32, token: String },
+    Hello {
+        proto: u32,
+        token: String,
+        #[serde(default)]
+        local_only: bool,
+    },
     #[serde(rename = "select-device")]
     SelectDevice { id: String },
     #[serde(rename = "start")]
@@ -835,6 +840,7 @@ struct FormatBlock {
 struct ReadyMsg<'a> {
     op: &'static str,
     proto: u32,
+    local_only: bool,
     format: FormatBlock,
     devices: &'a [DeviceInfo],
     #[serde(rename = "outputDevices")]
@@ -1076,10 +1082,15 @@ struct PongMsg {
     cap_ts: u64,
 }
 
-pub fn ready_json(devices: &[DeviceInfo], output_devices: &[DeviceInfo]) -> String {
+pub fn ready_json(
+    devices: &[DeviceInfo],
+    output_devices: &[DeviceInfo],
+    local_only: bool,
+) -> String {
     serde_json::to_string(&ReadyMsg {
         op: "ready",
         proto: PROTO_VERSION,
+        local_only,
         format: FormatBlock {
             rate: SAMPLE_RATE,
             channels: CHANNELS,
@@ -2040,7 +2051,12 @@ mod tests {
     fn parse_hello() {
         let op = parse_inbound(r#"{"op":"hello","proto":1,"token":"secret"}"#).unwrap();
         match op {
-            InboundOp::Hello { proto, token } => {
+            InboundOp::Hello {
+                proto,
+                token,
+                local_only,
+            } => {
+                assert!(!local_only);
                 assert_eq!(proto, 1);
                 assert_eq!(token, "secret");
             }
@@ -2089,7 +2105,7 @@ mod tests {
             name: "Mic A".into(),
             default: true,
         }];
-        let s = ready_json(&devs, &[]);
+        let s = ready_json(&devs, &[], false);
         let v: serde_json::Value = serde_json::from_str(&s).unwrap();
         assert_eq!(v["op"], "ready");
         assert_eq!(v["format"]["rate"], 48_000);

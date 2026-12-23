@@ -48,7 +48,7 @@ internal interface ISidecarVoiceClient : IDisposable
     CaptureHealth Health { get; }
     IReadOnlyList<VoiceDeviceInfo> OutputDevices { get; }
     bool CleanupComplete { get; }
-    bool Start(string? micDevice, string? spkDevice);
+    bool Start(string? micDevice, string? spkDevice, bool localOnly);
     bool TryConfigureInitialCapture(
         string micDevice,
         string outputDevice,
@@ -159,10 +159,11 @@ internal sealed class SidecarVoiceLease : IDisposable
     private readonly Action<SidecarPlaybackState> _playbackStateForwarder;
     private Action<VoiceObsRecordingStatus>? _obsRecordingForwarder;
 
-    internal SidecarVoiceLease(SidecarVoiceHostCore host, long id, SidecarVoiceCallbacks callbacks)
+    internal SidecarVoiceLease(SidecarVoiceHostCore host, long id, SidecarVoiceCallbacks callbacks, bool localOnly)
     {
         _host = host;
         Id = id;
+        LocalOnly = localOnly;
         _callbacks = callbacks;
         _frameForwarder = (frame, samples) => { if (IsActive) _callbacks.OnFrame(frame, samples); };
         _deadForwarder = reason => { if (IsActive) _callbacks.OnDead(reason); };
@@ -177,6 +178,7 @@ internal sealed class SidecarVoiceLease : IDisposable
     }
 
     internal long Id { get; }
+    internal bool LocalOnly { get; }
     internal bool IsActive => Volatile.Read(ref _active) != 0;
     public CaptureHealth Health => _host.GetHealth(this);
     public IReadOnlyList<VoiceDeviceInfo> OutputDevices => _host.GetOutputDevices(this);
@@ -411,7 +413,7 @@ internal sealed class SidecarVoiceHostCore
             {
                 if (quiesce)
                 {
-                    try { Quiesce(Client, Lease.TakePeers(), reason); } catch { }
+                    try { Quiesce(Client, Lease, reason); } catch { }
                 }
                 else
                 {
@@ -694,7 +696,7 @@ internal sealed class SidecarVoiceHostCore
         _obsRecordingSettings = obsRecordingSettings;
     }
 
-    internal SidecarVoiceLease? TryAcquire(SidecarVoiceCallbacks callbacks, out string failure)
+    internal SidecarVoiceLease? TryAcquire(SidecarVoiceCallbacks callbacks, out string failure, bool localOnly = false)
     {
         SidecarVoiceLease? lease = null;
         lock (_gate)
@@ -707,7 +709,7 @@ internal sealed class SidecarVoiceHostCore
                 failure = "helper-retiring";
             else
             {
-                lease = new SidecarVoiceLease(this, ++_nextLeaseId, callbacks);
+                lease = new SidecarVoiceLease(this, ++_nextLeaseId, callbacks, localOnly);
                 _owner = lease;
                 failure = string.Empty;
             }
@@ -772,7 +774,7 @@ internal sealed class SidecarVoiceHostCore
         {
             client = _createClient();
             lease.Attach(client);
-            started = client.Start(micDevice, outputDevice);
+            started = client.Start(micDevice, outputDevice, lease.LocalOnly);
         }
         catch (Exception ex)
         {
@@ -885,7 +887,7 @@ internal sealed class SidecarVoiceHostCore
     {
         lock (_gate)
         {
-            if (_obsCompatibilityMode == null || _owner == null || !OwnsLocked(_owner) || _starting != null)
+            if (_obsCompatibilityMode == null || _owner == null || _owner.LocalOnly || !OwnsLocked(_owner) || _starting != null)
                 return;
             _session?.ApplyObsCompatibilityMode(_obsCompatibilityMode);
         }
@@ -896,7 +898,7 @@ internal sealed class SidecarVoiceHostCore
         lock (_gate)
         {
             if (_obsRecordingSettings == null) return;
-            if (_session is not { Client.Health: CaptureHealth.Healthy } session)
+            if (_session is not { Client.Health: CaptureHealth.Healthy, Lease.LocalOnly: false } session)
             {
                 ResetObsRecordingStatusLocked();
                 return;
@@ -1194,14 +1196,13 @@ internal sealed class SidecarVoiceHostCore
         }.Start();
     }
 
-    private static void Quiesce(
-        ISidecarVoiceClient client,
-        IReadOnlyList<KeyValuePair<string, int>> peers,
-        string reason)
+    private static void Quiesce(ISidecarVoiceClient client, SidecarVoiceLease lease, string reason)
     {
         try { client.SetMicActive(false); } catch { }
         try { client.SetSynthetic(false); } catch { }
         try { client.SetMonitor(false, false, 1f); } catch { }
+        if (lease.LocalOnly) return;
+        var peers = lease.TakePeers();
         try
         {
             client.SendGameState(
@@ -1212,7 +1213,7 @@ internal sealed class SidecarVoiceHostCore
         catch { }
         foreach (var peer in peers)
             try { client.RemovePeer(peer.Key, peer.Value); } catch { }
-        VoiceDiagnostics.Log("sidecar.host", $"event=session-quiesced reason={reason} peersRemoved={peers.Count}");
+        VoiceDiagnostics.Log("sidecar.host", $"event=session-quiesced reason={reason} peersRemoved={peers.Length}");
     }
 }
 
@@ -1238,8 +1239,8 @@ internal static class SidecarVoiceHost
     internal static void ApplyObsCompatibilityMode() => Host.ApplyObsCompatibilityMode();
     internal static void ApplyObsRecording() => Host.ApplyObsRecording();
 
-    internal static SidecarVoiceLease? TryAcquire(SidecarVoiceCallbacks callbacks, out string failure)
-        => Host.TryAcquire(callbacks, out failure);
+    internal static SidecarVoiceLease? TryAcquire(SidecarVoiceCallbacks callbacks, out string failure, bool localOnly = false)
+        => Host.TryAcquire(callbacks, out failure, localOnly);
 
     internal static void Shutdown(string reason) => Host.Shutdown(reason);
 
@@ -1248,7 +1249,7 @@ internal static class SidecarVoiceHost
 
     private static readonly VoiceHelperBlockTracker HelperBlockTracker = new();
 
-    private static SidecarLaunchResult LaunchSidecarHelper(string token, string deviceId)
+    private static SidecarLaunchResult LaunchSidecarHelper(string token, bool localOnly)
     {
         var nativeWindows = !WineEnvironment.IsWine
             && System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
@@ -1262,7 +1263,8 @@ internal static class SidecarVoiceHost
                 assembly,
                 SidecarLauncher.NativeCacheBaseDirectory(),
                 force: false,
-                out cacheRoot);
+                out cacheRoot,
+                localOnly);
         }
         catch (Exception ex)
         {

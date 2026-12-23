@@ -437,9 +437,6 @@ internal static class SidecarLauncher
         return Path.GetFullPath(selected);
     }
 
-    public static string EnsureHelperExtracted(Assembly assembly, string baseDirectory, bool force)
-        => EnsureHelperExtracted(assembly, baseDirectory, force, out _);
-
     /// <param name="cacheRoot">
     /// The selected native cache root. It is written as soon as it is known, so callers that catch
     /// an extraction failure still see it.
@@ -448,7 +445,8 @@ internal static class SidecarLauncher
         Assembly assembly,
         string baseDirectory,
         bool force,
-        out string cacheRoot)
+        out string cacheRoot,
+        bool localOnly)
     {
         cacheRoot = string.Empty;
         var triple = TargetTriple();
@@ -532,8 +530,11 @@ internal static class SidecarLauncher
             stage = "extract-dsp";
             EnsureDspLibsExtracted(assembly, cache.CacheRoot, triple, helperPath, bundleVersion);
 
-            stage = "extract-pion";
-            EnsurePionLibExtracted(assembly, cache.CacheRoot, triple, helperPath, bundleVersion);
+            if (!localOnly || wine || !windows)
+            {
+                stage = "extract-pion";
+                EnsurePionLibExtracted(assembly, cache.CacheRoot, triple, helperPath, bundleVersion);
+            }
 
             stage = "validate-helper-launch-path";
             helperPath = ValidateNativeHelperLaunchPath(helperPath, windows, wine);
@@ -2199,7 +2200,7 @@ internal static class SidecarLauncher
             var assembly = Assembly.GetExecutingAssembly();
             if (!IsHelperAvailable(assembly))
                 return SidecarDeviceEnumerationResult.Failure;
-            var helperPath = EnsureHelperExtracted(assembly, NativeCacheBaseDirectory(), force: false);
+            var helperPath = EnsureHelperExtracted(assembly, NativeCacheBaseDirectory(), force: false, out _, localOnly: true);
             return EnumerateDevices(helperPath, WineEnvironment.IsWine, WineEnvironment.ResolveHostPath);
         }
         catch
@@ -3022,6 +3023,9 @@ internal sealed class SidecarProcessDiagnostics
 {
     internal const int MaxLineChars = 512;
     private const int MaxLoggedLines = 200;
+    private const int MaxStartupLines = 96;
+    private const int MaxDetailLines = 160;
+    private const int MaxAudioLines = 128;
     private const int MaxLinesPerWindow = 20;
     private const int WindowMs = 1000;
 
@@ -3032,6 +3036,9 @@ internal sealed class SidecarProcessDiagnostics
     private long _windowStartTick;
     private int _windowLines;
     private int _logged;
+    private int _startupLines;
+    private int _detailLines;
+    private int _audioLines;
     private int _dropped;
     private int _summaryLogged;
 
@@ -3093,7 +3100,7 @@ internal sealed class SidecarProcessDiagnostics
         if (captureStderr) BeginRead("stderr", _process.BeginErrorReadLine);
         VoiceDiagnostics.Log(
             "sidecar.stderr",
-            $"event=capture-start purpose={_purpose} pid={SafePid()} stdout={captureStdout.ToString().ToLowerInvariant()} stderr={captureStderr.ToString().ToLowerInvariant()} perSecondLimit={MaxLinesPerWindow} totalLimit={MaxLoggedLines} maxLineChars={MaxLineChars}");
+            $"event=capture-start purpose={_purpose} pid={SafePid()} stdout={captureStdout.ToString().ToLowerInvariant()} stderr={captureStderr.ToString().ToLowerInvariant()} perSecondLimit={MaxLinesPerWindow} generalLimit={MaxLoggedLines} startupLimit={MaxStartupLines} detailLimit={MaxDetailLines} audioLimit={MaxAudioLines} maxLineChars={MaxLineChars}");
     }
 
     private void BeginRead(string source, Action begin)
@@ -3112,7 +3119,8 @@ internal sealed class SidecarProcessDiagnostics
 
     private void LogLine(string source, string line)
     {
-        string? safe = null;
+        if (!VoiceDiagnostics.IsEnabled) return;
+        string safe;
         var sequence = 0;
         lock (_gate)
         {
@@ -3122,12 +3130,30 @@ internal sealed class SidecarProcessDiagnostics
                 _windowStartTick = now;
                 _windowLines = 0;
             }
-            if (_logged >= MaxLoggedLines || _windowLines >= MaxLinesPerWindow)
+            if (line.StartsWith("pc-capture: startup stage=", StringComparison.Ordinal))
             {
-                _dropped++;
-                return;
+                if (_startupLines >= MaxStartupLines) { _dropped++; return; }
+                _startupLines++;
             }
-            _windowLines++;
+            else if (line.StartsWith("pc-capture: detail stage=", StringComparison.Ordinal))
+            {
+                if (_detailLines >= MaxDetailLines) { _dropped++; return; }
+                _detailLines++;
+            }
+            else if (line.StartsWith("pc-capture: audio stage=", StringComparison.Ordinal))
+            {
+                if (_audioLines >= MaxAudioLines) { _dropped++; return; }
+                _audioLines++;
+            }
+            else
+            {
+                if (_logged - _startupLines - _detailLines - _audioLines >= MaxLoggedLines || _windowLines >= MaxLinesPerWindow)
+                {
+                    _dropped++;
+                    return;
+                }
+                _windowLines++;
+            }
             sequence = ++_logged;
             safe = SidecarLauncher.SanitizeStderrForDiagnostics(line, _token);
         }

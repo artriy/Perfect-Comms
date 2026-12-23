@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed desktop audio startup getting stuck on slow or unavailable network adapters. Main menu microphone and speaker tests now work without a voice connection.
+- Added more detail to optional diagnostics so network startup failures can be distinguished from microphone or speaker failures.
+
 ## Perfect Comms v4.2.0
 
 **Perfect Comms is officially coming to Android through Starlight!** This update also lets hosts welcome players without the mod, introduces a redesigned interface and floating voice controls, and improves voice quality and reliability.

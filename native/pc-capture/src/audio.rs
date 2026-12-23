@@ -1668,12 +1668,46 @@ fn allowed_cubeb_backend(configured: Option<&str>, is_linux: bool) -> Option<&st
 }
 
 fn init_cubeb_context(name: &str) -> cubeb::Result<cubeb::Context> {
+    let started = Instant::now();
+    eprintln!("pc-capture: audio stage=context purpose={name:?}");
     let name = CString::new(name)?;
     let configured = std::env::var("PC_CUBEB_BACKEND").ok();
     let backend = allowed_cubeb_backend(configured.as_deref(), cfg!(target_os = "linux"))
         .map(CString::new)
         .transpose()?;
-    cubeb::Context::init(Some(name.as_c_str()), backend.as_deref())
+    let context = cubeb::Context::init(Some(name.as_c_str()), backend.as_deref());
+    match &context {
+        Ok(ctx) => eprintln!(
+            "pc-capture: audio stage=context-ready purpose={name:?} backend={} elapsedMs={}",
+            String::from_utf8_lossy(ctx.backend_id_bytes()),
+            started.elapsed().as_millis()
+        ),
+        Err(error) => eprintln!(
+            "pc-capture: audio stage=context-error purpose={name:?} error={error} elapsedMs={}",
+            started.elapsed().as_millis()
+        ),
+    }
+    context
+}
+
+fn start_cubeb_stream<F>(
+    stream: cubeb::Stream<F>,
+    direction: &str,
+) -> Result<cubeb::Stream<F>, String> {
+    let started = Instant::now();
+    eprintln!("pc-capture: audio stage=stream-start direction={direction}");
+    stream.start().map_err(|error| {
+        eprintln!(
+            "pc-capture: audio stage=stream-start-error direction={direction} error={error} elapsedMs={}",
+            started.elapsed().as_millis()
+        );
+        format!("start failed: {error}")
+    })?;
+    eprintln!(
+        "pc-capture: audio stage=stream-started direction={direction} elapsedMs={}",
+        started.elapsed().as_millis()
+    );
+    Ok(stream)
 }
 
 fn cubeb_buffer_mode(context: &cubeb::Context, latency_policy: &str) -> String {
@@ -2010,6 +2044,8 @@ fn cubeb_preference_is_default(preferred_bits: impl Into<i64>) -> bool {
 }
 
 fn enumerate_cubeb_devices(direction: DeviceType) -> Result<Vec<DeviceInfo>, String> {
+    let input = direction.intersects(DeviceType::INPUT);
+    eprintln!("pc-capture: audio stage=device-list input={input}");
     #[cfg(windows)]
     let _com = WindowsComApartment::initialize()
         .map_err(|error| format!("initialize COM for Cubeb device enumeration: {error}"))?;
@@ -2051,9 +2087,14 @@ fn enumerate_cubeb_devices(direction: DeviceType) -> Result<Vec<DeviceInfo>, Str
             }
         }
     }
+    eprintln!("pc-capture: audio stage=enumerate input={input}");
     let devices = context
         .enumerate_devices(direction)
         .map_err(|error| format!("enumerate Cubeb devices: {error}"))?;
+    eprintln!(
+        "pc-capture: audio stage=enumerated input={input} count={}",
+        devices.len()
+    );
     for info in devices.iter() {
         if info.state() != DeviceState::Enabled || !info.device_type().intersects(direction) {
             continue;
@@ -2178,15 +2219,28 @@ pub fn plan_hfp_audio_route(
         if synthetic || !capture_active {
             return None;
         }
-        let _com = WindowsComApartment::initialize().ok()?;
+        eprintln!("pc-capture: audio stage=route-com");
+        let _com = WindowsComApartment::initialize()
+            .inspect_err(|error| {
+                eprintln!("pc-capture: audio stage=route-com-error error={error}");
+            })
+            .ok()?;
         let context = init_cubeb_context("PerfectComms route planning").ok()?;
         let backend_id = context.backend_id_bytes();
         if !backend_id.eq_ignore_ascii_case(b"wasapi") {
             return None;
         }
+        eprintln!("pc-capture: audio stage=route-enumerate");
         let devices = context
             .enumerate_devices(DeviceType::INPUT | DeviceType::OUTPUT)
+            .inspect_err(|error| {
+                eprintln!("pc-capture: audio stage=route-enumerate-error error={error}");
+            })
             .ok()?;
+        eprintln!(
+            "pc-capture: audio stage=route-enumerated count={}",
+            devices.len()
+        );
         let metadata = devices
             .iter()
             .map(|info| {
@@ -3235,10 +3289,7 @@ fn open_stereo_capture_stream<T: CubebCaptureSample>(
     realtime
         .initialize(StereoCaptureRealtime::new(resources, sample_rate))
         .map_err(|_| "internal stereo callback initialization was duplicated".to_string())?;
-    stream
-        .start()
-        .map_err(|error| format!("start failed: {error}"))?;
-    Ok(stream)
+    start_cubeb_stream(stream, "capture")
 }
 
 fn open_mono_capture_stream<T: CubebCaptureSample>(
@@ -3263,10 +3314,7 @@ fn open_mono_capture_stream<T: CubebCaptureSample>(
     realtime
         .initialize(MonoCaptureRealtime::new(resources, sample_rate))
         .map_err(|_| "internal mono callback initialization was duplicated".to_string())?;
-    stream
-        .start()
-        .map_err(|error| format!("start failed: {error}"))?;
-    Ok(stream)
+    start_cubeb_stream(stream, "capture")
 }
 
 fn open_multichannel_capture_stream<T: CubebCaptureSample, const CHANNELS: usize>(
@@ -3293,10 +3341,7 @@ fn open_multichannel_capture_stream<T: CubebCaptureSample, const CHANNELS: usize
         .map_err(|_| {
             "internal multichannel input callback initialization was duplicated".to_string()
         })?;
-    stream
-        .start()
-        .map_err(|error| format!("start failed: {error}"))?;
-    Ok(stream)
+    start_cubeb_stream(stream, "capture")
 }
 
 fn open_capture_candidate(
@@ -3320,7 +3365,16 @@ fn open_capture_candidate(
         .layout(layout)
         .prefs(prefs)
         .take();
+    eprintln!(
+        "pc-capture: audio stage=latency direction=capture format={} rate={} channels={}",
+        candidate.sample.label(),
+        candidate.rate,
+        candidate.channels
+    );
     let latency_frames = cubeb_latency_frames(context, params.as_ref(), candidate.rate);
+    eprintln!(
+        "pc-capture: audio stage=stream-init direction=capture latencyFrames={latency_frames}"
+    );
     let mut resources = resources;
     resources.requested_latency_frames = latency_frames;
     resources.wasapi_preroll_filter =
@@ -3452,15 +3506,17 @@ pub fn spawn_cubeb_capture(
     stream_generation: u64,
     media_events: SyncSender<MediaStateEvent>,
 ) -> Result<(), String> {
+    let open_attempt = diagnostics.begin_open_attempt();
+    eprintln!("pc-capture: audio stage=open direction=capture generation={stream_generation} attempt={open_attempt}");
     #[cfg(windows)]
     let _com = WindowsComApartment::initialize()
         .map_err(|error| format!("initialize COM for Cubeb input: {error}"))?;
     aec_timing.reset_capture_path();
-    let open_attempt = diagnostics.begin_open_attempt();
     let context = init_cubeb_context("PerfectComms microphone")
         .map_err(|error| format!("initialize Cubeb input context: {error}"))?;
     let explicit = device_id.as_deref().is_some_and(|id| !id.is_empty());
     let devices = if explicit {
+        eprintln!("pc-capture: audio stage=enumerate direction=capture");
         Some(
             context
                 .enumerate_devices(DeviceType::INPUT)
@@ -3469,7 +3525,9 @@ pub fn spawn_cubeb_capture(
     } else {
         None
     };
+    eprintln!("pc-capture: audio stage=preferred-rate direction=capture explicit={explicit}");
     let preferred_rate = context.preferred_sample_rate().unwrap_or(SAMPLE_RATE);
+    eprintln!("pc-capture: audio stage=select direction=capture preferredRate={preferred_rate}");
     let selected = pick_device(
         devices.as_ref(),
         &device_id,
@@ -3527,12 +3585,15 @@ pub fn spawn_cubeb_capture(
                 opened = Some((stream, candidate, latency_frames));
                 break;
             }
-            Err(error) => failures.push(format!(
-                "{}/{}/{}ch: {error}",
-                candidate.sample.label(),
-                candidate.rate,
-                candidate.channels
-            )),
+            Err(error) => {
+                eprintln!("pc-capture: audio stage=open-error direction=capture error={error}");
+                failures.push(format!(
+                    "{}/{}/{}ch: {error}",
+                    candidate.sample.label(),
+                    candidate.rate,
+                    candidate.channels
+                ));
+            }
         }
     }
     let (stream, candidate, latency_frames) =
@@ -4438,10 +4499,7 @@ fn open_stereo_playback_stream<T: CubebPlaybackSample>(
     realtime
         .initialize(PlaybackRealtime::new(resources, sample_rate))
         .map_err(|_| "internal stereo output callback initialization was duplicated".to_string())?;
-    stream
-        .start()
-        .map_err(|error| format!("start failed: {error}"))?;
-    Ok(stream)
+    start_cubeb_stream(stream, "playback")
 }
 
 fn open_mono_playback_stream<T: CubebPlaybackSample>(
@@ -4468,10 +4526,7 @@ fn open_mono_playback_stream<T: CubebPlaybackSample>(
     realtime
         .initialize(PlaybackRealtime::new(resources, sample_rate))
         .map_err(|_| "internal mono output callback initialization was duplicated".to_string())?;
-    stream
-        .start()
-        .map_err(|error| format!("start failed: {error}"))?;
-    Ok(stream)
+    start_cubeb_stream(stream, "playback")
 }
 
 fn open_multichannel_playback_stream<T: CubebPlaybackSample, const CHANNELS: usize>(
@@ -4500,10 +4555,7 @@ fn open_multichannel_playback_stream<T: CubebPlaybackSample, const CHANNELS: usi
         .map_err(|_| {
             "internal multichannel output callback initialization was duplicated".to_string()
         })?;
-    stream
-        .start()
-        .map_err(|error| format!("start failed: {error}"))?;
-    Ok(stream)
+    start_cubeb_stream(stream, "playback")
 }
 
 fn open_playback_candidate(
@@ -4528,8 +4580,17 @@ fn open_playback_candidate(
         .layout(layout)
         .prefs(prefs)
         .take();
+    eprintln!(
+        "pc-capture: audio stage=latency direction=playback format={} rate={} channels={}",
+        candidate.sample.label(),
+        candidate.rate,
+        candidate.channels
+    );
     let latency_frames =
         cubeb_latency_frames(context, params.as_ref(), candidate.rate).max(minimum_latency_frames);
+    eprintln!(
+        "pc-capture: audio stage=stream-init direction=playback latencyFrames={latency_frames}"
+    );
     let stream = match (candidate.sample, candidate.channels) {
         (CubebSampleKind::Float32, 2) => open_stereo_playback_stream::<f32>(
             context,
@@ -4651,6 +4712,7 @@ pub fn spawn_cubeb_playback(
     stream_generation: u64,
     media_events: SyncSender<MediaStateEvent>,
 ) -> Result<(), String> {
+    eprintln!("pc-capture: audio stage=open direction=playback generation={stream_generation}");
     #[cfg(windows)]
     let _com = WindowsComApartment::initialize()
         .map_err(|error| format!("initialize COM for Cubeb output: {error}"))?;
@@ -4658,6 +4720,7 @@ pub fn spawn_cubeb_playback(
         .map_err(|error| format!("initialize Cubeb output context: {error}"))?;
     let explicit = device_id.as_deref().is_some_and(|id| !id.is_empty());
     let devices = if explicit {
+        eprintln!("pc-capture: audio stage=enumerate direction=playback");
         Some(
             context
                 .enumerate_devices(DeviceType::OUTPUT)
@@ -4666,7 +4729,9 @@ pub fn spawn_cubeb_playback(
     } else {
         None
     };
+    eprintln!("pc-capture: audio stage=preferred-rate direction=playback explicit={explicit}");
     let preferred_rate = context.preferred_sample_rate().unwrap_or(SAMPLE_RATE);
+    eprintln!("pc-capture: audio stage=select direction=playback preferredRate={preferred_rate}");
     let selected = pick_device(
         devices.as_ref(),
         &device_id,
@@ -4737,12 +4802,17 @@ pub fn spawn_cubeb_playback(
                     opened = Some((stream, candidate, latency_frames));
                     break;
                 }
-                Err(error) => failures.push(format!(
-                    "{}/{}/{}ch: {error}",
-                    candidate.sample.label(),
-                    candidate.rate,
-                    candidate.channels
-                )),
+                Err(error) => {
+                    eprintln!(
+                        "pc-capture: audio stage=open-error direction=playback error={error}"
+                    );
+                    failures.push(format!(
+                        "{}/{}/{}ch: {error}",
+                        candidate.sample.label(),
+                        candidate.rate,
+                        candidate.channels
+                    ));
+                }
             }
         }
         let Some((stream, candidate, latency_frames)) = opened else {

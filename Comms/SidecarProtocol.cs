@@ -104,8 +104,8 @@ internal static class SidecarProtocol
     public static byte[] EncodeControl(string json)
         => EncodeFrame(TypeControl, Encoding.UTF8.GetBytes(json));
 
-    public static byte[] HelloFrame(int proto, string token)
-        => EncodeControl($"{{\"op\":\"hello\",\"proto\":{proto},\"token\":{JsonString(token)}}}");
+    public static byte[] HelloFrame(int proto, string token, bool localOnly)
+        => EncodeControl($"{{\"op\":\"hello\",\"proto\":{proto},\"token\":{JsonString(token)},\"local_only\":{JsonBool(localOnly)}}}");
 
     public static byte[] SelectDeviceFrame(string id)
         => EncodeControl($"{{\"op\":\"select-device\",\"id\":{JsonString(id)}}}");
@@ -410,8 +410,9 @@ internal static class SidecarProtocol
         }
     }
 
-    public static bool TryReadReady(string json, out int proto, out int rate, out int channels, out string sample)
+    public static bool TryReadReady(string json, out int proto, out int rate, out int channels, out string sample, out bool? localOnly)
     {
+        localOnly = null;
         proto = 0;
         rate = 0;
         channels = 0;
@@ -423,6 +424,7 @@ internal static class SidecarProtocol
             if (!root.TryGetProperty("op", out var op) || op.GetString() != "ready")
                 return false;
             proto = root.TryGetProperty("proto", out var p) ? p.GetInt32() : 0;
+            if (root.TryGetProperty("local_only", out var mode)) localOnly = mode.GetBoolean();
             if (root.TryGetProperty("format", out var fmt))
             {
                 rate = fmt.TryGetProperty("rate", out var r) ? r.GetInt32() : 0;

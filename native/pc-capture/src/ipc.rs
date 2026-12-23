@@ -151,7 +151,7 @@ struct TelemetrySources {
     input: Arc<Mutex<InputConfig>>,
     aec_timing: Arc<AecTiming>,
     media_diagnostics: Arc<MediaDiagnostics>,
-    rtc: Arc<RtcEngine>,
+    rtc: Option<Arc<RtcEngine>>,
     rtc_scheduler: Arc<RtcOpScheduler>,
     #[cfg(windows)]
     obs_recording: Arc<crate::obs_recording::Shared>,
@@ -189,6 +189,18 @@ where
             supervisor.report(worker, &detail);
         })
         .unwrap_or_else(|error| panic!("cannot spawn critical worker {worker}: {error}"))
+}
+
+fn spawn_rtc<F>(
+    name: &'static str,
+    supervisor: &SessionSupervisor,
+    rtc: Option<Arc<RtcEngine>>,
+    run: F,
+) -> Option<std::thread::JoinHandle<()>>
+where
+    F: FnOnce(Arc<RtcEngine>) + Send + 'static,
+{
+    rtc.map(|rtc| spawn_critical_worker(name, supervisor.clone(), move || run(rtc)))
 }
 
 fn spawn_critical_failure_monitor(
@@ -474,7 +486,7 @@ pub enum HelloResult {
 
 pub fn validate_hello(op: &InboundOp, expected_token: &str) -> HelloResult {
     match op {
-        InboundOp::Hello { proto, token } => {
+        InboundOp::Hello { proto, token, .. } => {
             if *proto != PROTO_VERSION {
                 HelloResult::RejectProto
             } else if !ct_eq(token.as_bytes(), expected_token.as_bytes()) {
@@ -1103,7 +1115,11 @@ fn spawn_telemetry_writer(
                 snapshot.input_gain = input.gain;
                 snapshot.input_vad_threshold = input.vad_threshold;
                 snapshot.input_noise_gate_threshold = input.noise_gate_threshold;
-                let receive = sources.rtc.media_receive_snapshot();
+                let receive = sources
+                    .rtc
+                    .as_deref()
+                    .map(RtcEngine::media_receive_snapshot)
+                    .unwrap_or_default();
                 snapshot.media_receive = MediaReceiveStats {
                     active_peers: receive.active_peers,
                     ingress_queue_overflow: receive.ingress_queue_overflow,
@@ -1133,8 +1149,8 @@ fn spawn_telemetry_writer(
                 };
                 snapshot.network_paths = sources
                     .rtc
-                    .network_path_snapshots()
-                    .into_iter()
+                    .iter()
+                    .flat_map(|rtc| rtc.network_path_snapshots())
                     .map(|path| NetworkPathStats {
                         peer_id: path.peer_id,
                         generation: path.generation,
@@ -1158,10 +1174,12 @@ fn spawn_telemetry_writer(
                         remote_rtt_measurements: path.remote_rtt_measurements,
                     })
                     .collect();
-                let encoder_policy = sources.rtc.encoder_policy_snapshot();
-                snapshot.encoder_packet_loss_percent =
-                    u64::from(encoder_policy.packet_loss_percent);
-                snapshot.encoder_bitrate = encoder_policy.bitrate.max(0) as u64;
+                if let Some(rtc) = &sources.rtc {
+                    let encoder_policy = rtc.encoder_policy_snapshot();
+                    snapshot.encoder_packet_loss_percent =
+                        u64::from(encoder_policy.packet_loss_percent);
+                    snapshot.encoder_bitrate = encoder_policy.bitrate.max(0) as u64;
+                }
                 let aec = sources.aec_timing.snapshot(now_ns);
                 snapshot.aec_delay_ms = sources.aec_timing.applied_delay_ms().unwrap_or(0);
                 snapshot.aec_recommended_delay_ms = aec.recommended_delay_ms.max(0) as u64;
@@ -2503,16 +2521,16 @@ impl CaptureMediaTimeline {
 }
 
 pub fn run_session(stream: TcpStream, cfg: &ServerConfig) -> std::io::Result<()> {
-    let Some(reader) = authenticate_session(&stream, cfg)? else {
+    let Some((reader, local_only)) = authenticate_session(&stream, cfg)? else {
         return Ok(());
     };
-    run_authenticated_session(stream, cfg, reader)
+    run_authenticated_session(stream, cfg, reader, local_only)
 }
 
 fn authenticate_session(
     stream: &TcpStream,
     cfg: &ServerConfig,
-) -> std::io::Result<Option<BufReader<TcpStream>>> {
+) -> std::io::Result<Option<(BufReader<TcpStream>, bool)>> {
     stream.set_nodelay(true).ok();
     stream
         .set_write_timeout(Some(Duration::from_millis(250)))
@@ -2539,9 +2557,16 @@ fn authenticate_session(
         eprintln!("pc-capture: startup stage=hello-rejected reason={result:?}");
         return Ok(None);
     }
-    eprintln!("pc-capture: startup stage=hello-accepted");
+    let local_only = matches!(
+        op,
+        InboundOp::Hello {
+            local_only: true,
+            ..
+        }
+    );
+    eprintln!("pc-capture: startup stage=hello-accepted localOnly={local_only}");
     stream.set_read_timeout(None).ok();
-    Ok(Some(reader))
+    Ok(Some((reader, local_only)))
 }
 
 #[allow(clippy::while_let_loop)]
@@ -2549,7 +2574,9 @@ fn run_authenticated_session(
     stream: TcpStream,
     cfg: &ServerConfig,
     mut reader: BufReader<TcpStream>,
+    local_only: bool,
 ) -> std::io::Result<()> {
+    let started = Instant::now();
     // Establish the process-local monotonic epoch before either audio stream can callback.
     let _ = monotonic_ns();
     let conn = Arc::new(Mutex::new(stream.try_clone()?));
@@ -2558,35 +2585,43 @@ fn run_authenticated_session(
     #[cfg(windows)]
     let mut obs_recording = crate::obs_recording::ObsRecording::new();
 
-    // Codec initialization is a session prerequisite even when microphone capture is absent:
-    // receive-only users still need decoding, and a helper that can report levels but never
-    // encode RTP must not advertise itself as ready.
-    eprintln!("pc-capture: startup stage=opus");
-    let encoder = OpusCodec::new().map_err(|error| {
-        eprintln!("pc-capture: opus encoder init failed before ready: {error}");
-        std::io::Error::other(format!("opus encoder init failed: {error}"))
-    })?;
-
-    // The transport is as fundamental as the codec: do not publish `ready` and accept a voice
-    // session that can never establish a peer connection.
     let counters = Arc::new(NativeCounters::default());
     let (local_signal_tx, local_signal_rx) = std::sync::mpsc::channel::<LocalSignal>();
     let rtc_control_signal_tx = local_signal_tx.clone();
-    let rtc = Arc::new(RtcEngine::new_with_counters(
-        local_signal_tx,
-        counters.clone(),
-    ));
+    let voice = if local_only {
+        eprintln!("pc-capture: startup stage=local-preview transport=skipped");
+        None
+    } else {
+        eprintln!("pc-capture: startup stage=opus");
+        let encoder = OpusCodec::new().map_err(|error| {
+            eprintln!("pc-capture: opus encoder init failed before ready: {error}");
+            std::io::Error::other(format!("opus encoder init failed: {error}"))
+        })?;
+        let rtc = Arc::new(RtcEngine::new_with_counters(
+            local_signal_tx,
+            counters.clone(),
+        ));
+        if !rtc.transport_ready() {
+            let detail = rtc
+                .transport_error()
+                .unwrap_or("Pion transport unavailable");
+            eprintln!("pc-capture: startup stage=transport-failed error={detail}");
+            write_frame(
+                &conn,
+                &encode_control(&error_json("transport-init", "Pion transport unavailable")),
+            )?;
+            return Err(std::io::Error::other(format!(
+                "Pion transport init failed: {detail}"
+            )));
+        }
+        eprintln!(
+            "pc-capture: startup stage=transport-ready elapsedMs={}",
+            started.elapsed().as_millis()
+        );
+        Some((encoder, rtc))
+    };
+    let rtc = voice.as_ref().map(|(_, rtc)| rtc.clone());
     let rtc_scheduler = Arc::new(RtcOpScheduler::new());
-    if !rtc.transport_ready() {
-        let detail = rtc
-            .transport_error()
-            .unwrap_or("Pion transport unavailable")
-            .to_string();
-        eprintln!("pc-capture: Pion transport init failed before ready: {detail}");
-        return Err(std::io::Error::other(format!(
-            "Pion transport init failed: {detail}"
-        )));
-    }
     eprintln!("pc-capture: startup stage=dsp");
     let dsp = Arc::new(Mutex::new(crate::dsp::Dsp::new(
         crate::dsp::DspConfig::default(),
@@ -2596,9 +2631,12 @@ fn run_authenticated_session(
     eprintln!("pc-capture: startup stage=ready-write");
     write_frame(
         &conn,
-        &encode_control(&ready_json(&devices, &output_devices)),
+        &encode_control(&ready_json(&devices, &output_devices, local_only)),
     )?;
-    eprintln!("pc-capture: startup stage=ready-sent");
+    eprintln!(
+        "pc-capture: startup stage=ready-sent localOnly={local_only} elapsedMs={}",
+        started.elapsed().as_millis()
+    );
 
     let playback = Arc::new(Mutex::new(PlaybackRing::new(8 * proto::AUDIO_OUT_FRAMES)));
     let monitor_playback = Arc::new(Mutex::new(PlaybackRing::new(MONITOR_RING_CAPACITY_PAIRS)));
@@ -2676,88 +2714,92 @@ fn run_authenticated_session(
         session_supervisor.clone(),
     );
     let rtc_stop = Arc::new(AtomicBool::new(false));
-    let ctrl_rtc = rtc.clone();
     let ctrl_scheduler = rtc_scheduler.clone();
     let ctrl_signal_tx = rtc_control_signal_tx;
-    let ctrl_handle = spawn_critical_worker("rtc-control", session_supervisor.clone(), move || {
-        while let Some(work) = ctrl_scheduler.recv() {
-            match work {
-                RtcWork::IceServers(servers) => ctrl_rtc.set_ice_servers(&servers),
-                RtcWork::Peer(peer_id, mut pending) => {
-                    let generation = pending.generation;
-                    if !ctrl_scheduler.is_current(&peer_id, generation) {
-                        continue;
-                    }
-                    let acknowledge = |state: &str| {
-                        let _ = ctrl_signal_tx.send(LocalSignal::PeerState {
-                            peer_id: peer_id.clone(),
-                            generation,
-                            state: state.to_string(),
-                        });
-                    };
-                    if pending.remove {
-                        if ctrl_rtc.remove_peer(&peer_id, generation)
-                            && ctrl_scheduler.is_current(&peer_id, generation)
-                        {
+    let ctrl_handle = spawn_rtc(
+        "rtc-control",
+        &session_supervisor,
+        rtc.clone(),
+        move |ctrl_rtc| {
+            while let Some(work) = ctrl_scheduler.recv() {
+                match work {
+                    RtcWork::IceServers(servers) => ctrl_rtc.set_ice_servers(&servers),
+                    RtcWork::Peer(peer_id, mut pending) => {
+                        let generation = pending.generation;
+                        if !ctrl_scheduler.is_current(&peer_id, generation) {
+                            continue;
+                        }
+                        let acknowledge = |state: &str| {
+                            let _ = ctrl_signal_tx.send(LocalSignal::PeerState {
+                                peer_id: peer_id.clone(),
+                                generation,
+                                state: state.to_string(),
+                            });
+                        };
+                        if pending.remove {
+                            if ctrl_rtc.remove_peer(&peer_id, generation)
+                                && ctrl_scheduler.is_current(&peer_id, generation)
+                            {
+                                ctrl_scheduler.mark_applied(&peer_id, generation);
+                                acknowledge("native-peer-removed");
+                            }
+                            continue;
+                        }
+                        if let Some((offerer, relay_only, min_encoder_epoch)) = pending.add.take() {
+                            if !ctrl_rtc.add_peer(
+                                peer_id.clone(),
+                                offerer,
+                                relay_only,
+                                generation,
+                                min_encoder_epoch,
+                            ) {
+                                continue;
+                            }
+                            if !ctrl_scheduler.is_current(&peer_id, generation) {
+                                continue;
+                            }
                             ctrl_scheduler.mark_applied(&peer_id, generation);
-                            acknowledge("native-peer-removed");
+                            acknowledge("native-peer-added");
                         }
-                        continue;
-                    }
-                    if let Some((offerer, relay_only, min_encoder_epoch)) = pending.add.take() {
-                        if !ctrl_rtc.add_peer(
-                            peer_id.clone(),
-                            offerer,
-                            relay_only,
-                            generation,
-                            min_encoder_epoch,
-                        ) {
-                            continue;
+                        // A restart may carry a new ICE policy/server snapshot. Apply it before a
+                        // coalesced remote offer so Pion gathers the answer from that snapshot rather
+                        // than answering first and updating the configuration too late.
+                        if let Some((relay_only, create_offer)) = pending.restart.take() {
+                            if !ctrl_scheduler.is_current(&peer_id, generation) {
+                                continue;
+                            }
+                            if !ctrl_rtc.restart_ice(&peer_id, generation, relay_only, create_offer)
+                            {
+                                continue;
+                            }
+                            acknowledge("native-ice-restarted");
                         }
-                        if !ctrl_scheduler.is_current(&peer_id, generation) {
-                            continue;
+                        if let Some((sdp_type, sdp)) = pending.remote_sdp.take() {
+                            if !ctrl_scheduler.is_current(&peer_id, generation) {
+                                continue;
+                            }
+                            if !ctrl_rtc.set_remote_sdp(&peer_id, generation, &sdp_type, &sdp) {
+                                continue;
+                            }
+                            acknowledge("native-remote-sdp-applied");
                         }
-                        ctrl_scheduler.mark_applied(&peer_id, generation);
-                        acknowledge("native-peer-added");
-                    }
-                    // A restart may carry a new ICE policy/server snapshot. Apply it before a
-                    // coalesced remote offer so Pion gathers the answer from that snapshot rather
-                    // than answering first and updating the configuration too late.
-                    if let Some((relay_only, create_offer)) = pending.restart.take() {
-                        if !ctrl_scheduler.is_current(&peer_id, generation) {
-                            continue;
-                        }
-                        if !ctrl_rtc.restart_ice(&peer_id, generation, relay_only, create_offer) {
-                            continue;
-                        }
-                        acknowledge("native-ice-restarted");
-                    }
-                    if let Some((sdp_type, sdp)) = pending.remote_sdp.take() {
-                        if !ctrl_scheduler.is_current(&peer_id, generation) {
-                            continue;
-                        }
-                        if !ctrl_rtc.set_remote_sdp(&peer_id, generation, &sdp_type, &sdp) {
-                            continue;
-                        }
-                        acknowledge("native-remote-sdp-applied");
-                    }
-                    while let Some(candidate) = pending.candidates.pop_front() {
-                        if !ctrl_scheduler.is_current(&peer_id, generation) {
-                            break;
-                        }
-                        if !ctrl_rtc.add_ice_candidate(&peer_id, generation, &candidate) {
-                            break;
+                        while let Some(candidate) = pending.candidates.pop_front() {
+                            if !ctrl_scheduler.is_current(&peer_id, generation) {
+                                break;
+                            }
+                            if !ctrl_rtc.add_ice_candidate(&peer_id, generation, &candidate) {
+                                break;
+                            }
                         }
                     }
                 }
             }
-        }
-    });
+        },
+    );
 
     let writer_ring = ring_consumer.clone();
     let writer_stop = stop.clone();
     let writer_dsp = dsp.clone();
-    let writer_rtc = rtc.clone();
     let writer_input = input.clone();
     let writer_telemetry = telemetry.clone();
     let writer_counters = counters.clone();
@@ -2768,7 +2810,7 @@ fn run_authenticated_session(
     let writer_monitor_playback = monitor_playback.clone();
     let writer_monitor_state = monitor_state.clone();
     let writer_handle = spawn_critical_worker("encoder", session_supervisor.clone(), move || {
-        let mut encoder = encoder;
+        let mut voice = voice;
         let mut level_cadence = LevelCadence::new(Instant::now());
         let mut last_dropped = 0u64;
         let mut last_capture_stream = None;
@@ -2807,17 +2849,19 @@ fn run_authenticated_session(
                     }
                     last_render = None;
                 }
-                if let Err(error) = encoder.reset_encoder() {
-                    writer_counters.opus_errors.fetch_add(1, Ordering::Relaxed);
-                    writer_privacy.fail();
-                    eprintln!("pc-capture: Opus privacy reset failed: {error}");
-                    return;
-                }
-                if !writer_rtc.advance_encoder_epoch(requested_epoch) {
-                    writer_counters.opus_errors.fetch_add(1, Ordering::Relaxed);
-                    writer_privacy.fail();
-                    eprintln!("pc-capture: RTP privacy drain exceeded {}ms", 500);
-                    return;
+                if let Some((encoder, writer_rtc)) = &mut voice {
+                    if let Err(error) = encoder.reset_encoder() {
+                        writer_counters.opus_errors.fetch_add(1, Ordering::Relaxed);
+                        writer_privacy.fail();
+                        eprintln!("pc-capture: Opus privacy reset failed: {error}");
+                        return;
+                    }
+                    if !writer_rtc.advance_encoder_epoch(requested_epoch) {
+                        writer_counters.opus_errors.fetch_add(1, Ordering::Relaxed);
+                        writer_privacy.fail();
+                        eprintln!("pc-capture: RTP privacy drain exceeded {}ms", 500);
+                        return;
+                    }
                 }
                 encoder_history_is_reset = true;
                 noise_gate.reset();
@@ -3017,6 +3061,9 @@ fn run_authenticated_session(
                 if !transmit_enabled {
                     continue;
                 }
+                let Some((encoder, writer_rtc)) = &mut voice else {
+                    continue;
+                };
                 let policy = writer_rtc.encoder_policy_snapshot();
                 if policy.generation != applied_encoder_policy_generation {
                     if let Err(error) =
@@ -3146,7 +3193,6 @@ fn run_authenticated_session(
     }
     let (dec_op_tx, dec_op_rx) = std::sync::mpsc::channel::<DecoderOp>();
 
-    let drain_rtc = rtc.clone();
     let drain_stop = rtc_stop.clone();
     let drain_playback = playback.clone();
     let drain_monitor_playback = monitor_playback.clone();
@@ -3162,8 +3208,11 @@ fn run_authenticated_session(
     let drain_counters = counters.clone();
     #[cfg(windows)]
     let drain_obs = obs_recording.shared.clone();
-    let drain_handle =
-        spawn_critical_worker("decoder-mixer", session_supervisor.clone(), move || {
+    let drain_handle = spawn_rtc(
+        "decoder-mixer",
+        &session_supervisor,
+        rtc.clone(),
+        move |drain_rtc| {
             let mut decoders: HashMap<String, OpusCodec> = HashMap::new();
             let mut last_seq: HashMap<String, u16> = HashMap::new();
             let mut encoded: HashMap<String, EncodedPacketBuffer> = HashMap::new();
@@ -3380,10 +3429,11 @@ fn run_authenticated_session(
                     next_tick = now;
                 }
             }
-        });
+        },
+    );
 
     let signal_conn = conn.clone();
-    let signal_handle =
+    let signal_handle = (!local_only).then(|| {
         spawn_critical_worker("signaling-writer", session_supervisor.clone(), move || {
             while let Ok(sig) = local_signal_rx.recv() {
                 let json = match sig {
@@ -3408,7 +3458,8 @@ fn run_authenticated_session(
                     break;
                 }
             }
-        });
+        })
+    });
 
     let mut qualified_hfp_route = false;
     let mut hfp_route_cache = HfpRouteCache::default();
@@ -3448,6 +3499,29 @@ fn run_authenticated_session(
                     Ok(op) => op,
                     Err(_) => continue,
                 };
+                if local_only
+                    && !matches!(
+                        op,
+                        InboundOp::Start
+                            | InboundOp::Warm
+                            | InboundOp::Stop
+                            | InboundOp::Ping
+                            | InboundOp::SelectDevice { .. }
+                            | InboundOp::SelectOutputDevice { .. }
+                            | InboundOp::ConfigureAudioRoute { .. }
+                            | InboundOp::SetDsp { .. }
+                            | InboundOp::SetDiagnostics { .. }
+                            | InboundOp::SetMonitor { .. }
+                            | InboundOp::SetInput { .. }
+                            | InboundOp::SetSynthetic { .. }
+                    )
+                {
+                    let error = error_json("local-only", "Voice commands require a voice session");
+                    if write_frame(&conn, &encode_control(&error)).is_err() {
+                        break 'control;
+                    }
+                    continue;
+                }
                 match op {
                     InboundOp::PrivateRadio { active, receivers } => {
                         let scope = proto::PrivateRadioScope::new(active, receivers);
@@ -3457,7 +3531,9 @@ fn run_authenticated_session(
                                 &encoder_privacy,
                                 &ring_consumer,
                                 |epoch| {
-                                    rtc.set_private_radio(scope.active, &scope.receivers, epoch)
+                                    rtc.as_ref().is_some_and(|rtc| {
+                                        rtc.set_private_radio(scope.active, &scope.receivers, epoch)
+                                    })
                                 },
                             ) {
                                 eprintln!(
@@ -3585,11 +3661,18 @@ fn run_authenticated_session(
                             None
                         }
                         .unwrap_or_else(|| {
+                            let start = Instant::now();
+                            eprintln!("pc-capture: startup stage=route-plan capture={capture_mode:?} synthetic={synthetic}");
                             let plan = plan_hfp_audio_route(
                                 &input_id,
                                 &output_id,
                                 synthetic,
                                 capture_active,
+                            );
+                            eprintln!(
+                                "pc-capture: startup stage=route-planned hfp={} elapsedMs={}",
+                                plan.is_some(),
+                                start.elapsed().as_millis()
                             );
                             hfp_route_cache.store(request, plan.clone());
                             plan
@@ -4338,12 +4421,18 @@ fn run_authenticated_session(
     telemetry_stop.store(true, Ordering::Release);
     playback_watchdog_handle.join().ok();
     writer_handle.join().ok();
-    drain_handle.join().ok();
+    if let Some(handle) = drain_handle {
+        handle.join().ok();
+    }
     telemetry_handle.join().ok();
     rtc_scheduler.close();
-    ctrl_handle.join().ok();
+    if let Some(handle) = ctrl_handle {
+        handle.join().ok();
+    }
     drop(rtc);
-    signal_handle.join().ok();
+    if let Some(handle) = signal_handle {
+        handle.join().ok();
+    }
     drop(critical_tx);
     critical_monitor_handle.join().ok();
     if let Some(deadline) = cleanup_deadline {
@@ -4374,11 +4463,11 @@ pub fn serve(cfg: ServerConfig) -> std::io::Result<()> {
         }
     });
 
-    let (first, reader) = loop {
+    let (first, reader, local_only) = loop {
         eprintln!("pc-capture: startup stage=accept");
         let candidate = accept_single(&listener)?;
-        if let Some(reader) = authenticate_session(&candidate, &cfg)? {
-            break (candidate, reader);
+        if let Some((reader, local_only)) = authenticate_session(&candidate, &cfg)? {
+            break (candidate, reader, local_only);
         }
     };
     connected.store(true, Ordering::Relaxed);
@@ -4390,7 +4479,7 @@ pub fn serve(cfg: ServerConfig) -> std::io::Result<()> {
         }
     });
 
-    let result = run_authenticated_session(first, &cfg, reader);
+    let result = run_authenticated_session(first, &cfg, reader, local_only);
 
     drop(listener);
     let _ = std::fs::remove_file(&cfg.handshake_path);
@@ -5494,6 +5583,7 @@ mod tests {
         let op = InboundOp::Hello {
             proto: PROTO_VERSION,
             token: "good".into(),
+            local_only: false,
         };
         assert!(matches!(validate_hello(&op, "good"), HelloResult::Accept));
     }
@@ -5503,6 +5593,7 @@ mod tests {
         let op = InboundOp::Hello {
             proto: PROTO_VERSION,
             token: "bad".into(),
+            local_only: true,
         };
         assert!(matches!(
             validate_hello(&op, "good"),

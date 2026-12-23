@@ -28,6 +28,12 @@ Find your symptom below. HUD connection messages are explained in [Compatibility
 3. Check **Mic Volume** and **Mic Sensitivity**.
 4. Grant the game microphone permission in your OS. On Android, grant it to Starlight; without it you can hear others but your mic stays off.
 
+## Devices appear but audio won't start
+
+On desktop, enable **Voice settings > Advanced > Diagnostics** before testing. From the main menu, test the microphone and speaker separately. These tests run locally without connecting to other players. Then join a voice lobby with another player. If only lobby voice fails, press **Refresh Connection** once to retry network setup.
+
+Include the newest `BepInEx/VoiceChatDiagnostics/voicechat_*.log` and `BepInEx/LogOutput.log` in your report. Say which tests worked and when you joined the lobby.
+
 ## Connection is stuck
 
 Press **Refresh Voice Connection** (<kbd>F7</kbd> by default, 10-second cooldown) to rebuild your local voice session. HUD messages are explained in [Compatibility](/compatibility#connection-status-messages).

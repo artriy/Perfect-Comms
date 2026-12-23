@@ -24,7 +24,8 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
         NetworkStream Stream,
         WriterSession Writer,
         int ManagedGeneration,
-        HeartbeatState Heartbeat);
+        HeartbeatState Heartbeat,
+        bool LocalOnly);
 
     private sealed class WriteRequest
     {
@@ -198,7 +199,7 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
         => includesIceServers ? InitialConfigurationWithIce : InitialConfigurationWithoutIce;
 
 
-    private readonly Func<string, string, SidecarLaunchResult> _launch;
+    private readonly Func<string, bool, SidecarLaunchResult> _launch;
     private readonly Action? _beforeWrite;
     private readonly object _gate = new();
     private WriterSession? _writer;
@@ -240,14 +241,14 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
     public bool CleanupComplete => Volatile.Read(ref _cleanupComplete) != 0;
 
     public SidecarVoiceClient(
-        Func<string, string, SidecarLaunchResult> launch,
+        Func<string, bool, SidecarLaunchResult> launch,
         Action? beforeWrite = null)
     {
         _launch = launch;
         _beforeWrite = beforeWrite;
     }
 
-    public bool Start(string? micDevice, string? spkDevice)
+    public bool Start(string? micDevice, string? spkDevice, bool localOnly = false)
     {
         Stop();
         Volatile.Write(ref _lastDiagnosticsEnabled, -1);
@@ -255,12 +256,12 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
         var generation = Volatile.Read(ref _startGeneration);
         VoiceDiagnostics.Log(
             "sidecar.lifecycle",
-            $"event=start-request proto={Proto} generation={generation} input={DescribeDeviceForDiagnostics(micDevice)} output={DescribeDeviceForDiagnostics(spkDevice)}");
+            $"event=start-request proto={Proto} generation={generation} localOnly={localOnly} input={DescribeDeviceForDiagnostics(micDevice)} output={DescribeDeviceForDiagnostics(spkDevice)}");
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         SidecarLaunchResult launch;
         try
         {
-            launch = _launch(token, micDevice ?? "");
+            launch = _launch(token, localOnly);
         }
         catch (Exception ex)
         {
@@ -301,12 +302,13 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
 
         try
         {
-            var hello = SidecarProtocol.HelloFrame(Proto, token);
-            WriteHandshakeCommand(stream, hello, "hello", $"proto={Proto}");
+            var started = Environment.TickCount64;
+            var hello = SidecarProtocol.HelloFrame(Proto, token, localOnly);
+            WriteHandshakeCommand(stream, hello, "hello", $"proto={Proto} localOnly={localOnly}");
 
-            if (!ReadReady(stream, out var outputDevices, out var error))
+            if (!ReadReady(stream, localOnly, out var outputDevices, out var error))
             {
-                VoiceDiagnostics.Log("sidecar", "handshake failed: " + error);
+                VoiceDiagnostics.Log("sidecar", $"handshake failed: {error} pid={launch.Pid} localOnly={localOnly} elapsedMs={Environment.TickCount64 - started}");
                 try { client.Close(); } catch { }
                 KillLaunch();
                 SetHealth(CaptureHealth.Dead);
@@ -315,7 +317,7 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
             _outputDevices = outputDevices;
             VoiceDiagnostics.Log(
                 "sidecar.lifecycle",
-                $"event=protocol-ready proto={Proto} rate=48000 sample=f32 outputDevices={outputDevices.Length}");
+                $"event=protocol-ready proto={Proto} rate=48000 sample=f32 outputDevices={outputDevices.Length} pid={launch.Pid} localOnly={localOnly} elapsedMs={Environment.TickCount64 - started}");
 
             // The authenticated control/media engine is useful even when this client is muted or
             // has no microphone. Device/output selection and capture start are applied exactly once
@@ -360,9 +362,10 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
         {
             LastInboundTick = Environment.TickCount64,
         };
-        var workerState = new ReaderLoopState(stream, writer, generation, heartbeatState);
+        var workerState = new ReaderLoopState(stream, writer, generation, heartbeatState, localOnly);
         reader.Start(workerState);
         heartbeat.Start(workerState);
+        if (localOnly) SynchronizeDiagnosticsSampling(VoiceDiagnostics.IsEnabled);
         VoiceDiagnostics.Log("sidecar.lifecycle", $"event=running proto={Proto} pid={launch.Pid}");
         return true;
     }
@@ -896,7 +899,7 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
         return builder.ToString();
     }
 
-    private bool ReadReady(NetworkStream stream, out VoiceDeviceInfo[] outputDevices, out string error)
+    private static bool ReadReady(NetworkStream stream, bool localOnly, out VoiceDeviceInfo[] outputDevices, out string error)
     {
         outputDevices = Array.Empty<VoiceDeviceInfo>();
         error = "";
@@ -927,12 +930,14 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
                     error = $"helper error {code}: {msg}";
                     return false;
                 }
-                if (!SidecarProtocol.TryReadReady(json, out var proto, out var rate, out _, out var sample))
+                if (!SidecarProtocol.TryReadReady(json, out var proto, out var rate, out _, out var sample, out var helperLocalOnly))
                 {
                     error = "first frame was not ready";
                     return false;
                 }
                 if (proto != Proto) { error = $"proto mismatch helper={proto} mod={Proto}"; return false; }
+                if (helperLocalOnly.GetValueOrDefault() != localOnly)
+                { error = $"session mode mismatch helperLocalOnly={helperLocalOnly?.ToString() ?? "missing"}"; return false; }
                 if (rate != 48000 || sample != "f32") { error = $"format mismatch rate={rate} sample={sample}"; return false; }
                 if (SidecarProtocol.TryReadOutputDevices(json, out var devs))
                     outputDevices = devs.ToArray();
@@ -2183,6 +2188,8 @@ internal sealed class SidecarVoiceClient : ISidecarVoiceClient
             {
                 Interlocked.Increment(ref heartbeatState.SentPingRound);
                 writer.Write(ping);
+                if (workerState.LocalOnly)
+                    SynchronizeDiagnosticsSampling(VoiceDiagnostics.IsEnabled);
             }
             catch (Exception ex)
             {

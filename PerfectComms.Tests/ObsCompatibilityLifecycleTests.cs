@@ -157,6 +157,36 @@ public sealed class ObsCompatibilityLifecycleTests
         }
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, null)]
+    public async Task WrongSessionModeCannotPublishAHealthyHelper(bool preview, bool? replyMode)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var client = new SidecarVoiceClient((_, localOnly) =>
+        {
+            Assert.Equal(preview, localOnly);
+            return new SidecarLaunchResult { Success = true, Port = ((IPEndPoint)listener.LocalEndpoint).Port };
+        });
+        var server = Task.Run(async () =>
+        {
+            using var connection = await listener.AcceptTcpClientAsync(timeout.Token);
+            var stream = connection.GetStream();
+            using var hello = await ReadControl(stream, timeout.Token);
+            Assert.Equal(preview, hello.RootElement.GetProperty("local_only").GetBoolean());
+            var mode = replyMode.HasValue ? $"\"local_only\":{JsonSerializer.Serialize(replyMode.Value)}," : "";
+            await stream.WriteAsync(SidecarProtocol.EncodeControl(
+                $"{{\"op\":\"ready\",\"proto\":{SidecarVoiceClient.Proto},{mode}\"format\":{{\"rate\":48000,\"channels\":1,\"sample\":\"f32\"}}}}"), timeout.Token);
+        }, timeout.Token);
+        Assert.False(client.Start(null, null, localOnly: preview));
+        await server;
+        Assert.Equal(CaptureHealth.Dead, client.Health);
+    }
+
     private static async Task<JsonDocument> ReadControl(NetworkStream stream, CancellationToken cancellationToken)
     {
         var header = new byte[SidecarProtocol.HeaderBytes];

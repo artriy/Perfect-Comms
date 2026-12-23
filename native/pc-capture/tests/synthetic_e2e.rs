@@ -113,6 +113,10 @@ fn spawn_helper(exe: &str, handshake: &Path, owner_pid: Option<u32>) -> KillOnDr
             });
         }
     });
+    start_helper(Path::new(exe), handshake, owner_pid)
+}
+
+fn start_helper(exe: &Path, handshake: &Path, owner_pid: Option<u32>) -> KillOnDrop {
     let mut command = Command::new(exe);
     command
         .arg("--handshake")
@@ -146,6 +150,96 @@ fn wait_for_port(handshake: &Path, timeout: Duration) -> u16 {
         std::thread::sleep(Duration::from_millis(20));
     }
     panic!("helper never wrote handshake port: {}", handshake.display());
+}
+
+#[test]
+fn preview_without_pion_reports_levels_but_cannot_send_voice() {
+    let original = Path::new(env!("CARGO_BIN_EXE_pc-capture"));
+    let root = unique_handshake_path("preview").with_extension("dir");
+    std::fs::create_dir(&root).unwrap();
+    let exe = root.join(original.file_name().unwrap());
+    std::fs::copy(original, &exe).unwrap();
+    for local_only in [true, false] {
+        let hs = root.join(format!("handshake-{local_only}.json"));
+        let mut guard = start_helper(&exe, &hs, None);
+        let port = wait_for_port(&hs, Duration::from_secs(5));
+        let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut reader = BufReader::new(client.try_clone().unwrap());
+        let mut receive = || {
+            let Frame::Control(body) = read_frame(&mut reader).unwrap() else {
+                panic!("unexpected raw audio from helper");
+            };
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()
+        };
+        client
+            .write_all(&encode_control(
+                &serde_json::json!({
+                    "op": "hello", "proto": 18, "token": "e2e-token", "local_only": local_only
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let first = receive();
+        if local_only {
+            assert_eq!(first["op"], "ready");
+            assert_eq!(first["local_only"], true);
+            for command in [
+                r#"{"op":"peer-add","peer_id":"peer","generation":1,"offerer":true}"#,
+                r#"{"op":"set-obs-recording","enabled":true,"mode":0}"#,
+                r#"{"op":"set-diagnostics","enabled":true}"#,
+                r#"{"op":"start"}"#,
+                r#"{"op":"ping"}"#,
+            ] {
+                client.write_all(&encode_control(command)).unwrap();
+            }
+            let mut rejected = 0;
+            let mut pong = false;
+            let mut level = false;
+            let mut stats = false;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline && !(pong && level && stats && rejected == 2) {
+                let message = receive();
+                match message["op"].as_str() {
+                    Some("error") => {
+                        assert_eq!(message["code"], "local-only");
+                        rejected += 1;
+                    }
+                    Some("level") => level |= message["peak"].as_f64().unwrap() > 0.0,
+                    Some("pong") => pong = true,
+                    Some("stats") => {
+                        assert_eq!(message["opus_encoded"], 0);
+                        assert_eq!(message["rtp_tx_attempts"], 0);
+                        stats = message["capture_frames"].as_u64().unwrap() > 0
+                            && message["diagnostics"]["capture"]["running"] == true;
+                    }
+                    Some("local-candidate" | "local-sdp") => panic!("preview signaled a peer"),
+                    _ => {}
+                }
+            }
+            assert_eq!(rejected, 2);
+            assert!(
+                pong && level && stats,
+                "preview failed: pong={pong} level={level} stats={stats}"
+            );
+            client
+                .write_all(&encode_control(r#"{"op":"stop"}"#))
+                .unwrap();
+        } else {
+            assert_eq!(first["op"], "error");
+            assert_eq!(first["code"], "transport-init");
+        }
+        drop(reader);
+        drop(client);
+        let status = guard
+            .wait_for_exit(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(status.success(), local_only);
+    }
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

@@ -193,7 +193,7 @@ internal sealed class FirstRunDesktopAudioHost : IFirstRunDesktopAudioHost
         SidecarVoiceCallbacks callbacks,
         out string failure)
     {
-        var lease = SidecarVoiceHost.TryAcquire(callbacks, out failure);
+        var lease = SidecarVoiceHost.TryAcquire(callbacks, out failure, localOnly: true);
         return lease == null ? null : new FirstRunDesktopAudioLease(lease);
     }
 }

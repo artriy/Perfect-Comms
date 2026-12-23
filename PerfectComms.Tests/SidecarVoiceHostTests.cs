@@ -802,6 +802,38 @@ public sealed class SidecarVoiceHostTests
     }
 
     [Fact]
+    public async Task StandalonePreviewSkipsObsAndPeerCommandsUntilRoomTakesOver()
+    {
+        var preview = new FakeSidecarVoiceClient();
+        var room = new FakeSidecarVoiceClient();
+        var host = new SidecarVoiceHostCore(
+            () => preview.DisposeCount == 0 ? preview : room,
+            () => true,
+            () => new SidecarObsRecordingSettings(true, VoiceObsRecordingMode.PerPlayer));
+        var local = Assert.IsType<SidecarVoiceLease>(host.TryAcquire(Callbacks(), out _, localOnly: true));
+        Assert.True(local.EnsureStarted("mic", "speaker"));
+        Assert.True(preview.LocalOnly);
+        host.ApplyObsCompatibilityMode();
+        host.ApplyObsRecording();
+        Assert.True(local.ConfigureAudioRouteAndWait("mic", "speaker", SidecarCaptureMode.Transmit, false));
+        Assert.True(local.SendOutputTestFrameAndWait(new[] { 0f, 0f }));
+        await AwaitCompletion(local.ReleaseAsync());
+        Assert.Empty(preview.GameStates);
+        Assert.Empty(preview.ObsCompatibilityCalls);
+        Assert.Empty(preview.ObsRecordingCalls);
+        Assert.Single(preview.AudioRouteCalls);
+        Assert.Single(preview.OutputFrames);
+
+        var voice = Assert.IsType<SidecarVoiceLease>(host.TryAcquire(Callbacks(), out _));
+        Assert.True(voice.EnsureStarted("mic", "speaker"));
+        Assert.False(room.LocalOnly);
+        Assert.True(voice.SendOutputTestFrameAndWait(new[] { 0f, 0f }));
+        Assert.Equal(new[] { true }, room.ObsCompatibilityCalls);
+        Assert.True(Assert.Single(room.ObsRecordingCalls).Enabled);
+        await AwaitCompletion(voice.ReleaseAsync());
+    }
+
+    [Fact]
     public async Task ObsCompatibilityUsesCurrentSettingAfterColdStartAndHelperReplacement()
     {
         var enabled = false;
@@ -1454,8 +1486,11 @@ public sealed class SidecarVoiceHostTests
             Count(_onPeerState) + Count(_onLevel) + Count(_onPeerLevels) + Count(_onCaptureState) + Count(_onPlaybackState) +
             Count(_onObsRecordingStatus);
 
-        public bool Start(string? micDevice, string? spkDevice)
+        public bool LocalOnly { get; private set; }
+
+        public bool Start(string? micDevice, string? spkDevice, bool localOnly)
         {
+            LocalOnly = localOnly;
             Interlocked.Increment(ref StartCountBacking);
             StartEntered?.Set();
             AllowStart?.Wait(TimeSpan.FromSeconds(5));
