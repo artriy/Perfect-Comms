@@ -59,9 +59,9 @@ More BepInEx detail: [official IL2CPP installation guide](https://docs.bepinex.d
 
 ## Android on Starlight
 
-[Get Starlight for Android](https://allofus.dev/starlight/#download). You don't need to download a DLL from GitHub or copy files into the game.
+If you don't have the app, [get Starlight for Android](https://allofus.dev/starlight/#download). You don't need a separate DLL.
 
-1. Search for **Perfect Comms** in the app, or tap **Open in Starlight** if it appears in [Quick setup](/). Choose the same version as your host.
+1. [Open Perfect Comms in Starlight](starlight://mods/com.edgetel.perfectcomms) and choose the same version as your host. If the link doesn't open the app, search for **Perfect Comms** in Starlight.
 2. Launch Among Us through Starlight. Follow the first-time setup or open **Options > Voice settings**.
 3. Allow microphone access when you test the mic or first try to speak. If you decline, you can still listen.
 
@@ -89,7 +89,7 @@ On Linux/Proton and macOS/Wine, Perfect Comms runs a native audio helper outside
 When a newer release exists, a main-menu card appears: **View release** opens the release page and **Dismiss** hides the card for that menu visit. The card waits while a Perfect Comms panel or first-time setup is open. Updates are never installed automatically.
 
 - **Desktop:** close the game and replace `BepInEx/plugins/PerfectComms.dll`. Leave BepInEx unchanged.
-- **Android:** check Starlight for Perfect Comms updates. The desktop download isn't needed.
+- **Android:** open [Perfect Comms in Starlight](starlight://mods/com.edgetel.perfectcomms) to check for updates. The desktop download isn't needed.
 
 Settings survive the update. They live in one user-wide file in the game's persistent data folder, shared by every Among Us installation on the same account.
 

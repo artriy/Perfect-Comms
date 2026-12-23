@@ -56,14 +56,15 @@ onMounted(() => {
         <div class="text">
           <div class="pc-name">Platform</div>
           <div v-if="platform === 'desktop'" class="pc-hint">Windows, Linux (Proton) or macOS (Wine/CrossOver).</div>
-          <div v-else class="pc-hint">On Android, launch Among Us through Starlight.</div>
+          <div v-else class="pc-hint">Need the app? <a href="https://allofus.dev/starlight/#download">Get Starlight for Android</a>.</div>
         </div>
         <PanelSegmented v-model="platform" class="choice" :options="platforms" label="Platform" />
       </div>
       <div class="pc-row">
         <div class="text">
           <div class="pc-name">Host version</div>
-          <div class="pc-hint">Choose the same version as your host. Hosting? Use the latest release.</div>
+          <div v-if="platform === 'desktop'" class="pc-hint">Choose the same version as your host. Hosting? Use the latest release.</div>
+          <div v-else class="pc-hint">Choose the same version as your host. Hosting? Pick a version everyone can install.</div>
         </div>
         <PanelSelector v-model="tag" class="choice" :options="versionOptions" label="host version" />
       </div>
@@ -86,14 +87,12 @@ onMounted(() => {
       <div v-else class="pc-row">
         <div class="text">
           <div class="pc-name">Perfect Comms {{ tag }}</div>
-          <div v-if="release.starlight" class="pc-hint">
-            Select {{ tag }} in the app.
+          <div class="pc-hint">
+            {{ release.starlight ? 'Select this version in the app.' : 'Check whether this version is available in the app.' }}
             <a :href="withBase('/install#android-on-starlight')">Setup guide</a>
           </div>
-          <div v-else class="pc-hint">Check availability in <a href="https://allofus.dev/starlight/#download">Starlight</a>. No separate DLL needed.</div>
         </div>
-        <a v-if="release.starlight" class="download choice" href="starlight://mods/com.edgetel.perfectcomms">Open in Starlight</a>
-        <a v-else class="download choice" :href="withBase('/install#android-on-starlight')">Starlight setup guide</a>
+        <a class="download choice" href="starlight://mods/com.edgetel.perfectcomms">Open in Starlight</a>
       </div>
     </div>
 
@@ -174,7 +173,7 @@ onMounted(() => {
           </button>
           <div class="text">
             <div class="pc-name">Perfect Comms in Starlight</div>
-            <div class="pc-hint">Check that Starlight offers Perfect Comms {{ tag }} for your lobby. Select it in the app and launch Among Us.</div>
+            <div class="pc-hint">Enable Perfect Comms {{ tag }} and launch Among Us through Starlight. No separate DLL needed.</div>
           </div>
         </div>
         <div class="pc-row step">

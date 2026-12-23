@@ -41,7 +41,7 @@ async function starlightVersions(): Promise<Set<string>> {
       }
     }
   } catch (error) {
-    console.warn('Starlight catalog unavailable, linking to the Android setup guide instead.', error)
+    console.warn('Starlight catalog unavailable. Check version availability in the app.', error)
   }
   return versions
 }
