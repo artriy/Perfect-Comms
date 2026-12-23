@@ -10,12 +10,12 @@ Optional Windows x64 plugin for native Windows Perfect Comms and 64-bit OBS Stud
    - **Portable OBS 33 or newer:** copy `plugins` into the portable OBS root, next to `bin`. Portable OBS ignores ProgramData.
    - **OBS 32, installed or portable:** copy only `plugins\perfect-comms-obs\perfect-comms-obs.dll` into the OBS installation's `obs-plugins\64bit` folder.
    - **Upgrading to OBS 33:** keep the new DLL directly under `plugins\perfect-comms-obs`. Remove any old `perfect-comms-obs.dll` in `obs-plugins\64bit` or `%ProgramData%\obs-studio\plugins\perfect-comms-obs\bin\64bit`. Keep existing sources and scenes.
-3. In Perfect Comms **Voice Settings > Audio**, enable **OBS Recording Integration**, then join voice. Set **Separate Voice Files** to **Per player** (default) or **Alive / dead**. Mode changes apply to the next recording.
+3. In Perfect Comms **Voice settings > Audio**, enable **OBS recording integration**. Host or join an online lobby. Voice connects automatically. Set **Separate Voice Files** to **Per player** (default) or **Alive / dead**. Mode changes apply to the next recording.
 4. In OBS Sources, add **Perfect Comms** once and reuse it through **Add Existing** across scenes. Duplicate new instances stay silent. Keep **Advanced Audio Properties > Sync Offset** at **0 ms**; offset changes are rejected.
 5. Avoid capturing voice chat twice. Turn **OBS Compatibility Mode** off in Perfect Comms and remove any Application Audio Capture of **Perfect Comms Audio**; the **Perfect Comms** source replaces it. Capture game sound with an **Application Audio Capture** of **Among Us** instead of **Desktop Audio**, because Desktop Audio also contains voice chat. A typical setup has three audio sources: **Perfect Comms** (voice chat), **Among Us** (game sound), and your microphone.
 6. Select Advanced output mode in OBS **Settings > Output**, enable the recording audio tracks you need, and assign sources in **Advanced Audio Properties**. For example: track 1 combined mix, track 2 game, track 3 your microphone, track 4 the combined Perfect Comms source. The separate WAVs do not consume OBS's six available tracks.
 7. Choose a supported recording format below, disable automatic file splitting, and select a writable recording folder on a sparse-file-capable volume such as NTFS or ReFS. No component of the recording path may be a junction or symbolic link.
-8. Use OBS Start/Stop/Pause/Resume to control both video and stems. After stopping, allow up to ten seconds for audio draining and finalization before closing OBS or leaving voice. Check status before relying on the files.
+8. Use OBS Start/Stop/Pause/Resume to control both video and stems. After stopping, allow up to ten seconds for audio draining and finalization before closing OBS or leaving the lobby. Check status before relying on the files.
 
 ## Find and edit voice files
 
@@ -32,7 +32,7 @@ Stems follow permitted incoming voice, local deafen and Speaker Volume, player/g
 Check **Audio > OBS recording status** in Perfect Comms. **Open guide** opens the [player setup guide](https://artriy.github.io/Perfect-Comms/obs#obs-recording-integration). In the OBS source's Properties, click **Refresh connection and recording status** for the latest message and output folder.
 
 - Missing source or Legacy badge: check the installation folder for your OBS version and portable mode. Restart OBS and check the OBS log for load errors.
-- Waiting for voice: join voice in an online lobby. A private lobby with no other players is enough. The main menu and Freeplay do not start lobby voice.
+- Waiting for voice: host or join an online lobby. A private lobby with no other players is enough. The main menu and Freeplay do not start lobby voice.
 - Connecting to OBS or Waiting for OBS: add the source and refresh Properties. You should see Connected in the game and Ready in OBS before you record.
 - Access denied: run OBS and Among Us under the same Windows account without administrator privileges. If the bridge is busy, close extra OBS instances. If the handshake times out, check the plugin version and restart OBS. The plugin retries automatically.
 - Echo/doubling: disable duplicate application/desktop voice capture and check monitoring. In your editor, do not mix the combined voice track with the same separate voices.
