@@ -8,7 +8,7 @@ public sealed class VoiceRosterTests
     private static VoiceRoster Host()
     {
         var roster = new VoiceRoster();
-        roster.Promote(7, false);
+        roster.Promote(7, false, wasGuest: false);
         return roster;
     }
 
@@ -62,7 +62,7 @@ public sealed class VoiceRosterTests
         Assert.True(room.Confirm(9));
         var bytes = room.Encode(123);
         Assert.True(VoiceRoster.TryDecode(bytes, 123, 7, 8, false, out var next));
-        next.Promote(8, false);
+        next.Promote(8, false, wasGuest: true);
         next.Admit(7, false);
         Assert.False(next.Required);
         Assert.True(next.Active(8));
@@ -70,13 +70,80 @@ public sealed class VoiceRosterTests
         Assert.False(next.Includes(7));
         Assert.True(VoiceRoster.TryDecode(next.Encode(123), 123, 8, 9, false, out var guest));
         Assert.False(guest.Required);
-        guest.Promote(9, true);
+        guest.Promote(9, true, wasGuest: true);
         Assert.True(guest.Required);
         Assert.False(VoiceRoster.TryDecode(bytes, 123, 8, 9, false, out _));
         Assert.False(VoiceRoster.TryDecode(bytes, 124, 7, 9, false, out _));
         Assert.False(VoiceRoster.TryDecode(bytes, 123, 7, 42, false, out _));
         Assert.False(VoiceRoster.TryDecode(bytes, 123, 7, 9, true, out _));
         Assert.True(Host().Required);
+    }
+
+    [Fact]
+    public void PlayersWhoJoinedUnderATextHostRecoverOnlyAfterRequestingVoice()
+    {
+        var room = Host();
+        Assert.True(room.SetRequired(false, false, 0));
+        room.Admit(8, true);
+        Assert.True(room.Confirm(8));
+        Assert.True(VoiceRoster.TryDecode(room.Encode(123), 123, 7, 8, false, out var next));
+
+        next.Promote(8, false, wasGuest: true);
+        next.ReconcileClients([9, 10], inLobby: true);
+        Assert.False(next.Confirm(9));
+        next.Admit(12, false);
+        next.ReconcileClients([8, 9, 10, 12], inLobby: true);
+        Assert.False(next.Confirm(12));
+        Assert.False(next.Includes(7));
+        Assert.False(next.Includes(9));
+        Assert.False(next.Includes(10));
+        Assert.False(VoiceRoster.TryDecode(next.Encode(123), 123, 8, 9, false, out _));
+
+        Assert.True(next.Confirm(9));
+        Assert.True(VoiceRoster.TryDecode(next.Encode(123), 123, 8, 9, false, out var recovered));
+        Assert.False(recovered.Required);
+        Assert.True(recovered.Active(8));
+        Assert.True(recovered.Active(9));
+        Assert.False(recovered.Includes(10));
+        Assert.False(recovered.Confirm(10));
+        next.ReconcileClients([8, 9, 10, 11], inLobby: true);
+        Assert.False(next.Confirm(11));
+        next.Admit(11, true);
+        Assert.True(next.Confirm(11));
+    }
+
+    [Fact]
+    public void HandoffCannotOverrideTextAdmissionsOrFollowDepartedPlayers()
+    {
+        var room = new VoiceRoster();
+        room.Promote(8, false, wasGuest: true);
+        room.ReconcileClients([8, 9, 10, 11], inLobby: false);
+        room.Admit(9, false);
+        room.ReconcileClients([8, 9, 11], inLobby: true);
+        room.ReconcileClients([8, 9, 10, 11], inLobby: true);
+        Assert.False(room.Confirm(9));
+        Assert.False(room.Confirm(10));
+        Assert.True(room.Confirm(11));
+        room.ReconcileClients([8], inLobby: true);
+        Assert.False(room.Confirm(11));
+    }
+
+    [Fact]
+    public void FreshAndStrictHostsStillRequireAdmission()
+    {
+        var room = Host();
+        Assert.True(room.SetRequired(false, false, 0));
+        room.ReconcileClients([7, 8], inLobby: true);
+        Assert.False(room.Confirm(8));
+        Assert.True(room.SetRequired(true, false, 0));
+        room.Promote(8, false, wasGuest: true);
+        room.ReconcileClients([8, 9], inLobby: true);
+        Assert.False(room.Confirm(9));
+        Assert.True(room.SetRequired(false, false, 0));
+        room.Promote(9, true, wasGuest: true);
+        room.ReconcileClients([9, 10], inLobby: true);
+        Assert.True(room.Required);
+        Assert.False(room.Confirm(10));
     }
 
     [Fact]

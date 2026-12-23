@@ -12,6 +12,8 @@ internal sealed class VoiceRoster
     private const int MaxSeats = 127;
     internal const int MaxBytes = HeaderBytes + SeatBytes * MaxSeats;
     private readonly Dictionary<int, bool> _seats = new();
+    private HashSet<int>? _handoffCandidates;
+    private HashSet<int>? _admissionsDuringHandoff;
     internal Dictionary<int, bool>.KeyCollection Installed => _seats.Keys;
     internal int Revision { get; private set; }
     internal bool Required { get; private set; } = true;
@@ -19,24 +21,46 @@ internal sealed class VoiceRoster
     internal bool Includes(int id) => _seats.ContainsKey(id);
     internal bool Active(int id) => _seats.TryGetValue(id, out bool confirmed) && confirmed;
 
-    internal void Promote(int id, bool reactor)
+    internal void Promote(int id, bool reactor, bool wasGuest)
     {
+        _handoffCandidates?.Clear();
+        _admissionsDuringHandoff = wasGuest && !reactor && (HostId < 0 || !Required) ? new() : null;
         HostId = id;
         Required |= reactor;
         _seats[id] = true;
         Revision++;
     }
 
+    internal void ReconcileClients(HashSet<int> present, bool inLobby)
+    {
+        if (!present.Contains(HostId)) return;
+        if (_admissionsDuringHandoff != null)
+        {
+            foreach (int id in present)
+                if (!Includes(id) && !_admissionsDuringHandoff.Contains(id))
+                    (_handoffCandidates ??= new()).Add(id);
+            _admissionsDuringHandoff = null;
+        }
+        else if (inLobby) _handoffCandidates?.IntersectWith(present);
+
+        if (!inLobby) return;
+        foreach (int id in Installed)
+            if (!present.Contains(id)) Admit(id, false);
+    }
+
     internal void Admit(int id, bool installed)
     {
         if (id < 0 || id == HostId) return;
+        _admissionsDuringHandoff?.Add(id);
+        _handoffCandidates?.Remove(id);
         if (installed ? _seats.Count < MaxSeats && _seats.TryAdd(id, false) : _seats.Remove(id))
             Revision++;
     }
 
     internal bool Confirm(int id)
     {
-        if (!_seats.TryGetValue(id, out bool confirmed)) return false;
+        if (!_seats.TryGetValue(id, out bool confirmed) &&
+            (_seats.Count >= MaxSeats || _handoffCandidates?.Remove(id) != true)) return false;
         if (confirmed) return true;
         _seats[id] = true;
         Revision++;

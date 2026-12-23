@@ -8,11 +8,10 @@ internal static class VoiceMembership
 {
     private static VoiceRoster _roster = new();
     private static readonly HashSet<int> Present = new();
-    private static readonly List<int> Departed = new();
     private static int _gameId;
     private static int _localId = -1;
     private static int _hostId = -1;
-    private static bool _promoted;
+    private static bool _wasGuest;
     private static bool _unmanaged;
     private static long _authoritySince;
     private static long _nextPoll;
@@ -22,7 +21,7 @@ internal static class VoiceMembership
     internal static bool Ready => _unmanaged || (MediaEnabled && _roster.Active(_localId));
     internal static bool Unmanaged => _unmanaged;
     internal static bool NeedsRequest => !HasRoster || !_roster.Active(_localId);
-    internal static bool CanRequest => _hostId >= 0 && (_roster.HostId < 0 || _roster.Includes(_hostId));
+    internal static bool CanRequest => _hostId >= 0 && _hostId != _localId;
     internal static VoiceRoster Roster => _roster;
     internal static bool CanExchangeVoice(int id) => MediaEnabled &&
         (_gameId == 0 || _unmanaged || (_roster.Active(_localId) && _roster.Active(id)));
@@ -44,8 +43,7 @@ internal static class VoiceMembership
         _localId = _hostId = -1;
         _roster = new VoiceRoster();
         Present.Clear();
-        Departed.Clear();
-        _promoted = _unmanaged = false;
+        _wasGuest = _unmanaged = false;
         MediaEnabled = true;
         _nextPoll = 0;
     }
@@ -53,6 +51,7 @@ internal static class VoiceMembership
     internal static void RecordAdmission(int clientId, bool installed)
     {
         if (_gameId == 0 || clientId == _localId) return;
+        if (_hostId != _localId) Tick();
         _roster.Admit(clientId, installed);
         _nextPoll = 0;
     }
@@ -66,16 +65,17 @@ internal static class VoiceMembership
         var host = client.AmHost ? _localId : VoiceHostAuthority.ResolveLiveHostClientId();
         if (_hostId != host)
         {
-            _promoted = client.AmHost && _roster.HostId < 0 && (_hostId >= 0 || _unmanaged);
             _hostId = host;
             _authoritySince = now;
             _unmanaged = false;
             _nextPoll = 0;
             if (client.AmHost)
             {
-                _roster.Promote(_localId, VoiceJoinGuard.ReactorPresent);
+                _roster.Promote(_localId, VoiceJoinGuard.ReactorPresent, _wasGuest);
+                _wasGuest = false;
                 MediaEnabled = true;
             }
+            else if (host >= 0) _wasGuest = true;
         }
         if (!client.AmHost)
         {
@@ -96,12 +96,7 @@ internal static class VoiceMembership
             Present.Add(remote.Id);
             if (VoiceJoinGuard.ReactorPresent) _roster.Admit(remote.Id, true);
         }
-        if (!Present.Contains(_localId)) return;
-        Departed.Clear();
-        foreach (int id in _roster.Installed)
-            if (!Present.Contains(id) && client.GameState == InnerNetClient.GameStates.Joined && LobbyBehaviour.Instance != null)
-                Departed.Add(id);
-        foreach (int id in Departed) _roster.Admit(id, false);
+        _roster.ReconcileClients(Present, client.GameState == InnerNetClient.GameStates.Joined && LobbyBehaviour.Instance != null);
     }
 
     internal static bool ConfirmRequester(int id)
@@ -109,7 +104,8 @@ internal static class VoiceMembership
         var client = AmongUsClient.Instance;
         if (_gameId == 0 || client == null || !client.AmHost || client.GameId != _gameId ||
             id < 0 || id == _localId || client.FindClientById(id) == null) return false;
-        if (_promoted || VoiceJoinGuard.ReactorPresent) _roster.Admit(id, true);
+        if (_hostId != _localId) Tick();
+        if (VoiceJoinGuard.ReactorPresent) _roster.Admit(id, true);
         return _roster.Confirm(id);
     }
 
@@ -122,6 +118,7 @@ internal static class VoiceMembership
             (_roster.HostId == hostId && next.Revision < _roster.Revision)) return false;
         _roster = next;
         _hostId = hostId;
+        _wasGuest = true;
         _unmanaged = false;
         MediaEnabled = true;
         return true;
