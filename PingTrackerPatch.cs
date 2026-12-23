@@ -1056,7 +1056,7 @@ public static class PingTrackerPatch
             return meeting.transform;
         }
 
-        var hud = HudManager.Instance;
+        var hud = ExistingHud;
         if (hud != null)
             return hud.transform.parent != null ? hud.transform.parent : hud.transform;
 
@@ -1512,7 +1512,7 @@ public static class PingTrackerPatch
             {
                 var source = player != null ? player.cosmetics?.nameText : null;
                 if (source == null || source.font == null || source.fontSharedMaterial == null)
-                    source = HudManager.Instance?.TaskPanel?.taskText;
+                    source = ExistingHud?.TaskPanel?.taskText;
                 if (source == null || source.font == null || source.fontSharedMaterial == null) return false;
                 _vanillaNameFont = source.font;
                 _vanillaNameMaterial = source.fontSharedMaterial;
@@ -2004,6 +2004,8 @@ public static class PingTrackerPatch
     }
 
     private static HudManager? _currentHud;
+
+    internal static HudManager? ExistingHud => HudManager.InstanceExists ? HudManager.Instance : null;
 
     internal static bool HudReady(HudManager hud) => hud != null && hud == _currentHud;
 

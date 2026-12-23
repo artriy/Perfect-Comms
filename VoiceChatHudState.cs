@@ -523,7 +523,7 @@ public static partial class VoiceChatHudState
 
             // 2) If the HUD already exists, pre-instantiate both buttons and the tooltip objects
             //    under the real HUD root. If the HUD is not up yet, the per-frame path builds them.
-            var hud = HudManager.Instance;
+            var hud = PingTrackerPatch.ExistingHud;
             if (hud != null && PingTrackerPatch.HudReady(hud) && hud.MapButton != null)
             {
                 // EnsureHudButtons builds at most one button per call.
@@ -542,7 +542,7 @@ public static partial class VoiceChatHudState
     internal static void UpdateHud()
     {
         _lastUpdateStep = "readiness.hud";
-        var hud = HudManager.Instance;
+        var hud = PingTrackerPatch.ExistingHud;
         if (hud == null || !PingTrackerPatch.HudReady(hud))
         {
             DestroyGhostListeningNotice();
@@ -655,7 +655,7 @@ public static partial class VoiceChatHudState
     {
         try
         {
-            var hud = HudManager.Instance;
+            var hud = PingTrackerPatch.ExistingHud;
             var local = PlayerControl.LocalPlayer;
             return $"step={_lastUpdateStep} hud={hud != null} mapButton={hud != null && hud.MapButton != null} " +
                    $"local={local != null} localData={local != null && local.Data != null} " +
@@ -817,9 +817,17 @@ public static partial class VoiceChatHudState
     {
         var root = ResolveHudRoot(hud);
         if (_micTooltip == null)
+        {
             _micTooltip = CreateTooltipObject(root, out _micTooltipTmp);
+            _micTooltipRenderers = null;
+            _micTooltipTmps = null;
+        }
         if (_spkTooltip == null)
+        {
             _spkTooltip = CreateTooltipObject(root, out _spkTooltipTmp);
+            _spkTooltipRenderers = null;
+            _spkTooltipTmps = null;
+        }
         KeepTooltipOnTop(_micTooltip, ref _micTooltipRenderers, ref _micTooltipTmps);
         KeepTooltipOnTop(_spkTooltip, ref _spkTooltipRenderers, ref _spkTooltipTmps);
     }
@@ -892,7 +900,7 @@ public static partial class VoiceChatHudState
         UpdateAndroidRadioTouchButtonVisibility();
 #endif
         if (!VoiceMembership.MediaEnabled && (_sharedMicTooltipOwner != SharedMicTooltipOwner.None ||
-            _spkTooltip?.activeSelf == true)) HideTooltips();
+            (_spkTooltip != null && _spkTooltip.activeSelf))) HideTooltips();
         if (_micButtonObj != null && _micButtonObj.activeSelf != showMic) _micButtonObj.SetActive(showMic);
         if (_spkButtonObj != null && _spkButtonObj.activeSelf != showSpeaker) _spkButtonObj.SetActive(showSpeaker);
         PositionButtons();
@@ -974,7 +982,7 @@ public static partial class VoiceChatHudState
         {
             _tooltipRevision = _audioPolicyRevision;
             if (_sharedMicTooltipOwner == SharedMicTooltipOwner.Microphone) ShowMicTooltip();
-            else if (_spkTooltip?.activeSelf == true) ShowSpeakerTooltip();
+            else if (_spkTooltip != null && _spkTooltip.activeSelf) ShowSpeakerTooltip();
         }
 #endif
     }
@@ -1360,7 +1368,7 @@ public static partial class VoiceChatHudState
 #if ANDROID
         ShowCompactStatus(AndroidTeamRadioChannelStatus(next));
         var tooltipOwner = ResolveSharedMicTooltipRefreshOwner(
-            _micTooltip?.activeSelf == true,
+            _micTooltip != null && _micTooltip.activeSelf,
             _sharedMicTooltipOwner);
         if (tooltipOwner == SharedMicTooltipOwner.Radio)
             ShowRadioTooltip();
@@ -1944,7 +1952,7 @@ public static partial class VoiceChatHudState
     {
         if (_micTooltip == null || _micTooltipTmp == null || _micButtonObj == null) return;
 
-        _spkTooltip?.SetActive(false);
+        if (_spkTooltip != null) _spkTooltip.SetActive(false);
         _sharedMicTooltipOwner = SharedMicTooltipOwner.Microphone;
 
         var tab = VoiceSettings.Instance;
@@ -2027,7 +2035,7 @@ public static partial class VoiceChatHudState
     {
         if (_spkTooltip == null || _spkTooltipTmp == null || _spkButtonObj == null) return;
 
-        _micTooltip?.SetActive(false);
+        if (_micTooltip != null) _micTooltip.SetActive(false);
         _sharedMicTooltipOwner = SharedMicTooltipOwner.None;
 
         var tab = VoiceSettings.Instance;
@@ -2051,8 +2059,8 @@ public static partial class VoiceChatHudState
 
     private static void HideTooltips()
     {
-        _micTooltip?.SetActive(false);
-        _spkTooltip?.SetActive(false);
+        if (_micTooltip != null) _micTooltip.SetActive(false);
+        if (_spkTooltip != null) _spkTooltip.SetActive(false);
         _sharedMicTooltipOwner = SharedMicTooltipOwner.None;
 #if !ANDROID
         _hoverBounds = default;
