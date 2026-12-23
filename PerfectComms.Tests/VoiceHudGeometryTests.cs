@@ -61,7 +61,7 @@ public sealed class VoiceHudGeometryTests
         var start = At(1f, 0f);
         var target = At(0.99f, 0.01f);
         var gesture = new VoiceQuickGesture();
-        int count = VoiceQuickGesture.RowCount(true, false);
+        int count = VoiceQuickGesture.RowCount(false);
         gesture.Begin(start, count, -1, start.Launcher.CenterX - 6, start.Launcher.CenterY + 4);
         Assert.Equal(VoiceQuickAction.Move,
             gesture.End(start, count, target.Launcher.CenterX - 6, target.Launcher.CenterY + 4));

@@ -170,6 +170,47 @@ public sealed class PerfectCommsConfigStoreTests
         }
     }
 
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    [InlineData(null, false, false)]
+    public void AutomaticConnectionPreservesMicPrivacyOnUpgrade(bool? autoJoin, bool muted, bool expectedMuted)
+    {
+        string root = NewTemporaryDirectory();
+        float softness = VoiceAudioOcclusion.ProximitySoftness01;
+        try
+        {
+            var config = new ConfigFile(Path.Combine(root, "instance.cfg"), saveOnInit: false, Metadata);
+            if (autoJoin.HasValue) config.Bind("Audio", "AutoJoinVoice", true).Value = autoJoin.Value;
+            config.Bind("Audio", "StartMuted", false).Value = muted;
+            config.Bind("Audio", "StartDeafened", false).Value = true;
+            config.Save();
+            string persistent = Path.Combine(root, "persistent");
+            using (var store = Open(config, persistent))
+            {
+                var settings = new VoiceChatLocalSettings(store.Config);
+                store.CompleteInitialization();
+                Assert.Equal(expectedMuted, settings.StartMuted.Value);
+                Assert.True(settings.StartDeafened.Value);
+                var saved = PerfectCommsConfigStore.ParseValues(File.ReadAllText(store.Path));
+                Assert.DoesNotContain(new PerfectCommsConfigKey("Audio", "AutoJoinVoice"), saved.Keys);
+                settings.StartMuted.Value = false;
+            }
+
+            using var reopened = Open(config, persistent);
+            var reloaded = new VoiceChatLocalSettings(reopened.Config);
+            reopened.CompleteInitialization();
+            Assert.False(reloaded.StartMuted.Value);
+            Assert.True(reloaded.StartDeafened.Value);
+        }
+        finally
+        {
+            VoiceAudioOcclusion.ProximitySoftness01 = softness;
+            DeleteTemporaryDirectory(root);
+        }
+    }
+
     [Fact]
     public void MeetingRadioPreferenceDefaultsOnAndPersistsOffWhileParentIsHidden()
     {

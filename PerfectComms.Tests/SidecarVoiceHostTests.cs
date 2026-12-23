@@ -1196,7 +1196,7 @@ public sealed class SidecarVoiceHostTests
             VoiceObsRecording.SettingChanged(false);
             VoiceObsRecording.SettingChanged(true);
             Assert.Equal("Waiting for voice", VoiceObsRecording.Status.Label);
-            Assert.Contains("Join voice in an online lobby", VoiceObsRecording.Status.Message);
+            Assert.Contains("Host or join an online lobby", VoiceObsRecording.Status.Message);
             var token = TestContext.Current.CancellationToken;
             var startup = Task.Run(() => lease.EnsureStarted("mic", "speaker"), token);
             Assert.True(entered.Wait(TimeSpan.FromSeconds(2), token));

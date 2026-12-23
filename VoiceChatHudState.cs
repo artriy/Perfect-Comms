@@ -85,7 +85,6 @@ public static partial class VoiceChatHudState
     private static float _btnY = VoiceHudLayout.DefaultY;
     private static VoiceHudLayout _buttonLayout;
     private static bool _compactMode;
-    private static bool UseQuickActions => _compactMode || !VoiceMembership.MediaEnabled;
     private static float _buttonOpacity = 0.75f;
     private static VoiceQuickActions? _quickActions;
     internal static bool QuickActionsOwnPointer => _quickActions?.BlocksPointer == true;
@@ -327,7 +326,7 @@ public static partial class VoiceChatHudState
         _controlsLayout = settings.VoiceControlsLayout.Value;
         _compactMode = settings.CompactMode.Value;
         _buttonOpacity = settings.ButtonOpacity.Value;
-        if (!UseQuickActions) _quickActions?.Hide();
+        if (!_compactMode) _quickActions?.Hide();
         _voiceControlsHudEnabled = VoiceHudFeatureVisibility.Resolve(
             settings.DisableVoiceControlsHud.Value,
             settings.DisableSpeakingBar.Value).VoiceControlsHudVisible;
@@ -362,11 +361,11 @@ public static partial class VoiceChatHudState
         var drag = _quickActions?.DragPosition;
 #if ANDROID
         _buttonLayout = new VoiceHudLayout(VoiceHudLayout.SafePixels(cam), drag?.X ?? _btnX, drag?.Y ?? _btnY,
-            _controlsLayout, _overlayScale, AndroidRadioVisible, UseQuickActions,
+            _controlsLayout, _overlayScale, AndroidRadioVisible, _compactMode,
             VoiceMembership.MediaEnabled && IsPushToTalkMode());
         PositionAndroidButtons(cam, _micButtonObj, _spkButtonObj);
 #else
-        if (UseQuickActions)
+        if (_compactMode)
         {
             if (_hoverBounds.Width > 0f) HideTooltips();
             _buttonLayout = new VoiceHudLayout(VoiceHudLayout.SafePixels(cam), drag?.X ?? _btnX, drag?.Y ?? _btnY,
@@ -617,7 +616,8 @@ public static partial class VoiceChatHudState
         ApplyMicState();
         _lastUpdateStep = "button-visibility";
         UpdateHudButtonsVisibility();
-        if (UseQuickActions && VoiceMembership.CanToggleVoice && _voiceControlsHudEnabled && _buttonLayout.Launcher.Width > 0f &&
+        if (_compactMode && VoiceMembership.MediaEnabled && VoiceChatRoom.Current != null &&
+            _voiceControlsHudEnabled && _buttonLayout.Launcher.Width > 0f &&
             _micButtonObj != null && _spkButtonObj != null && !VoiceUiKit.BlockGameInput &&
             !VoiceChatPatches.ShouldSuppressVoiceInput() && Minigame.Instance == null &&
             !VoiceOptionsMenuEntry.MenuOpen && !VoiceHostMenuEntry.MenuOpen)
@@ -885,7 +885,7 @@ public static partial class VoiceChatHudState
             return;
         }
 #endif
-        bool showSpeaker = !UseQuickActions;
+        bool showSpeaker = VoiceMembership.MediaEnabled && !_compactMode;
         bool showMic = showSpeaker;
 #if ANDROID
         showMic |= VoiceMembership.MediaEnabled && IsPushToTalkMode();
@@ -1668,9 +1668,7 @@ public static partial class VoiceChatHudState
         else
         {
             transient = string.Empty;
-            warning = VoiceMembership.Suspended && VoiceMembership.JoinedVoice
-                ? "Voice paused\nWaiting for a host with Perfect Comms"
-                : VoiceMembership.CanToggleVoice ? "Voice off" : string.Empty;
+            warning = "Voice paused\nWaiting for a host with Perfect Comms";
         }
         bool showManualState = mediaEnabled && (VoiceSettings.Instance?.ShowMuteDeafenStatusAlerts.Value ?? true);
         bool microphoneMuted = mediaEnabled && IsManualMuteActive();
@@ -1752,7 +1750,7 @@ public static partial class VoiceChatHudState
         var group = _buttonLayout.Group;
         var menu = _quickActions?.Popup ?? default;
 #if !ANDROID
-        if (!UseQuickActions) menu = _hoverBounds;
+        if (!_compactMode) menu = _hoverBounds;
 #endif
         if (menu.Width > 0f)
         {
@@ -1777,7 +1775,7 @@ public static partial class VoiceChatHudState
         if (cam == null) return;
 
         VoiceHudRect safe = NormalizedSafeViewportRect(cam);
-        bool compact = _voiceControlsHudEnabled && UseQuickActions && _buttonLayout.Launcher.Width > 0f;
+        bool compact = _voiceControlsHudEnabled && _compactMode && _buttonLayout.Launcher.Width > 0f;
         var bounds = compact ? ViewportBounds(cam, _buttonLayout.Group) : ControlViewportBounds(cam);
         if (bounds.Width <= 0f)
         {

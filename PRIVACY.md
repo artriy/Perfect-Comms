@@ -22,8 +22,11 @@ Opus packets may carry up to 100 ms of encrypted speech redundancy so an authori
 short network loss. This history is transient, and the encoder is reset at microphone stop/start and before
 a newly authorized peer is added so that peer cannot recover speech from before its authorization boundary.
 
+Voice connects automatically in online lobbies. Muting your microphone or deafening yourself
+does not disconnect you from other players.
+
 On Android, Push to Talk can keep the microphone open after the first press so the next press starts
-faster. Between presses, input is discarded locally, not sent. Deafening, leaving voice, or putting
+faster. Between presses, input is discarded locally, not sent. Deafening, leaving the lobby, or putting
 the app in the background stops capture.
 
 On Android, the microphone test in settings pauses transmission, records up to three seconds in memory

@@ -18,7 +18,7 @@ Find your symptom below. HUD connection messages are explained in [Compatibility
 1. Check you are not deafened (**Toggle Deafen**, <kbd>Right Ctrl</kbd> by default, or the speaker button on Android).
 2. Check **Speaker Volume** and the player's slider in **Player volumes** (<kbd>Shift</kbd>+<kbd>B</kbd>).
 3. On desktop, check the selected **Speaker**.
-4. Check everyone using voice runs the host's [exact version](/compatibility#everyone-needs-the-hosts-exact-version). If **Join voice** is visible in Audio, select it. Players without the mod use game chat. If voice paused after a host change, the new host needs Perfect Comms to manage voice.
+4. Voice connects automatically. Check everyone using Perfect Comms runs the host's [exact version](/compatibility#everyone-needs-the-hosts-exact-version). Players without the mod use game chat. If voice paused after a host change, the new host needs Perfect Comms to manage voice.
 5. The host's rules (distance, walls, vision, meetings, ghosts) decide who hears whom. See [Host settings](/host).
 
 ## Others can't hear you

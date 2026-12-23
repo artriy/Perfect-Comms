@@ -10,7 +10,6 @@ internal enum VoiceQuickAction
     Mute,
     Deafen,
     Mixer,
-    Membership,
     Settings
 }
 
@@ -25,12 +24,8 @@ internal struct VoiceQuickGesture
     private VoiceHudPoint _offset;
     private bool _moved;
 
-    internal static int RowCount(bool mediaEnabled, bool pushToTalk)
-    {
-        var first = !mediaEnabled ? VoiceQuickAction.Membership
-            : pushToTalk ? VoiceQuickAction.Deafen : VoiceQuickAction.Mute;
-        return VoiceQuickAction.Settings - first + 1;
-    }
+    internal static int RowCount(bool pushToTalk)
+        => VoiceQuickAction.Settings - (pushToTalk ? VoiceQuickAction.Deafen : VoiceQuickAction.Mute) + 1;
 
     internal VoiceQuickAction Hit(in VoiceHudLayout layout, int count, float x, float y)
     {

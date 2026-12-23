@@ -8,9 +8,9 @@ public sealed class VoiceSettingsLayoutTests
     {
         var layout = new VoiceSettingsLayout();
         float previousBottom = 0f;
-        foreach (var section in new[] { "Voice session", "Microphone" })
+        foreach (var (section, count) in new[] { ("When you join", 2), ("Microphone", 3) })
         {
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < count; i++)
             {
                 var row = layout.Place(section, SettingKind.Option, VoiceSettingsPanel.RowHeight, 1152f);
                 Assert.Equal(i == 0, row.ShowHeading);
@@ -22,9 +22,9 @@ public sealed class VoiceSettingsLayoutTests
                 previousBottom = row.Top + row.Height;
             }
         }
-        Assert.InRange(previousBottom, 700f, 728f);
+        Assert.True(previousBottom <= 728f);
         var speaker = layout.Place("Playback", SettingKind.Option, 84f, 1152f);
-        Assert.True(speaker.Top - VoiceSettingsLayout.HeadingHeight >= 728f);
+        Assert.True(speaker.Top - VoiceSettingsLayout.HeadingHeight >= previousBottom);
         Assert.Equal(speaker.Top + speaker.Height - 728f, VoiceSettingsScrollPolicy.MaxScroll(layout.Height, 728f));
     }
 

@@ -31,7 +31,9 @@ The tab's last setting:
 | **Require Perfect Comms** | On | Turn off to admit players without the mod. Players with the mod still need the host's version. Reactor locks this on. |
 | **Public Voice Lobby** | Off | Lists the lobby in the Perfect Comms live directory; carries no audio and changes no rules. |
 
-Change the requirement between rounds, not during a match. It stays in effect until you leave the room. To turn it back on, wait for pending joins to finish and players without the mod to leave. Nobody gets kicked when you change the setting. Leaving voice doesn't uninstall the mod, so it doesn't block this switch.
+**Require Perfect Comms** controls who can enter the lobby. Players with the mod connect to voice automatically in either mode. Muting or deafening doesn't affect who can join.
+
+Change the requirement between rounds, not during a match. It stays in effect for this lobby. To turn it back on, wait for pending joins to finish and players without the mod to leave. Nobody gets kicked when you change the setting.
 
 Voice conversations aren't copied into game chat. Use text for decisions everyone needs to see.
 

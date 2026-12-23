@@ -4,44 +4,41 @@ using System.Collections.Generic;
 
 namespace VoiceChatPlugin.VoiceChat;
 
-internal readonly record struct VoiceSeat(int Sequence, bool Joined);
-
 internal sealed class VoiceRoster
 {
+    private const byte Schema = 2;
     private const int HeaderBytes = 15;
-    private const int SeatBytes = 9;
+    private const int SeatBytes = 5;
     private const int MaxSeats = 127;
     internal const int MaxBytes = HeaderBytes + SeatBytes * MaxSeats;
-    private readonly Dictionary<int, VoiceSeat> _seats = new();
-    internal Dictionary<int, VoiceSeat>.KeyCollection Installed => _seats.Keys;
+    private readonly Dictionary<int, bool> _seats = new();
+    internal Dictionary<int, bool>.KeyCollection Installed => _seats.Keys;
     internal int Revision { get; private set; }
     internal bool Required { get; private set; } = true;
     internal int HostId { get; private set; } = -1;
     internal bool Includes(int id) => _seats.ContainsKey(id);
-    internal bool Active(int id) => _seats.TryGetValue(id, out var seat) && seat.Joined;
-    internal bool Acknowledged(int id, VoiceSeat intent) => _seats.TryGetValue(id, out var seat) && seat == intent;
+    internal bool Active(int id) => _seats.TryGetValue(id, out bool confirmed) && confirmed;
 
-    internal void Promote(int id, VoiceSeat intent, bool reactor)
+    internal void Promote(int id, bool reactor)
     {
         HostId = id;
         Required |= reactor;
-        _seats[id] = intent;
+        _seats[id] = true;
         Revision++;
     }
 
     internal void Admit(int id, bool installed)
     {
         if (id < 0 || id == HostId) return;
-        if (installed ? _seats.Count < MaxSeats && _seats.TryAdd(id, default) : _seats.Remove(id))
+        if (installed ? _seats.Count < MaxSeats && _seats.TryAdd(id, false) : _seats.Remove(id))
             Revision++;
     }
 
-    internal bool SetParticipation(int id, VoiceSeat intent)
+    internal bool Confirm(int id)
     {
-        if (!_seats.TryGetValue(id, out var previous) || intent.Sequence <= 0 || intent.Sequence < previous.Sequence)
-            return false;
-        if (intent.Sequence == previous.Sequence) return intent == previous;
-        _seats[id] = intent;
+        if (!_seats.TryGetValue(id, out bool confirmed)) return false;
+        if (confirmed) return true;
+        _seats[id] = true;
         Revision++;
         return true;
     }
@@ -57,18 +54,17 @@ internal sealed class VoiceRoster
     internal byte[] Encode(int gameId)
     {
         var bytes = new byte[HeaderBytes + SeatBytes * _seats.Count];
-        bytes[0] = 1;
+        bytes[0] = Schema;
         BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(1), gameId);
         BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(5), HostId);
         BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(9), Revision);
         bytes[13] = Required ? (byte)1 : (byte)0;
         bytes[14] = (byte)_seats.Count;
         var offset = HeaderBytes;
-        foreach (var (id, seat) in _seats)
+        foreach (var (id, confirmed) in _seats)
         {
             BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), id);
-            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset + 4), seat.Sequence);
-            bytes[offset + 8] = seat.Joined ? (byte)1 : (byte)0;
+            bytes[offset + 4] = confirmed ? (byte)1 : (byte)0;
             offset += SeatBytes;
         }
         return bytes;
@@ -78,7 +74,7 @@ internal sealed class VoiceRoster
         out VoiceRoster roster)
     {
         roster = null!;
-        if (bytes.Length < HeaderBytes || bytes.Length > MaxBytes || bytes[0] != 1 ||
+        if (bytes.Length < HeaderBytes || bytes.Length > MaxBytes || bytes[0] != Schema ||
             BinaryPrimitives.ReadInt32LittleEndian(bytes[1..]) != gameId ||
             BinaryPrimitives.ReadInt32LittleEndian(bytes[5..]) != hostId ||
             bytes[13] > 1 || (reactor && bytes[13] == 0) || bytes.Length != HeaderBytes + SeatBytes * bytes[14])
@@ -94,12 +90,10 @@ internal sealed class VoiceRoster
         for (int offset = HeaderBytes; offset < bytes.Length; offset += SeatBytes)
         {
             var id = BinaryPrimitives.ReadInt32LittleEndian(bytes[offset..]);
-            var sequence = BinaryPrimitives.ReadInt32LittleEndian(bytes[(offset + 4)..]);
-            var joined = bytes[offset + 8];
-            if (id < 0 || sequence < 0 || joined > 1 || (sequence == 0 && joined == 1) ||
-                !next._seats.TryAdd(id, new VoiceSeat(sequence, joined == 1))) return false;
+            var confirmed = bytes[offset + 4];
+            if (id < 0 || confirmed > 1 || !next._seats.TryAdd(id, confirmed == 1)) return false;
         }
-        if (!next.Includes(hostId) || !next.Includes(localId)) return false;
+        if (!next.Active(hostId) || !next.Includes(localId)) return false;
         roster = next;
         return true;
     }

@@ -34,7 +34,7 @@ Use native Windows x64 and 64-bit OBS Studio. The same plugin DLL works with OBS
    - **Portable OBS 33 or newer:** copy `plugins` into the portable OBS folder next to `bin`. Portable OBS ignores ProgramData.
    - **OBS 32, installed or portable:** copy just `perfect-comms-obs.dll` from `plugins\perfect-comms-obs` into your OBS installation's `obs-plugins\64bit` folder.
 3. If upgrading to OBS 33, remove only the old `perfect-comms-obs.dll` from `obs-plugins\64bit` or `plugins\perfect-comms-obs\bin\64bit` if present. Keep the new DLL and your existing scenes. Restart OBS.
-4. In **Voice settings > Audio**, enable **OBS recording integration**. Host or join an online lobby and join voice. A private lobby with just you is enough to check the connection. Under **Separate Voice Files**, choose **Per player** (default) or **Alive / dead**. Mode changes apply to the next recording.
+4. In **Voice settings > Audio**, enable **OBS recording integration**. Host or join an online lobby. A private lobby with just you is enough to check the connection. Under **Separate Voice Files**, choose **Per player** (default) or **Alive / dead**. Mode changes apply to the next recording.
 5. In OBS **Sources**, add **Perfect Comms** once. Use **Add Existing** for other scenes. Keep its **Sync Offset** at **0 ms** in **Advanced Audio Properties**. Check for **Connected** in the game before starting a recording.
 6. Turn **OBS Compatibility Mode** off and remove any Application Audio Capture of **Perfect Comms Audio**. Capture game sound with an **Application Audio Capture** of **Among Us**, not **Desktop Audio**. Typical setup: **Perfect Comms** (voice chat), **Among Us** (game sound), and your microphone.
 7. Optional: in **Settings > Output** (Advanced mode), give sources their own recording tracks, for example track 1 your combined mix, 2 game, 3 microphone, 4 Perfect Comms. Assign them in **Advanced Audio Properties** and enable those tracks in Recording. These are ordinary OBS tracks, not the voice files.
@@ -61,7 +61,7 @@ Check **Audio > OBS recording status** in the game. In the OBS source's **Proper
 
 - **Perfect Comms source missing:** check the ZIP folder layout, restart 64-bit OBS, and check the OBS log for a plugin load error. The mod DLL alone does not install the plugin.
 - **Legacy in OBS 33:** check the [installation folder](#install-and-set-up). The DLL goes directly inside `plugins\perfect-comms-obs`, not inside another `bin\64bit` folder.
-- **Waiting for voice:** join voice in an online lobby. The main menu and Freeplay do not start lobby voice.
+- **Waiting for voice:** host or join an online lobby. The main menu and Freeplay do not start lobby voice.
 - **Connecting to OBS** or **Waiting for OBS:** check that the Perfect Comms source exists and refresh its Properties. Run both programs on the same PC under the same Windows account.
 - **Access denied:** restart both programs without **Run as administrator**. **Bridge is busy:** close the other OBS instance. **Handshake timed out:** check the plugin version and restart OBS. The plugin retries automatically.
 - **Still stuck:** enable **Voice settings > Advanced > Diagnostics** before rejoining. Check the latest `BepInEx\VoiceChatDiagnostics\voicechat_*.log` and the OBS log for `[Perfect Comms]` messages. Include the exact status on both sides when reporting a problem.

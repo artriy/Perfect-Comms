@@ -21,7 +21,6 @@ internal sealed class VoiceQuickActions
     private VoiceGamePhase _phase;
     private VoiceQuickGesture _gesture;
     private int _rowCount;
-    private bool _joinedVoice;
     private bool _visible;
     private int _releasedFrame = -1;
 
@@ -73,7 +72,7 @@ internal sealed class VoiceQuickActions
             }
         }
         _labels[2].text = "Player volumes";
-        _labels[4].text = "Voice settings";
+        _labels[3].text = "Voice settings";
         _popup.gameObject.SetActive(false);
     }
 
@@ -109,14 +108,13 @@ internal sealed class VoiceQuickActions
     internal void Tick(VoiceHudLayout layout, bool pushToTalk, float opacity)
     {
         var phase = VoiceSceneState.ResolvePhase();
-        int count = VoiceQuickGesture.RowCount(VoiceMembership.MediaEnabled, pushToTalk);
-        if (_rowCount != count || _joinedVoice != VoiceMembership.JoinedVoice || _phase != phase ||
+        int count = VoiceQuickGesture.RowCount(pushToTalk);
+        if (_rowCount != count || _phase != phase ||
             _layout.Safe.Width != layout.Safe.Width || _layout.Safe.Height != layout.Safe.Height ||
             _layout.Radio.Width != layout.Radio.Width || Input.GetKeyDown(KeyCode.Escape))
             _gesture = default;
         _phase = phase;
         _rowCount = count;
-        _joinedVoice = VoiceMembership.JoinedVoice;
         _layout = layout;
         if (!_visible)
         {
@@ -130,8 +128,7 @@ internal sealed class VoiceQuickActions
             return;
         }
         if (!_visible) return;
-        bool mediaEnabled = VoiceMembership.MediaEnabled;
-        Draw(opacity, mediaEnabled && VoiceChatHudState.IsMuted, mediaEnabled && VoiceChatHudState.IsSpeakerMuted);
+        Draw(opacity, VoiceChatHudState.IsMuted, VoiceChatHudState.IsSpeakerMuted);
     }
 
     private void ReadPointer()
@@ -182,10 +179,6 @@ internal sealed class VoiceQuickActions
                 VoiceUiKit.SwallowClick();
                 VoiceVolumeMenu.Show();
                 break;
-            case VoiceQuickAction.Membership:
-                VoiceUiKit.SwallowClick();
-                VoiceMembership.SetJoinedVoice(!_joinedVoice);
-                break;
             case VoiceQuickAction.Settings:
                 VoiceUiKit.SwallowClick();
                 VoiceSettingsPanel.Show();
@@ -219,7 +212,6 @@ internal sealed class VoiceQuickActions
         _popup.localScale = Vector3.one * (units * popup.Height / (height * _rowCount));
         _labels[0].text = muted ? "Unmute mic" : "Mute mic";
         _labels[1].text = deafened ? "Undeafen" : "Deafen";
-        _labels[3].text = _joinedVoice ? "Leave voice" : "Join voice";
         for (int i = 0; i < MaxRows; i++)
         {
             bool visible = i >= MaxRows - _rowCount;

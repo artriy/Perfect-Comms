@@ -1103,12 +1103,13 @@ public class VoiceChatRoom
         }
     }
 
-    internal void OnParticipationChanged()
+    private void TickVoiceBackend(VoiceGameStateSnapshot? snapshot)
     {
-        VoiceChatPatches.ReleaseHeldTransmitInputs();
-        _hostSettingsRequestGate.Reset();
-        if (!VoiceMembership.MediaEnabled)
+        VoiceMembership.Tick();
+        if (!VoiceMembership.MediaEnabled && _voiceBackend != null)
         {
+            VoiceChatPatches.ReleaseHeldTransmitInputs();
+            _hostSettingsRequestGate.Reset();
 #if ANDROID
             if (_waitingForMicrophonePermission)
                 AndroidMicrophone.Permission.Cancel(CompleteMicrophonePermission);
@@ -1118,16 +1119,10 @@ public class VoiceChatRoom
             _keepCaptureWarm = false;
             ResetRadioStateSync();
             DisposeVoiceBackend();
-            ClearVoiceUiForLifecycleReset("left voice");
+            ClearVoiceUiForLifecycleReset("voice paused");
             ResetMissingPeerRecoveryStormGuard();
+            VoiceChatHudState.InvalidateAudioPolicyCache();
         }
-        VoiceChatHudState.InvalidateAudioPolicyCache();
-    }
-
-    private void TickVoiceBackend(VoiceGameStateSnapshot? snapshot)
-    {
-        VoiceMembership.Tick();
-        if (!VoiceMembership.MediaEnabled && _voiceBackend != null) OnParticipationChanged();
         TrackHostSettingsAuthority(snapshot);
         var settings = VoiceSettings.Instance;
 

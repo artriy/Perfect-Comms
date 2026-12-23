@@ -11,7 +11,7 @@ internal static class VoiceRoomSettingsRpc
 {
     private const byte RpcId = 203;
     internal const byte LegacySnapshotKind = 1;
-    private const byte RequestKind = 4;
+    private const byte RequestKind = 6;
     internal const byte SnapshotKind = 5;
     internal const byte SnapshotSchema = 5;
     private const int MaxSyncedModOptions = 256;
@@ -74,12 +74,9 @@ internal static class VoiceRoomSettingsRpc
             !TryStartWriter(targetClientId, "request", out var writer)) return false;
         try
         {
-            var intent = VoiceMembership.Intent;
             writer.Write(RequestKind);
             writer.Write(AmongUsClient.Instance.GameId);
             writer.Write(targetClientId);
-            writer.Write(intent.Sequence);
-            writer.Write(intent.Joined);
             writer.Write(VoiceChatPluginMain.Version);
             return TryFinishWriter(writer, targetClientId, "request");
         }
@@ -537,15 +534,14 @@ internal static class VoiceRoomSettingsRpc
                 }
 
                 var client = AmongUsClient.Instance;
-                if (kind != RequestKind || client == null || !client.AmHost || reader.BytesRemaining != 14 + VoiceChatPluginMain.Version.Length ||
-                    reader.ReadInt32() != client.GameId || reader.ReadInt32() != client.ClientId) return;
-                var sequence = reader.ReadInt32();
-                var joined = reader.ReadByte();
-                if (sequence < 1 || joined > 1 || reader.ReadByte() != VoiceChatPluginMain.Version.Length) return;
+                if (kind != RequestKind || client == null || !client.AmHost ||
+                    reader.BytesRemaining != 2 * sizeof(int) + 1 + VoiceChatPluginMain.Version.Length ||
+                    reader.ReadInt32() != client.GameId || reader.ReadInt32() != client.ClientId ||
+                    reader.ReadByte() != VoiceChatPluginMain.Version.Length) return;
                 foreach (char c in VoiceChatPluginMain.Version)
                     if (reader.ReadByte() != c) return;
                 var guest = VoiceHostAuthority.FromPlayer(__instance, "rpc");
-                if (VoiceMembership.ReceiveIntent(guest.SenderClientId, new VoiceSeat(sequence, joined == 1)))
+                if (VoiceMembership.ConfirmRequester(guest.SenderClientId))
                     VoiceChatRoom.RespondToHostSettingsRequest(guest);
             }
             catch (Exception ex)

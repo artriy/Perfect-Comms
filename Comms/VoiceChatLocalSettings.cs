@@ -260,7 +260,6 @@ public class VoiceChatLocalSettings
 #if ANDROID
     public ConfigEntry<bool> AutomaticMicGainEnabled { get; }
 #endif
-    public ConfigEntry<bool> AutoJoinVoice { get; }
     public ConfigEntry<bool> StartMuted { get; }
     public ConfigEntry<bool> StartDeafened { get; }
     public ConfigEntry<bool> AllowKeybindsWhileChatOpen { get; }
@@ -408,6 +407,7 @@ public class VoiceChatLocalSettings
             existingConfigText,
             "Voice Server",
             "WineForceRelay");
+        bool hadAutoJoinVoice = SpeakingBarScalePolicy.ConfigTextContainsSetting(existingConfigText, "Audio", "AutoJoinVoice");
         RefreshDeviceLists();
 
         MicVolume = config.Bind("Audio", "MicVolume", 1f,
@@ -469,9 +469,6 @@ public class VoiceChatLocalSettings
         VadThreshold = config.Bind("Audio.Advanced", "VadThreshold", 0.004f,
             new ConfigDescription("Advanced base speaking indicator threshold. Effective value is divided by MicSensitivity.",
                 new AcceptableValueRange<float>(0.002f, 0.080f)));
-
-        AutoJoinVoice = config.Bind("Audio", "AutoJoinVoice", true,
-            new ConfigDescription("Join voice automatically when entering a new room. Changing this does not affect the current room."));
 
         StartMuted = config.Bind("Audio", "StartMuted", false,
             new ConfigDescription("Starts each voice session with your microphone muted."));
@@ -778,20 +775,15 @@ public class VoiceChatLocalSettings
 
         // Run after every current entry is bound so migration saves write a complete config file
         // and cannot disturb still-unbound legacy entries.
-        if (hadRetiredNatFix || hadRetiredWineForceRelay)
+        if (hadAutoJoinVoice || hadRetiredNatFix || hadRetiredWineForceRelay)
         {
             try
             {
-                RemoveRetiredRelaySettings(
-                    config,
-                    removeNatFix: hadRetiredNatFix,
-                    removeWineForceRelay: hadRetiredWineForceRelay);
+                RemoveRetiredSettings(config, hadAutoJoinVoice, hadRetiredNatFix, hadRetiredWineForceRelay);
             }
             catch (Exception ex)
             {
-                // These settings are no longer read anywhere, so a read-only config can safely retain
-                // inert legacy lines without changing automatic direct-to-TURN behavior.
-                VoiceDiagnostics.DebugWarning($"[VC] Could not remove retired relay settings: {ex.Message}");
+                VoiceDiagnostics.DebugWarning($"[VC] Could not remove retired settings: {ex.Message}");
             }
         }
         ApplySpeakingBarV4Migration(hadLegacySpeakingBarScale);
@@ -819,7 +811,7 @@ public class VoiceChatLocalSettings
                 MicVolume, MicSensitivity, MasterVolume, MeetingSpatial,
                 AliveFocusAliveVolume, AliveFocusDeadVolume, DeadFocusAliveVolume, DeadFocusDeadVolume,
                 VoiceFalloffSoftness, NoiseGateEnabled, NoiseGateThreshold, VadThreshold,
-                AutoJoinVoice, StartMuted, StartDeafened, AllowKeybindsWhileChatOpen,
+                StartMuted, StartDeafened, AllowKeybindsWhileChatOpen,
                 MicrophoneDeviceIndex, _savedMicDeviceId, _savedMicDeviceName,
 #if WINDOWS
                 SpeakerDeviceIndex, _savedSpkDeviceId, _savedSpkDeviceName,
@@ -963,14 +955,21 @@ public class VoiceChatLocalSettings
         }
     }
 
-    private static void RemoveRetiredRelaySettings(
+    private void RemoveRetiredSettings(
         ConfigFile config,
+        bool removeAutoJoinVoice,
         bool removeNatFix,
         bool removeWineForceRelay)
     {
         using IDisposable batch = PerfectCommsConfigStore.BeginBatch(config);
         // Binding consumes BepInEx's private orphan entries. Removing the resulting public entries
         // before saving deletes only the retired keys while preserving every unrelated setting.
+        if (removeAutoJoinVoice)
+        {
+            var autoJoin = config.Bind("Audio", "AutoJoinVoice", true);
+            if (!autoJoin.Value) StartMuted.Value = true;
+            PerfectCommsConfigStore.Remove(config, autoJoin.Definition);
+        }
         if (removeNatFix)
         {
             ConfigEntry<bool> retiredNatFix = config.Bind(

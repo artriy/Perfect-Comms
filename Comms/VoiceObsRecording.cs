@@ -145,7 +145,7 @@ internal sealed record VoiceObsRecordingStatus(string State, string Message)
 {
     internal static readonly VoiceObsRecordingStatus Disabled = new("disabled", string.Empty);
     internal static readonly VoiceObsRecordingStatus WaitingForVoice =
-        new("waiting-voice", "Join voice in an online lobby to connect to OBS.");
+        new("waiting-voice", "Host or join an online lobby to connect to OBS.");
     internal static readonly VoiceObsRecordingStatus Connecting = new("connecting", string.Empty);
 
     internal bool IsActiveHelperStatus =>

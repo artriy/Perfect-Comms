@@ -14,13 +14,12 @@ A curved arrow appears beside a setting when it differs from its default. Tap or
 
 ![The Audio tab of Perfect Comms voice settings](../assets/readme/settings/audio.png)
 
-**Voice session** controls how you join a room. **Microphone** changes what you send, **Playback** changes what you hear, and **Audio processing** filters your mic. Turning off a parent setting hides its indented options without resetting them.
+Voice connects automatically in online lobbies. **When you join** sets the initial state of your microphone and speakers. **Microphone** changes what you send, **Playback** changes what you hear, and **Audio processing** filters your mic. Turning off a parent setting hides its indented options without resetting them.
 
 | Setting | Default | What it controls |
 | :--- | :---: | :--- |
-| **Auto-join voice** | On | Connects audio when joining a game. Turn this off to wait for **Join voice**. Use **Leave voice** to stop microphone capture and playback without leaving the game. You can still manage the room as host. |
-| **Start Muted** | Off | Starts each voice session muted. |
-| **Start Deafened** | Off | Starts each voice session deafened (playback muted, mic paused). |
+| **Start muted** | Off | Mutes your open mic when you enter a lobby. You can still listen. Push to Talk only sends while held. |
+| **Start deafened** | Off | Pauses your mic and playback until you undeafen. Your mic then returns to its usual state. |
 | **Mic Mode** | Open&nbsp;Mic | **Open Mic** (voice activation) or **Push To Talk**. |
 | **Mic Volume** | 100% | How loudly your mic is sent; does not affect speech detection. |
 | **Mic Sensitivity** | 1.00 | How easily quiet speech is detected; higher picks up quieter audio. |
@@ -142,7 +141,7 @@ Manual layout adds **Speaking Bar Layout** (Vertical or Horizontal, default Hori
 - Under **Troubleshooting**, **Show 15 sample players** fills the speaking bar with a test roster. Hidden while the bar is disabled; resets off each launch.
 - **Diagnostics** writes detailed voice and mic-calibration logs. Resets off each launch; leave it off unless investigating a problem.
 - **Reset personal settings > Review reset** opens a confirmation. **Cancel** or Back keeps your settings. **Confirm reset** restores audio, devices, shortcuts, HUD, and advanced preferences, including hidden controls. It stops tests and previews. This cannot be undone.
-- Personal reset does not join or leave voice, unmute you, or undeafen you. If you use Push To Talk in a live session, it switches to Open Mic with the mic muted. It keeps host rules, integrations, player volumes, microphone permission, and setup progress.
+- Personal reset never unmutes or undeafens you. If you use Push To Talk in a live session, it switches to Open Mic with the mic muted. It keeps host rules, integrations, player volumes, microphone permission, and setup progress.
 - **Reset host settings > Review reset** appears only for the host between rounds. **Confirm reset** restores all [lobby voice rules](/host), including hidden rules and registered mod options, without changing personal settings or player volumes. **Cancel** or Back keeps the current rules.
 
 ## Player volume mixer
@@ -158,7 +157,7 @@ Switch between **Audio**, **Devices**, **HUD**, and **Advanced** at the top of V
 **Advanced > Menu size** changes the voice menus without resizing the in-game buttons. Choose **Compact**, **Standard** (default), or **Large**. Use **HUD > Button scale** for the in-game controls:
 
 - **Open Mic:** tap the mic button to mute or unmute.
-- **Push To Talk:** hold the mic button to speak. After the first press, Android can keep the mic open between presses. Audio captured while you aren't holding the button is discarded, not sent. Deafening, leaving voice, or putting the app in the background stops capture.
+- **Push To Talk:** hold the mic button to speak. After the first press, Android can keep the mic open between presses. Audio captured while you aren't holding the button is discarded, not sent. Deafening, leaving the lobby, or putting the app in the background stops capture.
 - **Team Radio** (when available): tap to change channel, hold to transmit.
 - Tap the speaker button to deafen or undeafen.
 

@@ -113,7 +113,8 @@ Shown above the voice controls when **HUD > Connection status** is on ([HUD tab]
 | :--- | :--- |
 | **Connecting voice... starting audio** | Your local audio engine is starting. |
 | **Connecting voice... syncing session** | Waiting for the lobby's player list or the host's voice settings. |
-| **Connecting voice... 3/5 players connected** | Some player connections are not up yet. Players without Perfect Comms count as not connected; incompatible protocols are left out. Hides after 30 seconds while the player list stays the same. |
+| **Connecting voice... 3/5 players connected** | Some voice connections are not ready. In a mixed lobby hosted with Perfect Comms, players without the mod are not counted. Hides after 30 seconds while the player list stays the same. |
+| **Voice paused** | The new host hasn't provided a Perfect Comms player list. Voice resumes automatically when a Perfect Comms host does. Game chat still works. |
 | **Voice unavailable - retrying audio...** | The audio engine failed and is retrying. Also appears during a match. |
 | **Antivirus blocked voice chat** / **Antivirus may be blocking voice** | See [Antivirus blocks voice chat](/troubleshooting#antivirus-blocks-voice-chat). |
 

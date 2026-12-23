@@ -32,6 +32,7 @@
   <tr><td><b>Built into the game</b></td><td>Talk through your own mic inside the match. No Discord or mute bots.</td></tr>
   <tr><td><b>Proximity audio</b></td><td>Clear up close and quiet at a distance, with optional wall and vision occlusion.</td></tr>
   <tr><td><b>Host-tuned rounds</b></td><td>Hearing range, ghost and meeting rules, Team Radio, and an optional Meetings &amp; Lobby Only mode.</td></tr>
+  <tr><td><b>Mixed lobbies</b></td><td>Without Reactor, hosts can let friends without the mod play using game chat. Players with Perfect Comms connect to voice automatically.</td></tr>
   <tr><td><b>Role-aware voice</b></td><td>Role mutes, private Team Radio, and hearing effects with <a href="#featured-mod-integrations">mods such as TOU-Mira and Endless Host Roles</a>.</td></tr>
   <tr><td><b>Voice lobbies</b></td><td>Find voice-ready public lobbies from the main menu.</td></tr>
   <tr><td><b>Plug and play</b></td><td>A short first-time setup, then every option is one key away (<code>F10</code>).</td></tr>
