@@ -84,6 +84,7 @@ public sealed class PeerSessionManagerMeshTests
     [Theory]
     [InlineData(10)]
     [InlineData(15)]
+    [InlineData(25)]
     public void FullMeshRoutesEveryNegotiationAndSurvivesOneClientRejoin(int clientCount)
     {
         const int leavingClientId = 5;
@@ -145,6 +146,27 @@ public sealed class PeerSessionManagerMeshTests
         AssertStableLinks(mesh, stableGenerations);
     }
 
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(2, 1)]
+    public void ReusedManagerRestoresVoiceAfterHelperResetEvenWhenByeIsLost(int restarting, int survivor)
+    {
+        var mesh = new Mesh(2);
+        mesh.NotifyFullRoster();
+        mesh.CompletePair(1, 2, "initial");
+        var oldGeneration = mesh.Transports[survivor].LatestGeneration(restarting);
+        mesh.Senders[restarting].ShouldDeliver = (_, type, _) => type != SignalMsgType.Bye;
+        var manager = mesh.Managers[restarting];
+        mesh.NowMs = 5000;
+        manager.ResetAndNotify("voice-heartbeat-restart");
+        Assert.Equal(PeerState.Established, StateOf(mesh.Managers[survivor], restarting));
+
+        manager.OnPlayerJoined(survivor, mesh.NowMs);
+        mesh.CompletePair(1, 2, "recovered");
+        Assert.NotEqual(oldGeneration, mesh.Transports[survivor].LatestGeneration(restarting));
+        Assert.Single(mesh.Transports[survivor].Removed);
+    }
+
     [Fact]
     public void CongestedCandidateRetriesShareCapacityAcrossFourteenEstablishedPeers()
     {
@@ -190,6 +212,40 @@ public sealed class PeerSessionManagerMeshTests
             Assert.Equal(PeerState.Established, StateOf(mesh.Managers[1], peer));
             Assert.Empty(mesh.Transports[peer].Removed);
         }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RecoveredOldPathCannotCancelAnInPlaceRestartBeforeItsAnswer(bool connectedBeforeOffer)
+    {
+        var mesh = new Mesh(2);
+        mesh.NotifyFullRoster();
+        mesh.CompletePair(1, 2, "initial");
+        var offerer = mesh.Managers[1];
+        var answerer = mesh.Managers[2];
+        var first = mesh.Transports[1].LatestGeneration(2);
+        var second = mesh.Transports[2].LatestGeneration(1);
+        offerer.OnPeerConnectionDegraded(2, first, 2000);
+        mesh.NowMs = 10000;
+        offerer.Tick(mesh.NowMs);
+        Assert.Equal(new[] { (2, true) }, mesh.Transports[1].IceRestarts);
+
+        if (connectedBeforeOffer) offerer.OnPeerConnected(2, first);
+        offerer.OnLocalSdp(2, first, "offer", AudioSdp("restart"), mesh.NowMs);
+        if (!connectedBeforeOffer) offerer.OnPeerConnected(2, first);
+        Assert.Equal(new[] { (1, false) }, mesh.Transports[2].IceRestarts);
+        answerer.OnLocalSdp(1, second, "answer", AudioSdp("new-answer"), mesh.NowMs);
+
+        Assert.Equal((2, "answer", AudioSdp("new-answer")), mesh.Transports[1].RemoteSdp.Last());
+        offerer.OnPeerConnected(2, first);
+        answerer.OnPeerConnected(1, second);
+        mesh.NowMs += 12000;
+        foreach (var manager in mesh.Managers.Values) manager.Tick(mesh.NowMs);
+        Assert.Equal(PeerState.Established, StateOf(offerer, 2));
+        Assert.Equal(PeerState.Established, StateOf(answerer, 1));
+        Assert.Empty(mesh.Transports[1].Removed);
+        Assert.Empty(mesh.Transports[2].Removed);
     }
 
     [Fact]

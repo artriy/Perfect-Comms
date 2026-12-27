@@ -642,6 +642,32 @@ public sealed class PeerSessionManagerTests
     }
 
     [Fact]
+    public void FailedDiscoveryResendRetriesQuicklyWithoutCountingAnotherUnansweredHello()
+    {
+        var sender = new MockSender();
+        var manager = new PeerSessionManager(3, new MockTransport(), sender);
+        manager.OnPlayerJoined(7, 1000);
+        manager.Tick(4000);
+        manager.Tick(7000);
+        manager.Tick(10000);
+        sender.TrySend = (_, _, _) => false;
+        manager.Tick(16000);
+        Assert.Equal(5, HelloCount(sender));
+
+        sender.TrySend = null;
+        manager.Tick(16499);
+        Assert.Equal(5, HelloCount(sender));
+        manager.Tick(16500);
+        Assert.Equal(6, HelloCount(sender));
+        manager.Tick(28499);
+        Assert.Equal(6, HelloCount(sender));
+        manager.Tick(28500);
+        Assert.Equal(7, HelloCount(sender));
+        manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 28600);
+        Assert.Equal(PeerState.Offering, StateOf(manager, 7));
+    }
+
+    [Fact]
     public void FailedNativeAddIsRetriedWithoutAdvancingTheGeneration()
     {
         var permitAdd = false;

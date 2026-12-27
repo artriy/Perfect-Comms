@@ -526,7 +526,7 @@ internal sealed class PeerSessionManager
     private readonly Dictionary<int, PendingRemoval> _pendingRemovals = new();
     private readonly List<int> _readyCandidatePeers = new();
     private int _candidateRetryStart;
-    private readonly long _localSessionId;
+    private long _localSessionId;
     // Native callbacks can arrive after a reusable helper has handed off to a new backend. Keep
     // generations process-wide so a delayed close/state event from the previous lobby can never
     // collide with a new manager's first generation and disturb its fresh peer.
@@ -555,7 +555,6 @@ internal sealed class PeerSessionManager
         _relayAvailable = relayAvailable ?? (() => false);
         _requestRelay = requestRelay ?? (_ => { });
         _nativeOperationTimeout = nativeOperationTimeout ?? (_ => { });
-        _localSessionId = CreateSessionNonce();
     }
 
     public static bool IsCompatible(int remoteProtocolVersion, int remoteMinCompatibleVersion)
@@ -907,14 +906,13 @@ internal sealed class PeerSessionManager
             if (peer.State is PeerState.Idle or PeerState.Greeted)
             {
                 var acknowledgementPending = peer.HelloReceived && !peer.RemoteHelloAcknowledged;
-                var firstHelloFailed = !peer.HelloSent;
-                var retryInterval = acknowledgementPending || firstHelloFailed
+                var retryInterval = acknowledgementPending || !peer.HelloSent
                     ? FailedHelloAckRetryIntervalMs
                     : HelloRetryIntervalMs(peer.UnansweredHelloCount);
                 if (IsWithinInterval(peer.LastHelloSentMs, nowMs, retryInterval)) continue;
                 var reason = acknowledgementPending
                     ? "remote-hello-ack-retry"
-                    : firstHelloFailed ? "initial-hello-send-retry" : "hello-resend-timeout";
+                    : !peer.HelloSent ? "hello-send-retry" : "hello-resend-timeout";
                 // Commit the acknowledgement guard before SendHello: test transports and the
                 // in-process two-client harness can deliver synchronously and re-enter HandleHello.
                 if (acknowledgementPending)
@@ -978,11 +976,15 @@ internal sealed class PeerSessionManager
             LogReject("peer-connected", clientId, peer, "protocol-incompatible");
             return;
         }
+        var restartAwaitingAnswer = peer.IceRestartInProgress && LocalIsOfferer(clientId)
+                                    && !peer.NativeRemoteDescriptionApplied && peer.NativeRemoteSdpRequestedAtMs == 0;
+        if (restartAwaitingAnswer && (peer.LocalSdpSent || peer.PendingLocalSdp.HasValue)) return;
         SetState(clientId, peer, PeerState.Established, "native-peer-connected");
         peer.LastProgressMs = 0;
         peer.LastReinitMs = 0;
         peer.DegradedSinceMs = 0;
         ResetRecoveryState(peer);
+        peer.IceRestartInProgress = restartAwaitingAnswer;
         LogEvent("peer-connected", clientId, peer, "accepted=true");
     }
 
@@ -1534,6 +1536,7 @@ internal sealed class PeerSessionManager
             DropPeer(clientId);
         }
         RetryPendingRemovalsForReset(reason);
+        _localSessionId = 0;
     }
 
     public void OnSignal(int senderClientId, SignalMsgType type, byte[] payload, long nowMs = 0)
@@ -1629,6 +1632,8 @@ internal sealed class PeerSessionManager
         var signalType = isOffer && peer.IceRestartInProgress
             ? SignalMsgType.IceRestartOffer
             : isOffer ? SignalMsgType.Offer : SignalMsgType.Answer;
+        if (signalType == SignalMsgType.IceRestartOffer && peer.State == PeerState.Established)
+            SetState(clientId, peer, PeerState.Offering, "ice-restart-local-offerer");
         peer.PendingLocalSdp = new PendingLocalSignal(
             signalType, SignalPayload.Sdp(_localSessionId, peer.NegotiationId, sdpType, sdp));
         peer.LastProgressMs = nowMs;
@@ -2814,10 +2819,7 @@ internal sealed class PeerSessionManager
             return true;
         }
 
-        var previouslySent = peer.HelloSent;
         var awaitingResponse = !peer.HelloReceived;
-        // Set before invoking the sender because tests and local transports can synchronously feed
-        // the remote response back into this manager. Revert only a first-send failure.
         peer.HelloSent = true;
         peer.LastHelloSentMs = nowMs;
         if (peer.State == PeerState.Idle) SetState(clientId, peer, PeerState.Greeted, "send-initial-hello");
@@ -2827,7 +2829,7 @@ internal sealed class PeerSessionManager
             SignalMsgType.Hello,
             SignalPayload.Hello(ProtocolVersion, MinCompatibleVersion, _localSessionId),
             reason);
-        if (!sent && !previouslySent)
+        if (!sent)
             peer.HelloSent = false;
         if (sent && awaitingResponse && !peer.HelloReceived)
             peer.UnansweredHelloCount = Math.Min(peer.UnansweredHelloCount + 1, 30);
@@ -2934,6 +2936,7 @@ internal sealed class PeerSessionManager
     {
         if (!_peers.TryGetValue(clientId, out var peer))
         {
+            if (_localSessionId == 0) _localSessionId = CreateSessionNonce();
             peer = new PeerEntry { Generation = NextGeneration() };
             _peers[clientId] = peer;
             LogEvent("peer-created", clientId, peer, $"localOfferer={Bool(LocalIsOfferer(clientId))}");
