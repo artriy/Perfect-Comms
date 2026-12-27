@@ -140,7 +140,7 @@ public sealed class VoiceRpcTests
         Assert.False(VoiceRoomSettingsRpc.MatchesRequest(requestBody, route.GameId, 11));
         Assert.True(host.Confirm(reverse.Sender));
         var reply = RoundTrip(route, VoiceRpcKind.SettingsSnapshot,
-            VoiceRoomSettingsRpc.EncodeSnapshot(host.Encode(route.GameId), settings, options, requestId));
+            VoiceRoomSettingsRpc.EncodeSnapshot(host.Encode(route.GameId), settings, options, requestId), requestId);
         Assert.True(VoiceOfficialGuest.TryReadHeader(reply, VoiceNetworkMode.AwaitingHost, out var echo, out var result));
         Assert.True(VoiceRoomSettingsRpc.TryDecodeSnapshotEnvelope(result, out var confirmed, out var rules, out var values, out _));
         Assert.True(VoiceRoster.TryDecode(confirmed, route.GameId, route.Host, route.Target, true, out var active));
@@ -148,6 +148,49 @@ public sealed class VoiceRpcTests
         Assert.Equal(settings, rules);
         Assert.Equal(options, values);
         Assert.Null(pending);
+    }
+
+    [Fact]
+    public void LateConfirmationRetryCannotSuppressAnEarlierBroadcastOfNewRules()
+    {
+        var route = Route with { Mode = VoiceNetworkMode.Registered };
+        var host = new VoiceRoster();
+        host.Promote(route.Host, true, false);
+        host.Admit(route.Target, true);
+        VoiceOfficialGuest? pending = null;
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, host, route.Target, Guid.Empty, 0));
+        var join = Assert.IsType<VoiceOfficialGuest>(pending);
+        join.RecordAttempt(1, true);
+        join.RecordAttempt(2001, true);
+        Assert.True(host.Confirm(route.Target));
+        var rx = new VoiceRpcTraffic();
+        var seats = host.Encode(route.GameId);
+        var rules = VoiceRoomSettingsSnapshot.Defaults;
+        var confirmation = VoiceRoomSettingsRpc.EncodeSnapshot(seats, rules, [], join.RequestId);
+        Assert.True(rx.Accept(route, Encode(VoiceRpcKind.SettingsSnapshot, 1, confirmation, route: route),
+            2002, out _, out var reply, join.RequestId));
+        Assert.True(VoiceOfficialGuest.TryReadHeader(reply, VoiceNetworkMode.AwaitingHost, out var id, out _));
+        Assert.True(VoiceOfficialGuest.Accept(ref pending, host, route.Target, id, 2002));
+        Assert.Null(pending);
+
+        var changed = rules with { MaxChatDistance = 9.5f };
+        var options = Enumerable.Range(0, 180).Select(i => new Option(i, true, i)).ToArray();
+        var broadcast = VoiceRoomSettingsRpc.EncodeSnapshot(seats, changed, options);
+        var repeat = VoiceRoomSettingsRpc.EncodeSnapshot(seats, changed, options, join.RequestId);
+        var count = VoiceRpcPacket.FragmentCount(broadcast.Length);
+        Assert.True(count > 1);
+        Assert.Equal(count, VoiceRpcPacket.FragmentCount(repeat.Length));
+        for (int index = count - 1; index > 0; index--)
+            Assert.False(rx.Accept(route, Encode(VoiceRpcKind.SettingsSnapshot, 2, broadcast, index, route),
+                2003, out _, out _));
+        for (int index = count - 1; index >= 0; index--)
+            Assert.False(rx.Accept(route, Encode(VoiceRpcKind.SettingsSnapshot, 3, repeat, index, route),
+                2004, out _, out _));
+        Assert.True(rx.Accept(route, Encode(VoiceRpcKind.SettingsSnapshot, 2, broadcast, 0, route),
+            2005, out _, out var body));
+        Assert.True(VoiceRoomSettingsRpc.TryDecodeSnapshotEnvelope(body, out _, out var applied, out var values, out _));
+        Assert.Equal(changed, applied);
+        Assert.Equal(options, values);
     }
 
     [Fact]
@@ -215,6 +258,34 @@ public sealed class VoiceRpcTests
             traffic.Forget(Route.Sender);
             Assert.True(traffic.Accept(Route, Encode(kind, 1, [7]), 2001, out _, out _));
         }
+    }
+
+    [Fact]
+    public void LateHelloOrByeCannotDisplaceANewerSessionOrBlockReorderedNegotiation()
+    {
+        var rx = new VoiceRpcTraffic();
+        byte[] Signal(uint sequence, SignalMsgType type, byte[] body) =>
+            Encode(VoiceRpcKind.Signal, sequence, AmongUsRpcSignaling.Frame(type, body));
+        var first = SignalPayload.Hello(9, 9, 100);
+        var next = SignalPayload.Hello(9, 9, 200);
+        var bye = SignalPayload.Control(100, 0);
+        Assert.True(rx.AcceptSignal(Route, Signal(uint.MaxValue - 4, SignalMsgType.Hello, first), 0, out _, out _));
+        Assert.True(rx.AcceptSignal(Route, Signal(uint.MaxValue - 2, SignalMsgType.Bye, bye), 1, out _, out _));
+        Assert.False(rx.AcceptSignal(Route, Signal(uint.MaxValue - 3, SignalMsgType.Hello, first), 2, out _, out _));
+        Assert.True(rx.AcceptSignal(Route, Signal(1, SignalMsgType.Hello, next), 3, out var type, out var payload));
+        Assert.Equal(SignalMsgType.Hello, type);
+        Assert.Equal(next, payload);
+        Assert.False(rx.AcceptSignal(Route, Signal(uint.MaxValue, SignalMsgType.Bye, bye), 4, out _, out _));
+        Assert.False(rx.AcceptSignal(Route, Signal(uint.MaxValue - 1, SignalMsgType.Hello, first), 5, out _, out _));
+        var mode = SignalPayload.IceMode(200, 1, false);
+        Assert.True(rx.AcceptSignal(Route, Signal(4, SignalMsgType.Hello, next), 6, out _, out _));
+        Assert.True(rx.AcceptSignal(Route, Signal(3, SignalMsgType.IceMode, mode), 7, out _, out var received));
+        Assert.Equal(mode, received);
+        Assert.False(rx.AcceptSignal(Route, Signal(700, SignalMsgType.Bye, new byte[16]), 8, out _, out _));
+        Assert.False(rx.AcceptSignal(Route, Signal(600, SignalMsgType.Hello, new byte[16]), 9, out _, out _));
+        Assert.True(rx.AcceptSignal(Route, Signal(5, SignalMsgType.Bye, SignalPayload.Control(200, 1)), 10, out _, out _));
+        rx.Forget(Route.Sender);
+        Assert.True(rx.AcceptSignal(Route, Signal(1, SignalMsgType.Hello, first), 11, out _, out _));
     }
 
     [Fact]
@@ -296,7 +367,7 @@ public sealed class VoiceRpcTests
     private static byte[] Encode(VoiceRpcKind kind, uint sequence, byte[] body, int index = 0, VoiceRpcRoute? route = null)
         => new VoiceRpcPacket(kind, sequence, body.Length, index).Encode(route ?? Route, body);
 
-    private static byte[] RoundTrip(VoiceRpcRoute route, VoiceRpcKind kind, byte[] body)
+    private static byte[] RoundTrip(VoiceRpcRoute route, VoiceRpcKind kind, byte[] body, Guid expectedReply = default)
     {
         var tx = new VoiceRpcTraffic();
         var rx = new VoiceRpcTraffic();
@@ -309,11 +380,11 @@ public sealed class VoiceRpcTests
             var bytes = Encode(kind, sequence, body, i, route);
             Assert.InRange(bytes.Length, VoiceRpcPacket.HeaderBytes + 1, 1024);
             Assert.True(VoiceRpc.FitsEnvelope(bytes.Length, 176));
-            bool complete = rx.Accept(route, bytes, 1000, out var received, out result);
+            bool complete = rx.Accept(route, bytes, 1000, out var received, out result, expectedReply);
             Assert.Equal(i == 0, complete);
             if (!complete) Assert.Empty(result);
             else Assert.Equal(kind, received);
-            if (i == count - 1 || i == 0) Assert.False(rx.Accept(route, bytes, 1000, out _, out _));
+            if (i == count - 1 || i == 0) Assert.False(rx.Accept(route, bytes, 1000, out _, out _, expectedReply));
         }
         Assert.Equal(body, result);
         return result;

@@ -157,7 +157,15 @@ internal static class VoiceRpc
                     VoiceStatusRpc.Receive(route, player.PlayerId, status, now);
                 return;
             }
-            if (!incoming.Accept(route, bytes, now, out var kind, out var payload)) return;
+            if ((VoiceRpcKind)bytes[6] == VoiceRpcKind.Signal)
+            {
+                if (!incoming.AcceptSignal(route, bytes, now, out var type, out var signal)) return;
+                if (type == SignalMsgType.Hello && !VoiceMembership.CanExchangeVoice(sender))
+                    VoiceMembership.ObserveHello(sender, signal);
+                if (VoiceMembership.CanExchangeVoice(sender)) AmongUsRpcSignaling.Receive(player, sender, type, signal);
+                return;
+            }
+            if (!incoming.Accept(route, bytes, now, out var kind, out var payload, VoiceMembership.PendingOfficialReply)) return;
 
             switch (kind)
             {
@@ -167,10 +175,6 @@ internal static class VoiceRpc
                     break;
                 case VoiceRpcKind.Radio:
                     VoiceRadioStateRpc.Receive(sender, player.PlayerId, payload);
-                    break;
-                case VoiceRpcKind.Signal:
-                    if (!VoiceMembership.CanExchangeVoice(sender)) VoiceMembership.ObserveHello(sender, payload);
-                    if (VoiceMembership.CanExchangeVoice(sender)) AmongUsRpcSignaling.Receive(player, sender, payload);
                     break;
             }
         }

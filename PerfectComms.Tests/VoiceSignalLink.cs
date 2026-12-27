@@ -25,9 +25,8 @@ internal sealed class VoiceSignalLink(int clientId)
         {
             var bytes = new VoiceRpcPacket(VoiceRpcKind.Signal, sequence, frame.Length, i).Encode(route, frame);
             LargestPacket = Math.Max(LargestPacket, bytes.Length);
-            if (!other._incoming.Accept(route, bytes, now, out var kind, out var body)) continue;
-            if (i + 1 != count || kind != VoiceRpcKind.Signal || !AmongUsRpcSignaling.TryParse(body, out var parsed, out var value)
-                || parsed != type || !payload.AsSpan().SequenceEqual(value)) break;
+            if (!other._incoming.AcceptSignal(route, bytes, now, out var parsed, out var value)) continue;
+            if (i + 1 != count || parsed != type || !payload.AsSpan().SequenceEqual(value)) break;
             return value;
         }
         throw new InvalidOperationException("Invalid voice signaling round trip");

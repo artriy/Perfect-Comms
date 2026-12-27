@@ -356,14 +356,14 @@ internal static class AmongUsRpcSignaling
                 $"sender={senderClientId} target={scope.LocalClientId} reason={reason} pending={DeferredHellos.Count}");
     }
 
-    internal static void Receive(PlayerControl player, int senderClientId, byte[] frame)
+    internal static void Receive(PlayerControl player, int senderClientId, SignalMsgType type, byte[] payload)
     {
-        if (!TryParse(frame, out var type, out var payload)) return;
         if (VoiceDiagnostics.IsEnabled)
             VoiceDiagnostics.Log("signaling.rpc.rx",
-                $"sender={senderClientId} type={type} payloadBytes={payload.Length} frameBytes={frame.Length} {DescribePayload(type, payload)}");
+                $"sender={senderClientId} type={type} payloadBytes={payload.Length} {DescribePayload(type, payload)}");
 
-        if (type == SignalMsgType.Bye) RemoveDeferredHello(senderClientId, "bye-received");
+        if (type == SignalMsgType.Hello) RemoveDeferredHello(senderClientId, "hello-received");
+        else if (type == SignalMsgType.Bye) RemoveDeferredHello(senderClientId, "bye-received");
         Action<int, SignalMsgType, byte[]>? handler;
         lock (SubscriberSync) handler = _subscriber;
         if (handler != null) handler.Invoke(senderClientId, type, payload);

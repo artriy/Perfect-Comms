@@ -24,6 +24,7 @@ internal sealed class VoiceRpcTraffic
         internal uint Highest;
         internal uint LastRadio;
         internal uint LastSnapshot;
+        internal uint LastSessionSignal;
         internal ulong Received;
 
         internal bool Stale(VoiceRpcPacket packet)
@@ -146,17 +147,55 @@ internal sealed class VoiceRpcTraffic
         return true;
     }
 
-    internal bool Accept(VoiceRpcRoute route, ReadOnlySpan<byte> bytes, long now, out VoiceRpcKind kind, out byte[] body)
+    internal bool AcceptSignal(VoiceRpcRoute route, ReadOnlySpan<byte> bytes, long now,
+        out SignalMsgType type, out byte[] payload)
+    {
+        type = default;
+        payload = Array.Empty<byte>();
+        if (!TryAssemble(route, bytes, now, out var peer, out var packet, out var frame) ||
+            packet.Kind != VoiceRpcKind.Signal || !AmongUsRpcSignaling.TryParse(frame, out type, out payload))
+            return false;
+        if (type is SignalMsgType.Hello or SignalMsgType.Bye)
+        {
+            if (peer.LastSessionSignal != 0 && unchecked((int)(packet.Sequence - peer.LastSessionSignal)) <= 0)
+                return false;
+            if (type == SignalMsgType.Hello
+                ? !SignalPayload.TryReadHello(payload, out _, out _, out _)
+                : !SignalPayload.TryReadControl(payload, out _, out _)) return false;
+            peer.LastSessionSignal = packet.Sequence;
+        }
+        peer.Retire(packet.Sequence);
+        return true;
+    }
+
+    internal bool Accept(VoiceRpcRoute route, ReadOnlySpan<byte> bytes, long now, out VoiceRpcKind kind,
+        out byte[] body, Guid expectedReply = default)
     {
         kind = default;
-        body = Array.Empty<byte>();
-        if (!VoiceRpcPacket.TryRead(bytes, route, out var packet) || packet.Kind == VoiceRpcKind.Status ||
-            !Reserve(route.Sender, packet.Kind, 1, bytes.Length, now, out var peer) || peer.Stale(packet)) return false;
+        if (!TryAssemble(route, bytes, now, out var peer, out var packet, out body)) return false;
+        if (packet.Kind == VoiceRpcKind.SettingsSnapshot &&
+            (!VoiceOfficialGuest.TryReadHeader(body, route.Mode, out var reply, out _) ||
+             reply != Guid.Empty && reply != expectedReply))
+        {
+            body = Array.Empty<byte>();
+            return false;
+        }
+        peer.MarkReceived(packet);
         kind = packet.Kind;
+        return true;
+    }
+
+    private bool TryAssemble(VoiceRpcRoute route, ReadOnlySpan<byte> bytes, long now, out Peer peer,
+        out VoiceRpcPacket packet, out byte[] body)
+    {
+        peer = null!;
+        body = Array.Empty<byte>();
+        if (!VoiceRpcPacket.TryRead(bytes, route, out packet) || packet.Kind == VoiceRpcKind.Status ||
+            !Reserve(route.Sender, packet.Kind, 1, bytes.Length, now, out peer) || peer.Stale(packet)) return false;
         var chunk = bytes[VoiceRpcPacket.HeaderBytes..];
         if (peer.Pending.TryGetValue(packet.Sequence, out var pending))
         {
-            if (pending.First.Kind != kind || pending.First.Length != packet.Length || pending.Deadline <= now)
+            if (pending.First.Kind != packet.Kind || pending.First.Length != packet.Length || pending.Deadline <= now)
             {
                 Remove(peer, pending);
                 return false;
@@ -164,7 +203,6 @@ internal sealed class VoiceRpcTraffic
         }
         else if (packet.Count == 1)
         {
-            peer.MarkReceived(packet);
             body = chunk.ToArray();
             return true;
         }
@@ -193,7 +231,6 @@ internal sealed class VoiceRpcTraffic
         pending.Parts |= bit;
         if (pending.Parts != (1u << packet.Count) - 1) return false;
         Remove(peer, pending, retire: false);
-        peer.MarkReceived(packet);
         body = pending.Bytes;
         return true;
     }

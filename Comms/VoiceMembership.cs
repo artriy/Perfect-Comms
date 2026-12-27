@@ -24,6 +24,7 @@ internal static class VoiceMembership
     internal static bool Ready => _unmanaged || (MediaEnabled && _roster.Active(_localId));
     internal static bool Unmanaged => _unmanaged;
     internal static bool NeedsRequest => !HasRoster || !_roster.Active(_localId);
+    internal static Guid PendingOfficialReply => _officialJoin?.RequestId ?? Guid.Empty;
     internal static bool CanRequest => _roster.CanRequestFrom(VoiceJoinGuard.Mode, _hostId, _localId,
         ObservedGuests.Contains(_hostId));
     internal static VoiceRoster Roster => _roster;
@@ -59,10 +60,9 @@ internal static class VoiceMembership
         _ => false
     };
 
-    internal static void ObserveHello(int sender, byte[] frame)
+    internal static void ObserveHello(int sender, byte[] body)
     {
-        if (AmongUsRpcSignaling.TryParse(frame, out var type, out var body) && type == SignalMsgType.Hello &&
-            SignalPayload.TryReadHello(body, out int version, out int minimum, out _) &&
+        if (SignalPayload.TryReadHello(body, out int version, out int minimum, out _) &&
             VoiceProtocol.IsCompatible(version, minimum)) ObservedGuests.Add(sender);
     }
 
