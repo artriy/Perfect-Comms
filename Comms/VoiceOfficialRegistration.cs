@@ -41,12 +41,9 @@ internal static class VoiceOfficialRegistration
                 !VoiceNetworkPolicy.StandaloneChannelAvailable(null, official: true) ||
                 !VoiceJoinGuard.HasOurPatch(AccessTools.Method(typeof(InnerNetClient), nameof(InnerNetClient.HostGame)),
                     typeof(HostPatch), prefix: true) ||
-                !VoiceJoinGuard.HasOurPatch(AccessTools.Method(typeof(CurrentModRegistration), nameof(CurrentModRegistration.UpdateFilterSetWithModRegistrationSettings)),
-                    typeof(SearchPatch), prefix: true) ||
                 !VoiceJoinGuard.HasOurPatch(AccessTools.Method(typeof(InnerNetClient), nameof(InnerNetClient.SendOrDisconnect)),
                     typeof(ObserveHostPatch), prefix: true) ||
                 VoiceNetworkPolicy.ForeignPatch(AccessTools.Method(typeof(InnerNetClient), nameof(InnerNetClient.HostGame))) ||
-                VoiceNetworkPolicy.ForeignPatch(AccessTools.Method(typeof(CurrentModRegistration), nameof(CurrentModRegistration.UpdateFilterSetWithModRegistrationSettings))) ||
                 VoiceNetworkPolicy.ForeignPatch(AccessTools.Method(typeof(CurrentModRegistration), nameof(CurrentModRegistration.TryGetModRegistrationGuid))))
                 return default;
             CurrentModRegistration.ModRegistrationGuidString = Id;
@@ -81,13 +78,6 @@ internal static class VoiceOfficialRegistration
             if (__exception != null) Reset();
             Restore(__state);
         }
-    }
-
-    [HarmonyPatch(typeof(CurrentModRegistration), nameof(CurrentModRegistration.UpdateFilterSetWithModRegistrationSettings))]
-    private static class SearchPatch
-    {
-        public static void Prefix(out Registration __state) => __state = TryRegister();
-        public static void Finalizer(Registration __state) => Restore(__state);
     }
 
     [HarmonyPatch(typeof(InnerNetClient), nameof(InnerNetClient.SendOrDisconnect))]

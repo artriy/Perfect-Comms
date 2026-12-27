@@ -24,9 +24,11 @@ a newly authorized peer is added so that peer cannot recover speech from before 
 
 Voice connects automatically in supported lobbies. Muting your microphone or deafening yourself
 does not disconnect you from other players. Standalone joins on supported custom servers include
-your Perfect Comms version. The optional **Official voice lobbies** setting uses a shared mod
-identifier for hosting and searching on official servers. This identifier is the same for all
-Perfect Comms users. It does not identify a player or authenticate lobby membership.
+your Perfect Comms version. **Host official voice lobbies** uses a shared mod identifier when
+creating an official lobby, not when searching. Guests wait for the current host's matching
+invitation before sending that host their version and a random, temporary request ID. Voice
+starts only after the host returns the ID and confirms the guest's seat. This exchange does
+not independently authenticate lobby membership with Innersloth.
 
 On Android, Push to Talk can keep the microphone open after the first press so the next press starts
 faster. Between presses, input is discarded locally, not sent. Deafening, leaving the lobby, or putting

@@ -10,7 +10,8 @@ internal enum VoiceNetworkMode : byte
     Disabled,
     Standalone,
     Reactor,
-    Registered
+    Registered,
+    AwaitingHost
 }
 
 internal enum VoiceRegion
@@ -24,7 +25,7 @@ internal enum VoiceRegion
 internal readonly record struct VoiceNetworkPolicy(VoiceNetworkMode Mode, string Reason)
 {
     internal static VoiceNetworkPolicy Choose(VoiceRegion region, bool reactor, bool reactorServer,
-        bool rawCompatible, bool officialOptIn, bool foreignRegistration, bool host, bool registeredCreation)
+        bool rawCompatible, bool hostOptIn, bool foreignRegistration, bool host, bool registeredCreation)
     {
         if (region == VoiceRegion.Unknown)
             return new(VoiceNetworkMode.Disabled, "Voice unavailable: the game server could not be identified.");
@@ -39,9 +40,9 @@ internal readonly record struct VoiceNetworkPolicy(VoiceNetworkMode Mode, string
             return new(VoiceNetworkMode.Disabled, "Voice unavailable: this server is not configured for Perfect Comms.");
         if (foreignRegistration)
             return new(VoiceNetworkMode.Disabled, "Voice unavailable: another mod controls official matchmaking.");
-        if (!officialOptIn)
-            return new(VoiceNetworkMode.Disabled, "Voice off: enable Official voice lobbies in Advanced before joining.");
-        if (host && !registeredCreation)
+        if (!host) return new(VoiceNetworkMode.AwaitingHost, string.Empty);
+        if (!hostOptIn) return new(VoiceNetworkMode.Disabled, string.Empty);
+        if (!registeredCreation)
             return new(VoiceNetworkMode.Disabled, "Voice unavailable: this lobby was not created with Perfect Comms registration.");
         return new(VoiceNetworkMode.Registered, string.Empty);
     }

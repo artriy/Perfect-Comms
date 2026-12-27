@@ -42,7 +42,7 @@
 
 Desktop and Android players can share the same voice lobby using the same Perfect Comms version.
 
-Starting with 4.3.0, everyone using voice needs protocol 9. Use a supported custom server or a server that negotiates Reactor for your modpack. On official servers, voice is off by default. To try a mod-only lobby, everyone must enable **Voice settings > Advanced > Official voice lobbies** before the host creates a new lobby. This uses [Innersloth's all-client registration](https://github.com/Innersloth-LLC/AmongUsModdingInformation#built-in-registration-helpers-among-us-180), not the host-only flag. Live official-server compatibility is unverified. See [server and mod compatibility](docs/compatibility.md#voice-servers).
+Starting with 4.3.0, everyone using voice needs protocol 9. Use a supported custom server or a server that negotiates Reactor for your modpack. To try an official voice lobby without Reactor, **only the host** enables **Voice settings > Advanced > Host official voice lobbies** before creating it. Everyone needs the same Perfect Comms version. Guests join by code or through **Prox Lobbies** without changing settings. Ordinary Find Game searches stay unchanged. This uses [Innersloth's all-client registration](https://github.com/Innersloth-LLC/AmongUsModdingInformation#built-in-registration-helpers-among-us-180). Live official-server compatibility is unverified. See [server and mod compatibility](docs/compatibility.md#voice-servers).
 
 ### Android (Starlight)
 

@@ -914,7 +914,7 @@ public class VoiceChatRoom
         Rejoin("local voice refresh");
     }
 
-    private bool SendHostSettingsSnapshot(bool force, string reason, int targetClientId = -1)
+    private bool SendHostSettingsSnapshot(bool force, string reason, int targetClientId = -1, Guid reply = default)
     {
         if (!IsLocalHost()) return false;
 
@@ -934,7 +934,7 @@ public class VoiceChatRoom
             || !VoiceMembership.Roster.HasPending)) return false;
         if (isBroadcast && !_hostSettingsBroadcastGate.CanAttempt(now, force: effectiveForce)) return false;
 
-        var sent = VoiceRoomSettingsRpc.TrySendSnapshot(settings, targetClientId, pendingOnly);
+        var sent = VoiceRoomSettingsRpc.TrySendSnapshot(settings, targetClientId, pendingOnly, reply);
         if (isBroadcast)
             _hostSettingsBroadcastGate.RecordAttempt(now, sent);
         if (!sent)
@@ -1872,9 +1872,9 @@ public class VoiceChatRoom
         Current?.RespondToHostSettingsRequestFromSender(VoiceHostSenderIdentity.Unknown("rpc"));
     }
 
-    internal static void RespondToHostSettingsRequest(VoiceHostSenderIdentity sender)
+    internal static void RespondToHostSettingsRequest(VoiceHostSenderIdentity sender, Guid requestId)
     {
-        Current?.RespondToHostSettingsRequestFromSender(sender);
+        Current?.RespondToHostSettingsRequestFromSender(sender, requestId);
     }
 
     internal static void NoteHostSettingsSnapshotApplied(string transport, int hostClientId, byte hostPlayerId)
@@ -1915,7 +1915,7 @@ public class VoiceChatRoom
         catch { return 0; }
     }
 
-    private void RespondToHostSettingsRequestFromSender(VoiceHostSenderIdentity sender)
+    private void RespondToHostSettingsRequestFromSender(VoiceHostSenderIdentity sender, Guid requestId = default)
     {
         VoiceDiagnostics.Log("settings.request.received", sender.ToDiagnosticFields());
         if (!IsLocalHost()) return;
@@ -1933,7 +1933,8 @@ public class VoiceChatRoom
         }
 
         var targetClientId = sender.SenderClientId >= 0 ? sender.SenderClientId : -1;
-        var sent = SendHostSettingsSnapshot(force: true, reason: "request-response", targetClientId: targetClientId);
+        var sent = SendHostSettingsSnapshot(force: true, reason: "request-response", targetClientId: targetClientId,
+            reply: requestId);
         gate.RecordAttempt(now, sent);
         if (!sent)
             VoiceDiagnostics.Log(

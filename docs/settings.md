@@ -138,7 +138,7 @@ Manual layout adds **Speaking Bar Layout** (Vertical or Horizontal, default Hori
 ![The Advanced tab of Perfect Comms voice settings](../assets/readme/settings/advanced.png)
 
 - **First-Time Setup > Run setup again** reopens guided setup. Settings change only if you finish with changes; **Use existing settings** keeps everything and marks setup complete.
-- **Official voice lobbies** is off by default and unavailable with Reactor. Turn it on before you host or search for [mod-only official lobbies](/compatibility#voice-servers). Everyone must opt in and run the same version. Changes apply to the next lobby.
+- **Host official voice lobbies** is off by default and unavailable with Reactor. Turn it on before creating a [mod-only official lobby](/compatibility#voice-servers). Guests with the same version connect automatically. It does not affect joining, Find Game or your current lobby.
 - Under **Troubleshooting**, **Show 15 sample players** fills the speaking bar with a test roster. Hidden while the bar is disabled; resets off each launch.
 - **Diagnostics** writes detailed voice and mic-calibration logs. Resets off each launch; leave it off unless investigating a problem.
 - **Reset personal settings > Review reset** opens a confirmation. **Cancel** or Back keeps your settings. **Confirm reset** restores audio, devices, shortcuts, HUD, and advanced preferences, including hidden controls. It stops tests and previews. This cannot be undone.

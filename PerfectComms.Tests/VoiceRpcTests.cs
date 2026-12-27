@@ -107,6 +107,71 @@ public sealed class VoiceRpcTests
     }
 
     [Fact]
+    public void RegisteredGuestConfirmsTheCurrentSeatOverTargetedSettingsPacketsBeforeUsingHostRules()
+    {
+        var route = Route with { Mode = VoiceNetworkMode.Registered };
+        Assert.False((route with { Mode = VoiceNetworkMode.AwaitingHost }).Allows(VoiceRpcKind.SettingsSnapshot));
+        var host = new VoiceRoster();
+        host.Promote(route.Host, true, false);
+        host.Admit(route.Target, true);
+        var settings = VoiceRoomSettingsSnapshot.Defaults with { MaxChatDistance = 9.5f };
+        var options = Enumerable.Range(0, 256).Select(i => new Option(i, true, i)).ToArray();
+        var invite = RoundTrip(route, VoiceRpcKind.SettingsSnapshot,
+            VoiceRoomSettingsRpc.EncodeSnapshot(host.Encode(route.GameId), settings, options));
+        Assert.True(VoiceOfficialGuest.TryReadHeader(invite, VoiceNetworkMode.AwaitingHost, out var id, out var body));
+        Assert.True(VoiceRoomSettingsRpc.TryDecodeSnapshotEnvelope(body, out var seats, out _, out _, out _));
+        Assert.True(VoiceRoster.TryDecode(seats, route.GameId, route.Host, route.Target, true, out var roster));
+        VoiceOfficialGuest? pending = null;
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, roster, route.Target, id, 0));
+        var join = Assert.IsType<VoiceOfficialGuest>(pending);
+        var request = VoiceRoomSettingsRpc.EncodeRequestPayload(route.GameId, join.HostId, join.RequestId);
+        var reverse = route with { Sender = route.Target, Target = route.Host };
+        var packet = Encode(VoiceRpcKind.SettingsRequest, 1, request, route: reverse);
+        var rx = new VoiceRpcTraffic();
+        Assert.False(rx.Accept(reverse with { Host = 11 }, packet, 1, out _, out _));
+        Assert.True(rx.Accept(reverse, packet, 1, out _, out var received));
+        join.RecordAttempt(1, true);
+        Assert.False(VoiceOfficialGuest.TryReadHeader(received, VoiceNetworkMode.Standalone, out _, out _));
+        Assert.False(VoiceOfficialGuest.TryReadHeader(received, VoiceNetworkMode.Reactor, out _, out _));
+        Assert.True(VoiceOfficialGuest.TryReadHeader(received, route.Mode, out var requestId, out var requestBody));
+        Assert.NotEqual(Guid.Empty, requestId);
+        Assert.True(VoiceRoomSettingsRpc.MatchesRequest(requestBody, route.GameId, route.Host));
+        Assert.False(VoiceRoomSettingsRpc.MatchesRequest(requestBody, route.GameId + 1, route.Host));
+        Assert.False(VoiceRoomSettingsRpc.MatchesRequest(requestBody, route.GameId, 11));
+        Assert.True(host.Confirm(reverse.Sender));
+        var reply = RoundTrip(route, VoiceRpcKind.SettingsSnapshot,
+            VoiceRoomSettingsRpc.EncodeSnapshot(host.Encode(route.GameId), settings, options, requestId));
+        Assert.True(VoiceOfficialGuest.TryReadHeader(reply, VoiceNetworkMode.AwaitingHost, out var echo, out var result));
+        Assert.True(VoiceRoomSettingsRpc.TryDecodeSnapshotEnvelope(result, out var confirmed, out var rules, out var values, out _));
+        Assert.True(VoiceRoster.TryDecode(confirmed, route.GameId, route.Host, route.Target, true, out var active));
+        Assert.True(VoiceOfficialGuest.Accept(ref pending, active, route.Target, echo, 2));
+        Assert.Equal(settings, rules);
+        Assert.Equal(options, values);
+        Assert.Null(pending);
+    }
+
+    [Fact]
+    public void WrongVersionOptionalLobbyAndMalformedConfirmationCannotStartOfficialVoice()
+    {
+        var host = new VoiceRoster();
+        host.Promote(5, false, false);
+        host.Admit(8, true);
+        Assert.True(host.SetRequired(false, false, 0));
+        var payload = VoiceRoomSettingsRpc.EncodeSnapshot(host.Encode(11), VoiceRoomSettingsSnapshot.Defaults, [], Guid.NewGuid());
+        Assert.True(VoiceOfficialGuest.TryReadHeader(payload, VoiceNetworkMode.AwaitingHost, out _, out var body));
+        Assert.True(VoiceRoomSettingsRpc.TryDecodeSnapshotEnvelope(body, out var seats, out _, out _, out _));
+        Assert.False(VoiceRoster.TryDecode(seats, 11, 5, 8, true, out _));
+        payload[VoiceOfficialGuest.HeaderBytes + 3] ^= 1;
+        Assert.False(VoiceRoomSettingsRpc.TryDecodeSnapshotEnvelope(body, out _, out _, out _, out _));
+        for (int length = 0; length <= VoiceOfficialGuest.HeaderBytes; length++)
+            Assert.False(VoiceOfficialGuest.TryReadHeader(payload.AsSpan(0, length), VoiceNetworkMode.AwaitingHost,
+                             out _, out var shortened) &&
+                         VoiceRoomSettingsRpc.TryDecodeSnapshotEnvelope(shortened, out _, out _, out _, out _));
+        payload.AsSpan(4, 16).Clear();
+        Assert.False(VoiceOfficialGuest.TryReadHeader(payload, VoiceNetworkMode.AwaitingHost, out _, out _));
+    }
+
+    [Fact]
     public void ConflictingOrExpiredFragmentsCannotBeRevivedAndNeverStealAValidRetry()
     {
         var rx = new VoiceRpcTraffic();

@@ -10,7 +10,8 @@ The project's [privacy statement](https://github.com/artriy/Perfect-Comms/blob/m
 
 | Connection | When | Destination | What it carries |
 | :--- | :--- | :--- | :--- |
-| Official voice lobbies | When enabled for official hosting and search | Among Us matchmaker | A shared Perfect Comms identifier, not a unique player ID |
+| Host official voice lobbies | When creating an official lobby with this setting on | Among Us matchmaker | A shared Perfect Comms identifier, not a unique player ID |
+| Official guest confirmation | After the current host invites you with the same version | Host via the Among Us game server | Your mod version and a temporary random request ID that the host returns with your confirmed seat |
 | Voice signaling | When you join or play in a supported lobby | Among Us game server | Your mod version, voice roster, host settings, radio state, and connection setup messages |
 | Voice audio | While you are in a voice lobby or match | Other players directly (peer-to-peer WebRTC), or a TURN relay | Your microphone audio, plus the IP addresses and connection candidates any real-time connection needs |
 | STUN | While voice connects | Public STUN servers run by Google, Cloudflare, and Twilio | Your public address lookup for peer-to-peer connections |

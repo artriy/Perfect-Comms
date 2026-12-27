@@ -28,7 +28,7 @@ internal static class VoiceRpc
     private static bool TryRoute(AmongUsClient client, int sender, int target, out VoiceRpcRoute route)
     {
         int host = client.AmHost ? client.ClientId : VoiceHostAuthority.ResolveLiveHostClientId();
-        route = new VoiceRpcRoute(VoiceJoinGuard.Mode, client.GameId, host, sender, target);
+        route = new VoiceRpcRoute(VoiceJoinGuard.WireMode, client.GameId, host, sender, target);
         if (host < 0 || !VoiceJoinGuard.HasChannel(client.GameId) || !client.AmConnected ||
             !VoiceMembership.IsCurrent(client.GameId, client.ClientId)) return false;
         if (host != _host)
@@ -102,7 +102,7 @@ internal static class VoiceRpc
     {
         public static void Postfix(PlayerControl __instance, byte __0, MessageReader __1)
         {
-            if (__0 == StandaloneId && VoiceJoinGuard.Mode is VoiceNetworkMode.Standalone or VoiceNetworkMode.Registered)
+            if (__0 == StandaloneId && VoiceJoinGuard.WireMode is VoiceNetworkMode.Standalone or VoiceNetworkMode.Registered)
                 Receive(__instance, __1);
         }
     }

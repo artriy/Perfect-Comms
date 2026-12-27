@@ -44,7 +44,7 @@ public sealed class VoiceNetworkPolicyTests
     }
 
     [Fact]
-    public void OfficialVoiceRequiresIntentAnUnclaimedChannelAndAnObservedRegisteredCreationForHosts()
+    public void OnlyHostingRequiresOptInAndGuestsWaitForConfirmationEvenWithASavedHostingPreference()
     {
         foreach (bool host in new[] { false, true })
         foreach (bool optedIn in new[] { false, true })
@@ -54,10 +54,97 @@ public sealed class VoiceNetworkPolicyTests
         {
             var policy = VoiceNetworkPolicy.Choose(VoiceRegion.Official, false, false, compatible,
                 optedIn, otherMod, host, registered);
-            var allowed = optedIn && compatible && !otherMod && (!host || registered);
-            Assert.Equal(allowed ? VoiceNetworkMode.Registered : VoiceNetworkMode.Disabled, policy.Mode);
-            Assert.Equal(allowed, string.IsNullOrEmpty(policy.Reason));
+            var expected = !compatible || otherMod ? VoiceNetworkMode.Disabled
+                : !host ? VoiceNetworkMode.AwaitingHost
+                : optedIn && registered ? VoiceNetworkMode.Registered : VoiceNetworkMode.Disabled;
+            Assert.Equal(expected, policy.Mode);
+            Assert.Equal(compatible && !otherMod && (!host || !optedIn || registered), string.IsNullOrEmpty(policy.Reason));
         }
+    }
+
+    [Fact]
+    public void OfficialGuestsRequireASentRequestAndAFreshActiveReplyEvenIfListedAsActive()
+    {
+        var host = new VoiceRoster();
+        host.Promote(3, true, false);
+        host.Admit(7, true);
+        VoiceOfficialGuest? pending = null;
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, host, 7, Guid.Empty, 100));
+        var invitation = Assert.IsType<VoiceOfficialGuest>(pending);
+        Assert.True(invitation.Due(100));
+        invitation.RecordAttempt(100, false);
+        Assert.False(invitation.Due(349));
+        Assert.True(invitation.Due(350));
+        Assert.True(VoiceRoster.TryDecode(host.Encode(11), 11, 3, 7, true, out var active));
+        Assert.True(active.Confirm(7));
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, active, 7, invitation.RequestId, 350));
+        invitation.RecordAttempt(350, true);
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, host, 7, invitation.RequestId, 400));
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, active, 7, Guid.Empty, 500));
+        Assert.Same(invitation, pending);
+        Assert.False(invitation.Due(2349));
+        Assert.True(invitation.Due(2350));
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, active, 7, Guid.NewGuid(), 2351));
+        Assert.True(VoiceOfficialGuest.Accept(ref pending, active, 7, invitation.RequestId, 2352));
+        Assert.Null(pending);
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, active, 7, invitation.RequestId, 2353));
+        Assert.Null(pending);
+    }
+
+    [Fact]
+    public void HostSwitchExpiryAndRejoiningTheSameCodeInvalidatePendingOfficialReplies()
+    {
+        var host = new VoiceRoster();
+        host.Promote(3, true, false);
+        host.Admit(7, true);
+        Assert.True(host.Confirm(7));
+        VoiceOfficialGuest? pending = null;
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, host, 3, Guid.Empty, 0));
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, host, 9, Guid.Empty, 0));
+        Assert.Null(pending);
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, host, 7, Guid.Empty, 0));
+        var first = Assert.IsType<VoiceOfficialGuest>(pending);
+        first.RecordAttempt(0, true);
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, host, 7, Guid.Empty, 9999));
+        Assert.False(first.Due(10000));
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, host, 7, first.RequestId, 10000));
+        Assert.Null(pending);
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, host, 7, Guid.Empty, 10001));
+        var second = Assert.IsType<VoiceOfficialGuest>(pending);
+        second.RecordAttempt(10002, true);
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, host, 7, first.RequestId, 10003));
+        var next = new VoiceRoster();
+        next.Promote(5, true, true);
+        next.Admit(7, true);
+        Assert.True(next.Confirm(7));
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, next, 7, Guid.Empty, 10004));
+        var migrated = Assert.IsType<VoiceOfficialGuest>(pending);
+        Assert.Equal(5, migrated.HostId);
+        migrated.RecordAttempt(10005, true);
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, next, 7, second.RequestId, 10006));
+        Assert.True(VoiceOfficialGuest.Accept(ref pending, next, 7, migrated.RequestId, 10007));
+    }
+
+    [Fact]
+    public void OfficialGuestRejectsChangedSeatsAtTheSameRevisionAndSupersededRosters()
+    {
+        var host = new VoiceRoster();
+        host.Promote(3, true, false);
+        host.Admit(7, true);
+        VoiceOfficialGuest? pending = null;
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, host, 7, Guid.Empty, 1));
+        var join = Assert.IsType<VoiceOfficialGuest>(pending);
+        join.RecordAttempt(2, true);
+        var changed = host.Encode(11);
+        changed[^1] = 1;
+        Assert.True(VoiceRoster.TryDecode(changed, 11, 3, 7, true, out var conflict));
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, conflict, 7, join.RequestId, 3));
+        host.Admit(8, true);
+        Assert.True(VoiceRoster.TryDecode(host.Encode(11), 11, 3, 7, true, out var newer));
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, newer, 7, Guid.Empty, 4));
+        Assert.False(VoiceOfficialGuest.Accept(ref pending, conflict, 7, join.RequestId, 5));
+        Assert.True(host.Confirm(7));
+        Assert.True(VoiceOfficialGuest.Accept(ref pending, host, 7, join.RequestId, 6));
     }
 
     [Fact]
@@ -162,6 +249,8 @@ public sealed class VoiceNetworkPolicyTests
         var guest = new VoiceRoster();
         Assert.False(guest.CanRequestFrom(VoiceNetworkMode.Standalone, 7, 8, false));
         Assert.False(guest.CanRequestFrom(VoiceNetworkMode.Registered, 7, 8, true));
+        Assert.False(guest.CanRequestFrom(VoiceNetworkMode.AwaitingHost, 7, 8, true));
+        Assert.False(guest.CanUseLocalRules(VoiceNetworkMode.AwaitingHost, false));
         Assert.False(guest.CanRequestFrom(VoiceNetworkMode.Disabled, 7, 8, true));
         Assert.True(guest.CanRequestFrom(VoiceNetworkMode.Reactor, 7, 8, false));
         Assert.False(guest.CanRequestFrom(VoiceNetworkMode.Reactor, -1, 8, true));

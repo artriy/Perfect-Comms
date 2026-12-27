@@ -14,8 +14,8 @@ internal static class VoiceJoinGuard
 
     private static Il2CppStateMachineWrapper<InnerNetClient, string>? _sendScene;
     private static int _channelGeneration = -1;
-    private static long _waitingSince;
     internal static VoiceNetworkMode Mode { get; private set; }
+    internal static VoiceNetworkMode WireMode => Mode == VoiceNetworkMode.AwaitingHost ? VoiceNetworkMode.Registered : Mode;
     internal static bool AllClientsRequired => Mode is VoiceNetworkMode.Registered or VoiceNetworkMode.Reactor;
 
     internal static bool ReactorPresent { get; private set; }
@@ -36,7 +36,6 @@ internal static class VoiceJoinGuard
     {
         Mode = VoiceNetworkMode.Disabled;
         _channelGeneration = -1;
-        _waitingSince = 0;
         VoiceOfficialRegistration.Reset();
         _pendingKickReason = null;
         _nextPatchWarningUtc = DateTime.MinValue;
@@ -50,12 +49,7 @@ internal static class VoiceJoinGuard
             WarnCriticalPatchFailure();
             return;
         }
-        if (Mode == VoiceNetworkMode.Registered && _waitingSince != 0 && !VoiceMembership.HasManagedRoster &&
-            Environment.TickCount64 - _waitingSince >= 10_000)
-        {
-            _waitingSince = 0;
-            VoiceChatHudState.ShowToastThreadSafe("Voice off: no matching Perfect Comms host confirmed this lobby.");
-        }
+        if (Mode == VoiceNetworkMode.AwaitingHost) VoiceMembership.TickOfficialJoin();
     }
 
     internal static void Initialize(Harmony harmony, bool reactorPresent, bool reactorRegistered)
@@ -131,7 +125,6 @@ internal static class VoiceJoinGuard
         _channelGeneration = generation;
         Mode = VoiceNetworkMode.Disabled;
         _pendingKickReason = null;
-        _waitingSince = 0;
         bool registered = VoiceOfficialRegistration.ConsumeCreation();
         if (!Healthy || client.NetworkMode != NetworkModes.OnlineGame ||
             !VoiceRoomLifetimeGate.IsConfirmedJoinedGame(client.GameId) ||
@@ -140,17 +133,24 @@ internal static class VoiceJoinGuard
         var region = VoiceNetworkPolicy.CurrentRegion();
         var policy = VoiceNetworkPolicy.Choose(region, ReactorPresent, VoiceReactorRpc.ServerSupported,
             ReactorPresent || VoiceNetworkPolicy.StandaloneChannelAvailable(_sendScene?.MoveNext, region == VoiceRegion.Official),
-            VoiceSettings.Instance?.OfficialVoiceLobbies.Value == true,
-            !string.IsNullOrEmpty(CurrentModRegistration.ModRegistrationGuidString), client.AmHost, registered);
+            client.AmHost && VoiceSettings.Instance?.OfficialVoiceLobbies.Value == true,
+            region == VoiceRegion.Official && !ReactorPresent &&
+                (!string.IsNullOrEmpty(CurrentModRegistration.ModRegistrationGuidString) ||
+                 VoiceNetworkPolicy.ForeignPatch(AccessTools.Method(typeof(CurrentModRegistration), nameof(CurrentModRegistration.TryGetModRegistrationGuid)))),
+            client.AmHost, registered);
         Mode = policy.Mode;
         VoiceDiagnostics.Log("voice.channel", $"mode={Mode} region={region} registeredCreation={registered} reason={policy.Reason}");
         if (Mode == VoiceNetworkMode.Disabled)
         {
-            VoiceChatHudState.ShowToastThreadSafe(policy.Reason);
+            if (policy.Reason.Length != 0) VoiceChatHudState.ShowToastThreadSafe(policy.Reason);
             return;
         }
-        if (Mode == VoiceNetworkMode.Registered && !client.AmHost) _waitingSince = Environment.TickCount64;
         VoiceMembership.BeginSession();
+    }
+
+    internal static void ConfirmOfficialGuest()
+    {
+        if (Mode == VoiceNetworkMode.AwaitingHost) Mode = VoiceNetworkMode.Registered;
     }
 
     internal static bool CanStartVoiceForCurrentSession(int gameId, out string reason)
@@ -178,7 +178,7 @@ internal static class VoiceJoinGuard
             reason = "unsupported-voice-channel";
             return false;
         }
-        if (Mode == VoiceNetworkMode.Registered && !VoiceMembership.HasManagedRoster)
+        if (Mode == VoiceNetworkMode.AwaitingHost || (Mode == VoiceNetworkMode.Registered && !VoiceMembership.HasManagedRoster))
         {
             reason = "awaiting-registered-host";
             return false;

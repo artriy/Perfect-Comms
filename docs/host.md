@@ -26,6 +26,8 @@ The tab's last setting:
 
 ## Lobby tab
 
+For a mod-only lobby on official servers, enable **Voice settings > Advanced > Host official voice lobbies** before creating the lobby without Reactor. Guests need the same version, not the setting. Share the code privately or turn on **Public Voice Lobby** to list it in **Prox Lobbies**. Registration alone does not publish your code in the directory.
+
 | Setting | Default | What it controls |
 | :--- | :---: | :--- |
 | **Require Perfect Comms** | On | Turn off on supported standalone custom servers to admit players without the mod. Players with the mod still need the host's version. Reactor and official voice lobbies lock this on. |

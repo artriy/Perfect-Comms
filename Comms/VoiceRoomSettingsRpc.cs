@@ -21,7 +21,8 @@ internal static class VoiceRoomSettingsRpc
 
     internal readonly record struct SyncedModOptionValue(int Hash, bool IsEnum, int Value);
 
-    public static bool TrySendSnapshot(VoiceRoomSettingsSnapshot settings, int targetClientId, bool pendingOnly)
+    public static bool TrySendSnapshot(VoiceRoomSettingsSnapshot settings, int targetClientId, bool pendingOnly,
+        Guid reply = default)
     {
         var client = AmongUsClient.Instance;
         var roster = VoiceMembership.Roster;
@@ -30,7 +31,8 @@ internal static class VoiceRoomSettingsRpc
         if (roster.Installed.Count == 1) return true;
         try
         {
-            var payload = EncodeSnapshot(roster.Encode(client.GameId), settings, CollectModOptions());
+            if (reply != Guid.Empty && (targetClientId < 0 || VoiceJoinGuard.Mode != VoiceNetworkMode.Registered)) return false;
+            var payload = EncodeSnapshot(roster.Encode(client.GameId), settings, CollectModOptions(), reply);
             if (targetClientId >= 0)
                 return VoiceRpc.Send(targetClientId, VoiceRpcKind.SettingsSnapshot, payload);
 
@@ -53,13 +55,16 @@ internal static class VoiceRoomSettingsRpc
             VoiceRpc.Send(targetClientId, VoiceRpcKind.SettingsRequest, EncodeRequestPayload(client.GameId, targetClientId));
     }
 
-    internal static byte[] EncodeRequestPayload(int gameId, int targetClientId)
+    internal static byte[] EncodeRequestPayload(int gameId, int targetClientId, Guid requestId = default)
     {
-        var payload = new byte[9 + CurrentVersion.Length];
-        BinaryPrimitives.WriteInt32LittleEndian(payload, gameId);
-        BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(4), targetClientId);
-        payload[8] = checked((byte)CurrentVersion.Length);
-        CurrentVersion.CopyTo(payload, 9);
+        int prefix = requestId == Guid.Empty ? 0 : VoiceOfficialGuest.HeaderBytes;
+        var payload = new byte[prefix + 9 + CurrentVersion.Length];
+        if (prefix != 0) VoiceOfficialGuest.WriteHeader(payload, requestId);
+        var body = payload.AsSpan(prefix);
+        BinaryPrimitives.WriteInt32LittleEndian(body, gameId);
+        BinaryPrimitives.WriteInt32LittleEndian(body[4..], targetClientId);
+        body[8] = checked((byte)CurrentVersion.Length);
+        CurrentVersion.CopyTo(body[9..]);
         return payload;
     }
 
@@ -70,16 +75,20 @@ internal static class VoiceRoomSettingsRpc
            payload[8] == CurrentVersion.Length && payload[9..].SequenceEqual(CurrentVersion);
 
     internal static byte[] EncodeSnapshot(
-        ReadOnlySpan<byte> roster, VoiceRoomSettingsSnapshot settings, IReadOnlyList<SyncedModOptionValue> modOptions)
+        ReadOnlySpan<byte> roster, VoiceRoomSettingsSnapshot settings, IReadOnlyList<SyncedModOptionValue> modOptions,
+        Guid reply = default)
     {
         if (roster.IsEmpty || roster.Length > VoiceRoster.MaxBytes)
             throw new ArgumentOutOfRangeException(nameof(roster));
 
-        var payload = EncodeSnapshotPayload(settings, modOptions, prefixBytes: 3 + CurrentVersion.Length + roster.Length);
-        BinaryPrimitives.WriteUInt16LittleEndian(payload, (ushort)roster.Length);
-        payload[2] = checked((byte)CurrentVersion.Length);
-        CurrentVersion.CopyTo(payload, 3);
-        roster.CopyTo(payload.AsSpan(3 + CurrentVersion.Length));
+        int prefix = reply == Guid.Empty ? 0 : VoiceOfficialGuest.HeaderBytes;
+        var payload = EncodeSnapshotPayload(settings, modOptions, prefixBytes: prefix + 3 + CurrentVersion.Length + roster.Length);
+        if (prefix != 0) VoiceOfficialGuest.WriteHeader(payload, reply);
+        var body = payload.AsSpan(prefix);
+        BinaryPrimitives.WriteUInt16LittleEndian(body, (ushort)roster.Length);
+        body[2] = checked((byte)CurrentVersion.Length);
+        CurrentVersion.CopyTo(body[3..]);
+        roster.CopyTo(body[(3 + CurrentVersion.Length)..]);
         return payload;
     }
 
@@ -410,13 +419,13 @@ internal static class VoiceRoomSettingsRpc
     internal static void Receive(PlayerControl player, VoiceRpcKind kind, byte[] payload)
     {
         var client = AmongUsClient.Instance;
-        if (client == null) return;
+        if (client == null || !VoiceOfficialGuest.TryReadHeader(payload, VoiceJoinGuard.Mode, out var requestId, out var body)) return;
         if (kind == VoiceRpcKind.SettingsRequest)
         {
-            if (!client.AmHost || !MatchesRequest(payload, client.GameId, client.ClientId)) return;
+            if (!client.AmHost || !MatchesRequest(body, client.GameId, client.ClientId)) return;
             var guest = VoiceHostAuthority.FromPlayer(player, "rpc");
             if (VoiceMembership.ConfirmRequester(guest.SenderClientId))
-                VoiceChatRoom.RespondToHostSettingsRequest(guest);
+                VoiceChatRoom.RespondToHostSettingsRequest(guest, requestId);
             return;
         }
 
@@ -429,7 +438,7 @@ internal static class VoiceRoomSettingsRpc
             VoiceChatRoom.NoteHostSettingsSnapshotRejected(trustedSender: false);
             return;
         }
-        if (!TryDecodeSnapshotEnvelope(payload, out var roster, out var settings, out var modOptions, out var reason))
+        if (!TryDecodeSnapshotEnvelope(body, out var roster, out var settings, out var modOptions, out var reason))
         {
             VoiceDiagnostics.Log("settings.snapshot.rejected",
                 $"{sender.ToDiagnosticFields()} reason={reason} hostClient={hostClientId} hostPlayer={hostPlayerId}");
@@ -437,7 +446,7 @@ internal static class VoiceRoomSettingsRpc
             return;
         }
 
-        if (!VoiceMembership.ReceiveRoster(roster, hostClientId)) return;
+        if (!VoiceMembership.ReceiveRoster(roster, hostClientId, requestId)) return;
         VoiceRoomSettingsState.ApplyRemote(settings, client.GameId);
         VoiceModRegistry.BeginRemoteSync();
         ApplyDecodedModOptions(trusted: true, modOptions, VoiceModRegistry.ApplySyncedValue);

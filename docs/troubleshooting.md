@@ -18,7 +18,7 @@ Find your symptom below. HUD connection messages are explained in [Compatibility
 1. Check you are not deafened (**Toggle Deafen**, <kbd>Right Ctrl</kbd> by default, or the speaker button on Android).
 2. Check **Speaker Volume** and the player's slider in **Player volumes** (<kbd>Shift</kbd>+<kbd>B</kbd>).
 3. On desktop, check the selected **Speaker**.
-4. Check the [server requirements](/compatibility#voice-servers) and the host's [exact version](/compatibility#everyone-needs-the-hosts-exact-version). On official servers, opt in before creating a new lobby. With Reactor, use a compatible custom server. If voice paused after a host change, the new host needs Perfect Comms.
+4. Check the [server requirements](/compatibility#voice-servers) and the host's [exact version](/compatibility#everyone-needs-the-hosts-exact-version). On official servers, only the host enables **Host official voice lobbies** before creating a new lobby. Guests don't need the setting. An ordinary lobby stays silent. With Reactor, use a compatible custom server. If voice paused after a host change, the new host needs Perfect Comms.
 5. The host's rules (distance, walls, vision, meetings, ghosts) decide who hears whom. See [Host settings](/host).
 
 ## Others can't hear you

@@ -751,7 +751,7 @@ public class VoiceChatLocalSettings
             new ConfigDescription("Perfect Comms live public-lobby directory endpoint"));
 
         OfficialVoiceLobbies = config.Bind("Voice Server", "OfficialVoiceLobbies", false,
-            new ConfigDescription("Use Perfect Comms registration when hosting or searching official servers. Everyone must enable this before joining and use the same version. Other mods keep their matchmaking registration."));
+            new ConfigDescription("Register new official lobbies you host for Perfect Comms. All players need the same version. Guests connect automatically without changing this setting. Does not change Find Game."));
         CustomVoiceMatchmaker = config.Bind("Voice Server", "CustomVoiceMatchmaker", "",
             new ConfigDescription("Exact matchmaker hostname for a private server whose operator allows Perfect Comms. Leave empty unless your server supports this mod. Cannot enable unregistered official lobbies."));
 

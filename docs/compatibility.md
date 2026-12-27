@@ -27,10 +27,10 @@ Perfect Comms 4.3.0 uses voice protocol 9. Versions that use protocol 8, includi
 
 - **Custom servers without Reactor:** Perfect Comms recognizes `au-eu.duikbo.at`, `au-as.duikbo.at`, `www.aumods.org`, and `www.aumods.us`. For a private server, ask the operator whether it supports Perfect Comms. Set [CustomVoiceMatchmaker](/privacy#config-file-settings) to the exact hostname on each client. A region's display name does not enable voice.
 - **TOU-Mira and other Reactor modpacks:** use a server that negotiates Reactor's server handshake. Perfect Comms uses its own registered Reactor channel. It does not switch to standalone packets if that handshake is missing.
-- **Official servers:** voice is off by default. To try a mod-only lobby, everyone must first enable **Voice settings > Advanced > Official voice lobbies** without Reactor. The host must create a new lobby. The option changes official hosting and search, not an existing game. Guests wait for the host's matching roster. Mixed lobbies are not supported in this mode.
+- **Official servers without Reactor:** only the host enables **Voice settings > Advanced > Host official voice lobbies** before creating a new lobby. Everyone needs the host's exact Perfect Comms version. Guests enter the code or select a public listing in **Prox Lobbies**. No guest setting is needed. The option does not change Find Game, convert an existing lobby or allow mixed play.
 - **Other mods:** Perfect Comms does not replace another mod's official registration. If it detects a conflicting RPC or join hook, it leaves voice off rather than trying other IDs. You can still use game chat.
 
-The official option uses [Innersloth's all-client registration](https://github.com/Innersloth-LLC/AmongUsModdingInformation#built-in-registration-helpers-among-us-180). Live official-server behavior is unverified. Registration is not a guarantee of server acceptance or exemption from server rules.
+The host uses [Innersloth's all-client registration](https://github.com/Innersloth-LLC/AmongUsModdingInformation#built-in-registration-helpers-among-us-180). Guests wait silently for a matching invitation from the current host. Voice starts only after that host answers a fresh request and confirms the guest's seat. A code or listing alone cannot enable voice. This checks host compatibility, not the server's registration record. Live official-server behavior is unverified.
 
 ## Voice lobbies and "Wrong version"
 

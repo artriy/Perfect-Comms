@@ -28,7 +28,7 @@ Choose **Leave setup** to keep your existing settings or continue editing. On **
 
 Open **Voice settings** from the Options menu or with <kbd>F10</kbd> on desktop; hosts open **Host voice settings** with <kbd>F11</kbd> or the **Lobby-wide · Perfect Comms** chip at the lobby game-settings console. Every local setting, desktop keybind, chat behavior, and Android touch control is listed in **[Voice settings and controls](/settings)**.
 
-Voice connects automatically in [supported lobbies](/compatibility#voice-servers). Official voice lobbies require everyone to opt in before hosting or joining. Mute your mic to listen only, or deafen to pause both your mic and playback. To start each lobby that way, choose **Start muted** or **Start deafened** under **Voice settings > Audio**.
+Voice connects automatically in [supported lobbies](/compatibility#voice-servers). On official servers, only the host needs to enable voice before creating the lobby. Join by code or through **Prox Lobbies** with the host's version of Perfect Comms. Mute your mic to listen only, or deafen to pause both your mic and playback. To start each lobby that way, choose **Start muted** or **Start deafened** under **Voice settings > Audio**.
 
 For one movable button on Android or desktop, turn on **Voice settings > HUD > Compact mode**. Drag the microphone to place it. Tap or click for mute, deafen, player volumes, and voice settings. Tap outside to close. In Push to Talk mode, hold your mic button or key instead of toggling mute.
 
