@@ -932,8 +932,9 @@ public class VoiceChatRoom
                             && (!_lastSentHostSettingsRoster.HasValue || _lastSentHostSettingsRoster.Value != roster.Value);
         int revision = VoiceMembership.Roster.Revision;
         var effectiveForce = force || rosterChanged || revision != _lastSentRosterRevision;
-        bool pendingOnly = isBroadcast && !effectiveForce && _lastSentHostSettings.HasValue
-            && _lastSentHostSettings.Value.Equals(settings) && _lastSentModOptionRevision == modRevision;
+        bool pendingOnly = isBroadcast && !effectiveForce && !VoiceMembership.Roster.NeedsFullSnapshot
+            && _lastSentHostSettings.HasValue && _lastSentHostSettings.Value.Equals(settings)
+            && _lastSentModOptionRevision == modRevision;
         if (pendingOnly && (now - _hostSettingsBroadcastGate.LastSuccessUtc < TimeSpan.FromSeconds(2)
             || !VoiceMembership.Roster.HasPending)) return false;
         if (isBroadcast && !_hostSettingsBroadcastGate.CanAttempt(now, force: effectiveForce)) return false;

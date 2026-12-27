@@ -14,8 +14,9 @@ internal sealed class VoiceRoster
     private readonly Dictionary<int, bool> _seats = new();
     private HashSet<int>? _handoffCandidates;
     private HashSet<int>? _admissionsDuringHandoff;
-    private byte[]? _partialSnapshot;
+    private byte[]? _broadcastSnapshot;
     private readonly HashSet<int> _delivered = new();
+    internal bool NeedsFullSnapshot { get; private set; }
     internal Dictionary<int, bool>.KeyCollection Installed => _seats.Keys;
     internal int Revision { get; private set; }
     internal bool Required { get; private set; } = true;
@@ -37,9 +38,16 @@ internal sealed class VoiceRoster
     internal bool CanUseLocalRules(VoiceNetworkMode mode, bool hadHostSettings) =>
         mode == VoiceNetworkMode.Standalone && HostId < 0 && !hadHostSettings;
 
+    internal void NoteTargetedSnapshot(int id, ReadOnlySpan<byte> body)
+    {
+        if (_broadcastSnapshot == null || body.SequenceEqual(_broadcastSnapshot)) return;
+        _delivered.Remove(id);
+        NeedsFullSnapshot = true;
+    }
+
     internal bool DeliverSnapshot(byte[] payload, bool pendingOnly, Func<int, byte[], bool> send)
     {
-        if (_partialSnapshot != null && !payload.AsSpan().SequenceEqual(_partialSnapshot))
+        if (_delivered.Count != 0 && !payload.AsSpan().SequenceEqual(_broadcastSnapshot))
             _delivered.Clear();
 
         bool complete = true;
@@ -49,7 +57,8 @@ internal sealed class VoiceRoster
             if (send(id, payload)) _delivered.Add(id);
             else complete = false;
         }
-        _partialSnapshot = complete ? null : payload;
+        _broadcastSnapshot = payload;
+        NeedsFullSnapshot = !complete && !pendingOnly;
         if (complete) _delivered.Clear();
         return complete;
     }

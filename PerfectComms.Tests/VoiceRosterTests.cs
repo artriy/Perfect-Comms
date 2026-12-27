@@ -51,6 +51,64 @@ public sealed class VoiceRosterTests
     }
 
     [Fact]
+    public void RevertingPartiallyDeliveredRulesCorrectsActivePeersEvenWithNoPendingSeats()
+    {
+        var host = Host();
+        host.Admit(8, true);
+        host.Admit(9, true);
+        Assert.True(host.Confirm(8));
+        Assert.True(host.Confirm(9));
+        var rules = VoiceRoomSettingsSnapshot.Defaults;
+        var original = VoiceRoomSettingsRpc.EncodeSnapshot(host.Encode(123), rules, []);
+        var changed = VoiceRoomSettingsRpc.EncodeSnapshot(host.Encode(123), rules with { GhostsHearLivingDuringTasks = true }, []);
+        byte[]? first = null, second = null;
+        bool Send(int id, byte[] payload)
+        {
+            if (id == 8) first = payload;
+            else if (payload == changed) return false;
+            else second = payload;
+            return true;
+        }
+
+        Assert.True(host.DeliverSnapshot(original, false, Send));
+        Assert.False(host.DeliverSnapshot(changed, false, Send));
+        Assert.Equal(changed, first);
+        Assert.Equal(original, second);
+        Assert.False(host.HasPending);
+        Assert.True(host.NeedsFullSnapshot);
+        Assert.True(host.DeliverSnapshot(original, !host.NeedsFullSnapshot, Send));
+        Assert.Equal(original, first);
+        Assert.False(host.NeedsFullSnapshot);
+    }
+
+    [Fact]
+    public void TargetedRepliesCanSupersedeAPartialBroadcastButIdenticalRepliesDoNotRestartIt()
+    {
+        var host = Host();
+        host.Admit(8, true);
+        host.Admit(9, true);
+        host.Admit(10, true);
+        Assert.True(host.Confirm(8));
+        Assert.True(host.Confirm(9));
+        var rules = VoiceRoomSettingsSnapshot.Defaults;
+        var current = VoiceRoomSettingsRpc.EncodeSnapshot(host.Encode(123), rules, []);
+        var other = VoiceRoomSettingsRpc.EncodeSnapshot(host.Encode(123), rules with { OnlyGhostsCanTalk = true }, []);
+        Assert.False(host.DeliverSnapshot(current, false, (id, _) => id != 10));
+        host.NoteTargetedSnapshot(8, other);
+        host.NoteTargetedSnapshot(9, current.ToArray());
+        var sent = new System.Collections.Generic.List<int>();
+        Assert.True(host.DeliverSnapshot(current.ToArray(), false, (id, _) => { sent.Add(id); return true; }));
+        Assert.Equal(new[] { 8, 10 }, sent);
+        host.NoteTargetedSnapshot(9, current);
+        Assert.False(host.NeedsFullSnapshot);
+        host.NoteTargetedSnapshot(9, other);
+        Assert.True(host.NeedsFullSnapshot);
+        Assert.True(host.DeliverSnapshot(current, false, (_, _) => true));
+        Assert.False(host.DeliverSnapshot(current, true, (_, _) => false));
+        Assert.False(host.NeedsFullSnapshot);
+    }
+
+    [Fact]
     public void NewHostInheritsModeAndNewRoomStartsStrict()
     {
         var room = Host();

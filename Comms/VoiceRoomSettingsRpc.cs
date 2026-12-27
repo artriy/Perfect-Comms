@@ -28,13 +28,17 @@ internal static class VoiceRoomSettingsRpc
         var roster = VoiceMembership.Roster;
         if (client == null || !client.AmHost || roster.HostId != client.ClientId ||
             targetClientId == client.ClientId || (targetClientId >= 0 && !roster.Includes(targetClientId))) return false;
-        if (roster.Installed.Count == 1) return true;
         try
         {
             if (reply != Guid.Empty && (targetClientId < 0 || VoiceJoinGuard.Mode != VoiceNetworkMode.Registered)) return false;
-            var payload = EncodeSnapshot(roster.Encode(client.GameId), settings, CollectModOptions(), reply);
+            var payload = roster.Installed.Count == 1 ? Array.Empty<byte>() :
+                EncodeSnapshot(roster.Encode(client.GameId), settings, CollectModOptions(), reply);
             if (targetClientId >= 0)
-                return VoiceRpc.Send(targetClientId, VoiceRpcKind.SettingsSnapshot, payload);
+            {
+                if (!VoiceRpc.Send(targetClientId, VoiceRpcKind.SettingsSnapshot, payload)) return false;
+                roster.NoteTargetedSnapshot(targetClientId, payload.AsSpan(reply == Guid.Empty ? 0 : VoiceOfficialGuest.HeaderBytes));
+                return true;
+            }
 
             return roster.DeliverSnapshot(payload, pendingOnly,
                 static (id, body) => VoiceRpc.Send(id, VoiceRpcKind.SettingsSnapshot, body));
