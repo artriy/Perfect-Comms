@@ -693,6 +693,155 @@ impl Default for Engine {
     }
 }
 
+#[derive(Default)]
+struct MobileDiagnosticsState {
+    enabled: bool,
+    next_emit: Option<Instant>,
+}
+
+#[derive(serde::Serialize)]
+struct MobileNetworkPathStats {
+    candidate_state: String,
+    local_candidate_type: String,
+    remote_candidate_type: String,
+    relay: bool,
+    ice_connection_state: String,
+    local_candidate_protocol: String,
+    remote_candidate_protocol: String,
+    selected_pair_changes: u64,
+    current_rtt_ms: f64,
+    bandwidth_estimate_valid: bool,
+    available_outgoing_bitrate: f64,
+    available_incoming_bitrate: f64,
+    remote_packets_received: u64,
+    remote_packets_lost: i64,
+    remote_fraction_lost: f64,
+    remote_report_rtt_ms: f64,
+    remote_rtt_measurements: u64,
+}
+
+#[derive(serde::Serialize)]
+struct MobileDiagnosticsMsg {
+    op: &'static str,
+    media_receive: MediaReceiveStats,
+    network_paths: Vec<MobileNetworkPathStats>,
+    encoder_packet_loss_percent: u8,
+    encoder_bitrate: i32,
+    encoder_policy_generation: u64,
+    rtp_tx_queue_dropped: u64,
+    rtp_tx_stale_epoch_dropped: u64,
+    rtp_tx_write_timeouts: u64,
+    rtp_tx_queue_depth_max: u64,
+    capture_media_gap_frames: u64,
+    opus_gap_placeholders: u64,
+    opus_discontinuity_resets: u64,
+    mix_control_peers: u64,
+    mix_control_attenuated_peers: u64,
+    mix_control_boosted_peers: u64,
+    mix_control_overload_peers: u64,
+    mix_control_clipping_confident_peers: u64,
+    mix_control_max_attenuation_db: f32,
+    mix_control_max_makeup_db: f32,
+    mix_control_max_peer_peak_reduction_db: f32,
+    mix_control_loudest_active_level_db: f32,
+    mix_control_highest_noise_level_db: f32,
+    mix_control_output_limiter_reduction_db: f32,
+    mix_control_output_limiter_detected_peak: f32,
+    mix_control_output_limiter_limited_samples: u64,
+    mix_control_output_limiter_reduction_events: u64,
+}
+
+fn mobile_diagnostics_json(
+    receive: crate::codec::MediaReceiveSnapshot,
+    paths: Vec<PeerNetworkPathSnapshot>,
+    encoder: crate::codec::EncoderPolicySnapshot,
+    transport: crate::proto::NativeStatsSnapshot,
+) -> String {
+    let media_receive = MediaReceiveStats {
+        active_peers: receive.active_peers,
+        ingress_queue_overflow: receive.ingress_queue_overflow,
+        ingress_queue_depth_current: receive.ingress_queue_depth_current,
+        ingress_queue_depth_max: receive.ingress_queue_depth_max,
+        ingress_peer_queue_depth_max: receive.ingress_peer_queue_depth_max,
+        sequence_gaps: receive.sequence_gaps,
+        local_media_gap_frames: receive.local_media_gap_frames,
+        reordered_recovered: receive.reordered_recovered,
+        late_drops: receive.late_drops,
+        duplicate_drops: receive.duplicate_drops,
+        encoded_overflow_drops: receive.encoded_overflow_drops,
+        latency_catchup_drops: receive.latency_catchup_drops,
+        deadline_losses: receive.deadline_losses,
+        dred_frames: receive.dred_frames,
+        fec_frames: receive.fec_frames,
+        plc_frames: receive.plc_frames,
+        decoder_resets: receive.decoder_resets,
+        talkspurt_resets: receive.talkspurt_resets,
+        underruns: receive.underruns,
+        rebuffers: receive.rebuffers,
+        target_frames_max: receive.target_frames_max,
+        target_frames_current_max: receive.target_frames_current_max,
+        depth_frames_max: receive.depth_frames_max,
+        depth_frames_current: receive.depth_frames_current,
+        rtp_jitter_ms_max: receive.rtp_jitter_ms_max,
+    };
+    // Drop peer ids, candidate-pair ids, addresses, and SDP identifiers before crossing FFI.
+    let network_paths = paths
+        .into_iter()
+        .map(|path| MobileNetworkPathStats {
+            candidate_state: path.candidate_state,
+            local_candidate_type: path.local_candidate_type,
+            remote_candidate_type: path.remote_candidate_type,
+            relay: path.relay,
+            ice_connection_state: path.ice_connection_state,
+            local_candidate_protocol: path.local_candidate_protocol,
+            remote_candidate_protocol: path.remote_candidate_protocol,
+            selected_pair_changes: path.selected_pair_changes,
+            current_rtt_ms: path.current_rtt_ms,
+            bandwidth_estimate_valid: path.bandwidth_estimate_valid,
+            available_outgoing_bitrate: path.available_outgoing_bitrate,
+            available_incoming_bitrate: path.available_incoming_bitrate,
+            remote_packets_received: path.remote_packets_received,
+            remote_packets_lost: path.remote_packets_lost,
+            remote_fraction_lost: path.remote_fraction_lost,
+            remote_report_rtt_ms: path.remote_report_rtt_ms,
+            remote_rtt_measurements: path.remote_rtt_measurements,
+        })
+        .collect();
+    serde_json::to_string(&MobileDiagnosticsMsg {
+        op: "mobile-stats",
+        media_receive,
+        network_paths,
+        encoder_packet_loss_percent: encoder.packet_loss_percent,
+        encoder_bitrate: encoder.bitrate,
+        encoder_policy_generation: encoder.generation,
+        rtp_tx_queue_dropped: transport.rtp_tx_queue_dropped,
+        rtp_tx_stale_epoch_dropped: transport.rtp_tx_stale_epoch_dropped,
+        rtp_tx_write_timeouts: transport.rtp_tx_write_timeouts,
+        rtp_tx_queue_depth_max: transport.rtp_tx_queue_depth_max,
+        capture_media_gap_frames: transport.capture_media_gap_frames,
+        opus_gap_placeholders: transport.opus_gap_placeholders,
+        opus_discontinuity_resets: transport.opus_discontinuity_resets,
+        mix_control_peers: transport.mix_control_peers,
+        mix_control_attenuated_peers: transport.mix_control_attenuated_peers,
+        mix_control_boosted_peers: transport.mix_control_boosted_peers,
+        mix_control_overload_peers: transport.mix_control_overload_peers,
+        mix_control_clipping_confident_peers: transport.mix_control_clipping_confident_peers,
+        mix_control_max_attenuation_db: transport.mix_control_max_attenuation_db,
+        mix_control_max_makeup_db: transport.mix_control_max_makeup_db,
+        mix_control_max_peer_peak_reduction_db: transport.mix_control_max_peer_peak_reduction_db,
+        mix_control_loudest_active_level_db: transport.mix_control_loudest_active_level_db,
+        mix_control_highest_noise_level_db: transport.mix_control_highest_noise_level_db,
+        mix_control_output_limiter_reduction_db: transport.mix_control_output_limiter_reduction_db,
+        mix_control_output_limiter_detected_peak: transport
+            .mix_control_output_limiter_detected_peak,
+        mix_control_output_limiter_limited_samples: transport
+            .mix_control_output_limiter_limited_samples,
+        mix_control_output_limiter_reduction_events: transport
+            .mix_control_output_limiter_reduction_events,
+    })
+    .expect("mobile diagnostics serialize")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1034,153 +1183,4 @@ mod tests {
             }
         );
     }
-}
-
-#[derive(Default)]
-struct MobileDiagnosticsState {
-    enabled: bool,
-    next_emit: Option<Instant>,
-}
-
-#[derive(serde::Serialize)]
-struct MobileNetworkPathStats {
-    candidate_state: String,
-    local_candidate_type: String,
-    remote_candidate_type: String,
-    relay: bool,
-    ice_connection_state: String,
-    local_candidate_protocol: String,
-    remote_candidate_protocol: String,
-    selected_pair_changes: u64,
-    current_rtt_ms: f64,
-    bandwidth_estimate_valid: bool,
-    available_outgoing_bitrate: f64,
-    available_incoming_bitrate: f64,
-    remote_packets_received: u64,
-    remote_packets_lost: i64,
-    remote_fraction_lost: f64,
-    remote_report_rtt_ms: f64,
-    remote_rtt_measurements: u64,
-}
-
-#[derive(serde::Serialize)]
-struct MobileDiagnosticsMsg {
-    op: &'static str,
-    media_receive: MediaReceiveStats,
-    network_paths: Vec<MobileNetworkPathStats>,
-    encoder_packet_loss_percent: u8,
-    encoder_bitrate: i32,
-    encoder_policy_generation: u64,
-    rtp_tx_queue_dropped: u64,
-    rtp_tx_stale_epoch_dropped: u64,
-    rtp_tx_write_timeouts: u64,
-    rtp_tx_queue_depth_max: u64,
-    capture_media_gap_frames: u64,
-    opus_gap_placeholders: u64,
-    opus_discontinuity_resets: u64,
-    mix_control_peers: u64,
-    mix_control_attenuated_peers: u64,
-    mix_control_boosted_peers: u64,
-    mix_control_overload_peers: u64,
-    mix_control_clipping_confident_peers: u64,
-    mix_control_max_attenuation_db: f32,
-    mix_control_max_makeup_db: f32,
-    mix_control_max_peer_peak_reduction_db: f32,
-    mix_control_loudest_active_level_db: f32,
-    mix_control_highest_noise_level_db: f32,
-    mix_control_output_limiter_reduction_db: f32,
-    mix_control_output_limiter_detected_peak: f32,
-    mix_control_output_limiter_limited_samples: u64,
-    mix_control_output_limiter_reduction_events: u64,
-}
-
-fn mobile_diagnostics_json(
-    receive: crate::codec::MediaReceiveSnapshot,
-    paths: Vec<PeerNetworkPathSnapshot>,
-    encoder: crate::codec::EncoderPolicySnapshot,
-    transport: crate::proto::NativeStatsSnapshot,
-) -> String {
-    let media_receive = MediaReceiveStats {
-        active_peers: receive.active_peers,
-        ingress_queue_overflow: receive.ingress_queue_overflow,
-        ingress_queue_depth_current: receive.ingress_queue_depth_current,
-        ingress_queue_depth_max: receive.ingress_queue_depth_max,
-        ingress_peer_queue_depth_max: receive.ingress_peer_queue_depth_max,
-        sequence_gaps: receive.sequence_gaps,
-        local_media_gap_frames: receive.local_media_gap_frames,
-        reordered_recovered: receive.reordered_recovered,
-        late_drops: receive.late_drops,
-        duplicate_drops: receive.duplicate_drops,
-        encoded_overflow_drops: receive.encoded_overflow_drops,
-        latency_catchup_drops: receive.latency_catchup_drops,
-        deadline_losses: receive.deadline_losses,
-        dred_frames: receive.dred_frames,
-        fec_frames: receive.fec_frames,
-        plc_frames: receive.plc_frames,
-        decoder_resets: receive.decoder_resets,
-        talkspurt_resets: receive.talkspurt_resets,
-        underruns: receive.underruns,
-        rebuffers: receive.rebuffers,
-        target_frames_max: receive.target_frames_max,
-        target_frames_current_max: receive.target_frames_current_max,
-        depth_frames_max: receive.depth_frames_max,
-        depth_frames_current: receive.depth_frames_current,
-        rtp_jitter_ms_max: receive.rtp_jitter_ms_max,
-    };
-    // Drop peer ids, candidate-pair ids, addresses, and SDP identifiers before crossing FFI.
-    let network_paths = paths
-        .into_iter()
-        .map(|path| MobileNetworkPathStats {
-            candidate_state: path.candidate_state,
-            local_candidate_type: path.local_candidate_type,
-            remote_candidate_type: path.remote_candidate_type,
-            relay: path.relay,
-            ice_connection_state: path.ice_connection_state,
-            local_candidate_protocol: path.local_candidate_protocol,
-            remote_candidate_protocol: path.remote_candidate_protocol,
-            selected_pair_changes: path.selected_pair_changes,
-            current_rtt_ms: path.current_rtt_ms,
-            bandwidth_estimate_valid: path.bandwidth_estimate_valid,
-            available_outgoing_bitrate: path.available_outgoing_bitrate,
-            available_incoming_bitrate: path.available_incoming_bitrate,
-            remote_packets_received: path.remote_packets_received,
-            remote_packets_lost: path.remote_packets_lost,
-            remote_fraction_lost: path.remote_fraction_lost,
-            remote_report_rtt_ms: path.remote_report_rtt_ms,
-            remote_rtt_measurements: path.remote_rtt_measurements,
-        })
-        .collect();
-    serde_json::to_string(&MobileDiagnosticsMsg {
-        op: "mobile-stats",
-        media_receive,
-        network_paths,
-        encoder_packet_loss_percent: encoder.packet_loss_percent,
-        encoder_bitrate: encoder.bitrate,
-        encoder_policy_generation: encoder.generation,
-        rtp_tx_queue_dropped: transport.rtp_tx_queue_dropped,
-        rtp_tx_stale_epoch_dropped: transport.rtp_tx_stale_epoch_dropped,
-        rtp_tx_write_timeouts: transport.rtp_tx_write_timeouts,
-        rtp_tx_queue_depth_max: transport.rtp_tx_queue_depth_max,
-        capture_media_gap_frames: transport.capture_media_gap_frames,
-        opus_gap_placeholders: transport.opus_gap_placeholders,
-        opus_discontinuity_resets: transport.opus_discontinuity_resets,
-        mix_control_peers: transport.mix_control_peers,
-        mix_control_attenuated_peers: transport.mix_control_attenuated_peers,
-        mix_control_boosted_peers: transport.mix_control_boosted_peers,
-        mix_control_overload_peers: transport.mix_control_overload_peers,
-        mix_control_clipping_confident_peers: transport.mix_control_clipping_confident_peers,
-        mix_control_max_attenuation_db: transport.mix_control_max_attenuation_db,
-        mix_control_max_makeup_db: transport.mix_control_max_makeup_db,
-        mix_control_max_peer_peak_reduction_db: transport.mix_control_max_peer_peak_reduction_db,
-        mix_control_loudest_active_level_db: transport.mix_control_loudest_active_level_db,
-        mix_control_highest_noise_level_db: transport.mix_control_highest_noise_level_db,
-        mix_control_output_limiter_reduction_db: transport.mix_control_output_limiter_reduction_db,
-        mix_control_output_limiter_detected_peak: transport
-            .mix_control_output_limiter_detected_peak,
-        mix_control_output_limiter_limited_samples: transport
-            .mix_control_output_limiter_limited_samples,
-        mix_control_output_limiter_reduction_events: transport
-            .mix_control_output_limiter_reduction_events,
-    })
-    .expect("mobile diagnostics serialize")
 }
