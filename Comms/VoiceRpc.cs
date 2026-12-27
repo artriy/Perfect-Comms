@@ -166,7 +166,7 @@ internal static class VoiceRpc
                     VoiceRoomSettingsRpc.Receive(player, kind, payload);
                     break;
                 case VoiceRpcKind.Radio:
-                    VoiceRadioStateRpc.Receive(player, payload);
+                    VoiceRadioStateRpc.Receive(sender, player.PlayerId, payload);
                     break;
                 case VoiceRpcKind.Signal:
                     if (!VoiceMembership.CanExchangeVoice(sender)) VoiceMembership.ObserveHello(sender, payload);

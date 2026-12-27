@@ -54,7 +54,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
     private readonly object _captureFrameSync = new();
     private readonly object _peerSync = new();
     private readonly Dictionary<string, PeerConnection> _peersBySocket = new();
-    private readonly Dictionary<byte, VoiceRadioState> _radioStateByPlayerId = new();
+    private readonly RemoteRadioStates _remoteRadio = new();
 
     private const string RpcRoutePeerPrefix = "rpc-route:";
     private readonly List<PeerConnection> _updatePeerScratch = new();
@@ -4412,21 +4412,19 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         // refreshed from VoiceGameStateSnapshot in EnsureSnapshotRoutePeers.
     }
 
-    public void ApplyRemoteRadioState(byte playerId, VoiceRadioState state)
+    public void ApplyRemoteRadioState(int clientId, byte playerId, VoiceRadioState state)
     {
-        state = state.Normalize();
         lock (_peerSync)
-            _radioStateByPlayerId[playerId] = state;
-        foreach (var peer in SnapshotPeers())
-        {
-            if (peer.PlayerId == playerId)
-            {
-                peer.ApplyRadioState(state);
-                VoiceDiagnostics.Log(
-                    "voice.radio.rx",
-                    $"client={peer.ClientId} player={playerId} active={state.IsActive} channel={state.Channel}");
-            }
-        }
+            _remoteRadio.Receive(clientId, playerId, state, Environment.TickCount64);
+        if (VoiceDiagnostics.IsEnabled)
+            VoiceDiagnostics.Log("voice.radio.rx",
+                $"client={clientId} player={playerId} active={state.IsActive} channel={state.Channel}");
+    }
+
+    internal void ForgetRemoteRadio(int clientId)
+    {
+        lock (_peerSync)
+            _remoteRadio.Forget(clientId);
     }
 
     public void Rejoin()
@@ -4743,11 +4741,11 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
     internal void ResetRadioState()
     {
         lock (_peerSync)
-            _radioStateByPlayerId.Clear();
+            _remoteRadio.Clear();
         SnapshotPeersInto(_updatePeerScratch);
         foreach (var peer in _updatePeerScratch)
         {
-            peer.ApplyRadioState(VoiceRadioState.None);
+            peer.RadioState = VoiceRadioState.None;
             peer.MuteAll();
         }
         _gameStateSendGate.Reset();
@@ -5418,6 +5416,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
     private void EnsureSnapshotRoutePeers(VoiceGameStateSnapshot snapshot)
     {
         _snapshotRouteClientIds.Clear();
+        long nowMs = Environment.TickCount64;
         foreach (var player in snapshot.Players)
         {
             if (player.IsLocal || player.Disconnected || player.IsDummy || player.ClientId < 0)
@@ -5426,7 +5425,6 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
             if (!VoiceMembership.CanExchangeVoice(player.ClientId)) continue;
             _snapshotRouteClientIds.Add(player.ClientId);
             PeerConnection routePeer;
-            VoiceRadioState savedRadio;
             var created = false;
             lock (_peerSync)
             {
@@ -5438,13 +5436,11 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
                     _peersBySocket[routeId] = routePeer;
                     created = true;
                 }
-                _radioStateByPlayerId.TryGetValue(player.PlayerId, out savedRadio);
+                routePeer.RadioState = _remoteRadio.Get(player.ClientId, player.PlayerId, nowMs);
             }
 
             if (routePeer.UpdateProfile(player.PlayerId, player.PlayerName))
                 ApplySavedVolume(routePeer);
-            if (routePeer.RadioState != savedRadio)
-                routePeer.ApplyRadioState(savedRadio);
             if (created)
                 VoiceDiagnostics.Log(
                     "voice.route-peer.created",
@@ -5460,8 +5456,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
                     _snapshotRouteClientIds.Contains(pair.Value.ClientId))
                     continue;
                 _staleSnapshotRoutePeerIds.Add(pair.Key);
-                if (pair.Value.PlayerId != byte.MaxValue)
-                    _radioStateByPlayerId.Remove(pair.Value.PlayerId);
+                _remoteRadio.Forget(pair.Value.ClientId);
             }
         }
         foreach (var routeId in _staleSnapshotRoutePeerIds)
@@ -5497,7 +5492,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         {
             peers = _peersBySocket.Values.ToArray();
             _peersBySocket.Clear();
-            _radioStateByPlayerId.Clear();
+            _remoteRadio.Clear();
         }
         foreach (var peer in peers)
         {
@@ -5793,48 +5788,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         private volatile byte _playerId = byte.MaxValue;
         public byte PlayerId { get => _playerId; private set => _playerId = value; }
         public string PlayerName { get; private set; } = "Unknown";
-        private volatile VoiceTeamRadioChannel _radioChannel = VoiceTeamRadioChannel.None;
-        private string _managedRadioKey = string.Empty;
-        private volatile byte _radioChannelOwner = byte.MaxValue;
-        private int _consecutiveNonRadioVoicePackets;
-        private long _lastRadioChannelAppliedTicks;
-        public bool RadioActive
-        {
-            get => RadioState.IsActive;
-            set
-            {
-                if (!value) ApplyRadioState(VoiceRadioState.None);
-            }
-        }
-        public VoiceTeamRadioChannel RadioChannel
-        {
-            get => _radioChannel;
-            set => ApplyRadioState(VoiceRadioState.BuiltIn(value));
-        }
-        public VoiceRadioState RadioState
-            => new VoiceRadioState(_radioChannel, Volatile.Read(ref _managedRadioKey)).Normalize();
-
-        public void ApplyRadioChannel(VoiceTeamRadioChannel channel)
-            => ApplyRadioState(VoiceRadioState.BuiltIn(channel));
-
-        public void ApplyRadioState(VoiceRadioState state)
-        {
-            state = state.Normalize();
-            if (state.Channel == VoiceTeamRadioChannel.External)
-            {
-                Volatile.Write(ref _managedRadioKey, state.ManagedKey);
-                _radioChannel = state.Channel;
-            }
-            else
-            {
-                _radioChannel = state.Channel;
-                Volatile.Write(ref _managedRadioKey, string.Empty);
-            }
-            _radioChannelOwner = PlayerId;
-            Interlocked.Exchange(ref _consecutiveNonRadioVoicePackets, 0);
-            if (state.IsActive)
-                Interlocked.Exchange(ref _lastRadioChannelAppliedTicks, DateTime.UtcNow.Ticks);
-        }
+        public VoiceRadioState RadioState { get; set; } = VoiceRadioState.None;
         public float WallCoefficient { get; private set; } = 1f;
         public VoiceProximityResult CurrentRoute => _currentRoute;
         public VoiceStatusPlayback Playback;
@@ -5889,13 +5843,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
             var normalized = string.IsNullOrWhiteSpace(playerName) ? "Unknown" : playerName;
             if (PlayerId == playerId && PlayerName == normalized) return false;
 
-            if (playerId != _radioChannelOwner)
-            {
-                _radioChannel = VoiceTeamRadioChannel.None;
-                Volatile.Write(ref _managedRadioKey, string.Empty);
-                _radioChannelOwner = byte.MaxValue;
-                WallCoefficient = 1f;
-            }
+            if (playerId != PlayerId) WallCoefficient = 1f;
 
             PlayerId = playerId;
             PlayerName = normalized;

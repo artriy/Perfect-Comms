@@ -71,6 +71,7 @@ internal static class VoiceMembership
         if (_officialJoin?.HostId == id) _officialJoin = null;
         ObservedGuests.Remove(id);
         VoiceRpc.Forget(id);
+        VoiceChatRoom.Current?.ForgetClient(id);
         _roster.RemoveDeparted(id);
         AmongUsRpcSignaling.RemoveDeferredHello(id, "player-left");
     }

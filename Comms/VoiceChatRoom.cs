@@ -29,7 +29,6 @@ public class VoiceChatRoom
     private const float MissingPeerRecoveryIntervalSeconds = 5f;
     private const float PeerEscalationDeferralRecheckSeconds = 3f;
     private const int TotalCollapsePeerEscalationMaxDeferrals = 8;
-    private const double RadioStateRpcHeartbeatSeconds = 1.0;
     private const float TransitionTraceSeconds = 45f;
     private const float TransitionRosterRetentionMaxSeconds = 3f;
     private const float ConnectionStatusRefreshInterval = 0.10f;
@@ -167,7 +166,7 @@ public class VoiceChatRoom
     private string? _lastLoggedLocalState;
     private string? _lastLoggedOptions;
     private DateTime _lastDebugStateLogUtc = DateTime.MinValue;
-    private readonly Dictionary<string, SuccessfulSendGate> _hostSettingsResponseGates = new();
+    private readonly Dictionary<int, SuccessfulSendGate> _hostSettingsResponseGates = new();
     private int _closed;
 
     private readonly record struct ClientRosterSignature(int Count, int Xor, long Sum);
@@ -1872,11 +1871,6 @@ public class VoiceChatRoom
             $"kind=host-snapshot transport=among-us-rpc reason={reason} force={force} target={targetClientId} sent={sent}");
     }
 
-    internal static void RespondToHostSettingsRequest()
-    {
-        Current?.RespondToHostSettingsRequestFromSender(VoiceHostSenderIdentity.Unknown("rpc"));
-    }
-
     internal static void RespondToHostSettingsRequest(VoiceHostSenderIdentity sender, Guid requestId)
     {
         Current?.RespondToHostSettingsRequestFromSender(sender, requestId);
@@ -1920,16 +1914,16 @@ public class VoiceChatRoom
         catch { return 0; }
     }
 
-    private void RespondToHostSettingsRequestFromSender(VoiceHostSenderIdentity sender, Guid requestId = default)
+    private void RespondToHostSettingsRequestFromSender(VoiceHostSenderIdentity sender, Guid requestId)
     {
         VoiceDiagnostics.Log("settings.request.received", sender.ToDiagnosticFields());
         if (!IsLocalHost()) return;
 
         var now = DateTime.UtcNow;
-        if (!_hostSettingsResponseGates.TryGetValue(sender.StableKey, out var gate))
+        if (!_hostSettingsResponseGates.TryGetValue(sender.SenderClientId, out var gate))
         {
             gate = new SuccessfulSendGate(TimeSpan.FromMilliseconds(250), TimeSpan.FromSeconds(2));
-            _hostSettingsResponseGates[sender.StableKey] = gate;
+            _hostSettingsResponseGates[sender.SenderClientId] = gate;
         }
         if (!gate.CanAttempt(now))
         {
@@ -1937,7 +1931,7 @@ public class VoiceChatRoom
             return;
         }
 
-        var targetClientId = sender.SenderClientId >= 0 ? sender.SenderClientId : -1;
+        var targetClientId = sender.SenderClientId;
         var sent = SendHostSettingsSnapshot(force: true, reason: "request-response", targetClientId: targetClientId,
             reply: requestId);
         gate.RecordAttempt(now, sent);
@@ -1947,7 +1941,14 @@ public class VoiceChatRoom
                 $"{sender.ToDiagnosticFields()} target={targetClientId}");
     }
 
-    internal static void ApplyRemoteRadioState(byte playerId, VoiceRadioState state, VoiceGamePhase phase)
+    internal void ForgetClient(int clientId)
+    {
+        _hostSettingsResponseGates.Remove(clientId);
+        _radioStateSyncByClient.Remove(clientId);
+        _perfectCommsVoice?.ForgetRemoteRadio(clientId);
+    }
+
+    internal static void ApplyRemoteRadioState(int clientId, byte playerId, VoiceRadioState state, VoiceGamePhase phase)
     {
         var room = Current;
         if (room == null) return;
@@ -1960,11 +1961,11 @@ public class VoiceChatRoom
                 phase != VoiceSceneState.ResolvePhase() || !snapshot.LiveLocalPlayerResolved ||
                 !snapshot.PlayerEnumerationCompleted || snapshot.RoutingRosterRetained ||
                 !snapshot.TryGetLocalPlayer(out var listener) || !snapshot.TryGetPlayer(playerId, out var speaker) ||
-                VoiceRoleMuteState.IsMeetingVoiceBlocked(speaker, phase) ||
+                speaker.ClientId != clientId || VoiceRoleMuteState.IsMeetingVoiceBlocked(speaker, phase) ||
                 !VoiceProximityCalculator.CanReceiveRadioState(settings, phase, speaker, listener, state))
                 return;
         }
-        room._voiceBackend?.ApplyRemoteRadioState(playerId, state);
+        room._voiceBackend?.ApplyRemoteRadioState(clientId, playerId, state);
     }
 
     private void UpdatePrivateRadioScope()
@@ -2001,7 +2002,7 @@ public class VoiceChatRoom
             {
                 if (!advertised.IsActive) continue;
                 tracker = new RadioStateSyncTracker(TimeSpan.FromMilliseconds(250),
-                    TimeSpan.FromSeconds(RadioStateRpcHeartbeatSeconds));
+                    TimeSpan.FromMilliseconds(VoiceRadioStateRpc.HeartbeatMs));
                 _radioStateSyncByClient[listener.ClientId] = tracker;
             }
             if (!advertised.IsActive && !tracker.LastState.IsActive) continue;

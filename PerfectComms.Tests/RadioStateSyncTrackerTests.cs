@@ -30,6 +30,23 @@ public sealed class RadioStateSyncTrackerTests
     }
 
     [Fact]
+    public void ClockRollbackDoesNotSilenceAnActiveRadioOrBypassTheFailureRetry()
+    {
+        var tracker = new RadioStateSyncTracker(TimeSpan.FromMilliseconds(250), TimeSpan.FromSeconds(1));
+        var start = new DateTime(2026, 7, 13, 12, 0, 0, DateTimeKind.Utc);
+        var channel = VoiceTeamRadioChannel.Impostors;
+        tracker.RecordAttempt(4, channel, start, sent: true);
+        var earlier = start.AddSeconds(-30);
+        Assert.True(tracker.ShouldAttempt(4, channel, earlier));
+        tracker.RecordAttempt(4, channel, earlier, sent: false);
+        Assert.False(tracker.ShouldAttempt(4, channel, earlier.AddMilliseconds(249)));
+        Assert.True(tracker.ShouldAttempt(4, channel, earlier.AddMilliseconds(250)));
+        tracker.RecordAttempt(4, channel, earlier.AddMilliseconds(250), sent: true);
+        Assert.False(tracker.ShouldAttempt(4, channel, earlier.AddMilliseconds(1249)));
+        Assert.True(tracker.ShouldAttempt(4, channel, earlier.AddMilliseconds(1250)));
+    }
+
+    [Fact]
     public void InactiveStateIsHeartbeated()
     {
         var tracker = new RadioStateSyncTracker(

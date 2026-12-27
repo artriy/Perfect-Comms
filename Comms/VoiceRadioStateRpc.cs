@@ -6,6 +6,7 @@ namespace VoiceChatPlugin.VoiceChat;
 
 internal static class VoiceRadioStateRpc
 {
+    internal const int HeartbeatMs = 1000;
     private const int HeaderBytes = 4;
     private const int KeyOffset = HeaderBytes + sizeof(ushort);
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
@@ -14,12 +15,10 @@ internal static class VoiceRadioStateRpc
         => targetClientId >= 0 && TryEncodePayload(playerId, state, phase, out var payload) &&
            VoiceRpc.Send(targetClientId, VoiceRpcKind.Radio, payload);
 
-    internal static void Receive(PlayerControl player, byte[] payload)
+    internal static void Receive(int clientId, byte playerId, byte[] payload)
     {
-        byte playerId = player.PlayerId;
-        if (!TryDecodePayload(payload, playerId, out var state, out var phase) ||
-            !VoiceMembership.CanExchangeVoice(VoiceHostAuthority.FromPlayer(player, "rpc").SenderClientId)) return;
-        VoiceChatRoom.ApplyRemoteRadioState(playerId, state, phase);
+        if (TryDecodePayload(payload, playerId, out var state, out var phase))
+            VoiceChatRoom.ApplyRemoteRadioState(clientId, playerId, state, phase);
     }
 
     private static bool IsValidPhase(bool active, VoiceGamePhase phase)

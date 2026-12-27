@@ -11,15 +11,6 @@ internal readonly record struct VoiceHostSenderIdentity(
     public const int UnknownClientId = -1;
     public const byte UnknownPlayerId = byte.MaxValue;
 
-    public static VoiceHostSenderIdentity Unknown(string transport)
-        => new(UnknownClientId, UnknownPlayerId, string.Empty, transport);
-
-    public string StableKey
-        => SenderClientId >= 0 ? $"client:{SenderClientId}" :
-            SenderPlayerId != UnknownPlayerId ? $"player:{SenderPlayerId}" :
-            !string.IsNullOrWhiteSpace(SenderPeerId) ? $"peer:{SenderPeerId}" :
-            $"unknown:{Transport}";
-
     public string ToDiagnosticFields()
         => $"transport={Transport} senderClient={SenderClientId} senderPlayer={SenderPlayerId} senderPeer=\"{Sanitize(SenderPeerId)}\"";
 

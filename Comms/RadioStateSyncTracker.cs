@@ -1,25 +1,39 @@
 using System;
+using System.Collections.Generic;
 
 namespace VoiceChatPlugin.VoiceChat;
 
-/// <summary>
-/// Pure send/dedupe state for the local radio RPC. Failed sends use the short retry gate and do
-/// not advance the advertised state; successful inactive states are heartbeated just like active
-/// ones so a lost release always converges.
-/// </summary>
+internal sealed class RemoteRadioStates
+{
+    private const int LifetimeMs = 3 * VoiceRadioStateRpc.HeartbeatMs;
+    private readonly Dictionary<int, (byte PlayerId, VoiceRadioState State, long ExpiresAt)> _active = new();
+
+    internal void Receive(int clientId, byte playerId, VoiceRadioState state, long nowMs)
+    {
+        if (state.IsActive) _active[clientId] = (playerId, state, nowMs + LifetimeMs);
+        else _active.Remove(clientId);
+    }
+
+    internal VoiceRadioState Get(int clientId, byte playerId, long nowMs)
+    {
+        if (!_active.TryGetValue(clientId, out var radio)) return VoiceRadioState.None;
+        if (radio.PlayerId == playerId && nowMs < radio.ExpiresAt) return radio.State;
+        _active.Remove(clientId);
+        return VoiceRadioState.None;
+    }
+
+    internal void Forget(int clientId) => _active.Remove(clientId);
+    internal void Clear() => _active.Clear();
+}
+
 internal sealed class RadioStateSyncTracker
 {
-    private readonly TimeSpan _heartbeatInterval;
     private readonly SuccessfulSendGate _sendGate;
     private byte _lastPlayerId = byte.MaxValue;
     private VoiceRadioState _lastState = VoiceRadioState.None;
-    private DateTime _lastSentUtc = DateTime.MinValue;
 
     internal RadioStateSyncTracker(TimeSpan failedRetry, TimeSpan heartbeatInterval)
-    {
-        _heartbeatInterval = heartbeatInterval;
-        _sendGate = new SuccessfulSendGate(failedRetry, heartbeatInterval);
-    }
+        => _sendGate = new SuccessfulSendGate(failedRetry, heartbeatInterval);
 
     internal byte LastPlayerId => _lastPlayerId;
     internal VoiceTeamRadioChannel LastChannel => _lastState.Channel;
@@ -39,9 +53,7 @@ internal sealed class RadioStateSyncTracker
     {
         state = state.Normalize();
         var changed = playerId != _lastPlayerId || state != _lastState;
-        var heartbeat = _lastSentUtc == DateTime.MinValue
-                        || nowUtc - _lastSentUtc >= _heartbeatInterval;
-        return (changed || heartbeat) && _sendGate.CanAttempt(nowUtc, force: changed);
+        return _sendGate.CanAttempt(nowUtc, force: changed);
     }
 
     internal void RecordAttempt(
@@ -62,14 +74,12 @@ internal sealed class RadioStateSyncTracker
 
         _lastPlayerId = playerId;
         _lastState = state.Normalize();
-        _lastSentUtc = nowUtc;
     }
 
     internal void Reset()
     {
         _lastPlayerId = byte.MaxValue;
         _lastState = VoiceRadioState.None;
-        _lastSentUtc = DateTime.MinValue;
         _sendGate.Reset();
     }
 }

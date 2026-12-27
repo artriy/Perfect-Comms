@@ -156,6 +156,39 @@ public sealed class VoiceControlPayloadTests
     }
 
     [Fact]
+    public void LostReleaseExpiresAfterMissedActiveHeartbeatsWithoutExtendingOnPlayback()
+    {
+        var remote = new RemoteRadioStates();
+        var radio = VoiceRadioState.Managed("mod\0pair");
+        remote.Receive(27, 3, radio, 100);
+        Assert.Equal(radio, remote.Get(27, 3, 2099));
+        remote.Receive(27, 3, radio, 2100);
+        Assert.Equal(radio, remote.Get(27, 3, 5099));
+        Assert.Equal(VoiceRadioState.None, remote.Get(27, 3, 5100));
+        remote.Receive(27, 3, radio, 5200);
+        remote.Receive(27, 3, VoiceRadioState.None, 5300);
+        Assert.Equal(VoiceRadioState.None, remote.Get(27, 3, 5301));
+    }
+
+    [Fact]
+    public void RadioDoesNotFollowReusedPlayerIdsOrResurfaceAfterRemappingLeaveOrReset()
+    {
+        var remote = new RemoteRadioStates();
+        var radio = VoiceRadioState.BuiltIn(VoiceTeamRadioChannel.Impostors);
+        remote.Receive(27, 3, radio, 100);
+        Assert.Equal(VoiceRadioState.None, remote.Get(28, 3, 101));
+        remote.Receive(28, 3, radio, 102);
+        remote.Forget(27);
+        Assert.Equal(radio, remote.Get(28, 3, 103));
+        Assert.Equal(VoiceRadioState.None, remote.Get(27, 3, 103));
+        Assert.Equal(VoiceRadioState.None, remote.Get(28, 4, 104));
+        Assert.Equal(VoiceRadioState.None, remote.Get(28, 3, 105));
+        remote.Receive(28, 4, radio, 106);
+        remote.Clear();
+        Assert.Equal(VoiceRadioState.None, remote.Get(28, 4, 107));
+    }
+
+    [Fact]
     public void RadioReleaseRemainsValidAcrossTransitionsIncludingZeroState()
     {
         foreach (var phase in Enum.GetValues<VoiceGamePhase>())
