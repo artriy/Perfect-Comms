@@ -12,9 +12,10 @@ internal enum VoiceFrameFlags : byte
 
 internal static class VoiceProtocol
 {
-    // Protocol 8 requires the task-phase ghost-listening audience policy.
-    public const int ProtocolVersion = 8;
-    public const int MinCompatibleVersion = 8;
+    public const int ProtocolVersion = 9;
+    public const int MinCompatibleVersion = 9;
+    internal const int MaxSdpPayloadBytes = 16 * 1024;
+    internal const int MaxCandidatePayloadBytes = 2 * 1024;
 
     public const int MaxEncodedAudioBytes = 4096;
     public const int AudioSequenceBytes = 4;
@@ -51,7 +52,9 @@ internal static class VoiceProtocol
         VoiceFrameFlags.BundledAudio;
 
     public static bool IsCompatible(int remoteProtocolVersion, int remoteMinCompatibleVersion)
-        => remoteProtocolVersion >= MinCompatibleVersion &&
+        => remoteMinCompatibleVersion > 0 &&
+           remoteMinCompatibleVersion <= remoteProtocolVersion &&
+           remoteProtocolVersion >= MinCompatibleVersion &&
            ProtocolVersion >= remoteMinCompatibleVersion;
 
     public static bool IsValidAudioPayloadLength(int length)

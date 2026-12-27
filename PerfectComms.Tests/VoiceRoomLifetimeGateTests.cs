@@ -409,6 +409,9 @@ public sealed class VoiceRoomLifetimeGateTests
         bool routingRosterRetained = false,
         bool playerEnumerationCompleted = true)
     {
+        var position = default(Vector2);
+        position.x = 1f;
+        position.y = 2f;
         var players = includeLocalPlayer
             ? new[]
             {
@@ -417,7 +420,7 @@ public sealed class VoiceRoomLifetimeGateTests
                     PlayerId = 1,
                     ClientId = localRosterClientId,
                     PlayerName = "Local",
-                    Position = new Vector2(1f, 2f),
+                    Position = position,
                     IsLocal = true,
                     Disconnected = localDisconnected,
                 },
@@ -430,7 +433,7 @@ public sealed class VoiceRoomLifetimeGateTests
             localClientId,
             7,
             localPlayerId,
-            hasLocalPosition ? new Vector2(1f, 2f) : null,
+            hasLocalPosition ? position : null,
             2f,
             false,
             -1,

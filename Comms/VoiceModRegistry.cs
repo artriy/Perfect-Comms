@@ -378,7 +378,7 @@ internal static class VoiceModRegistry
     internal static VoiceOverlayViewerResult ResolveOverlayViewerPrivacy(
         VoiceOverlayViewerContext context)
     {
-        if (context == null || IsMissingPlayer(context.Viewer))
+        if (context?.Viewer is null)
             return VoiceOverlayViewerResult.HideAll;
         if (_overlayViewerRules.Count == 0)
             return VoiceOverlayViewerResult.Pass;
@@ -440,9 +440,9 @@ internal static class VoiceModRegistry
     internal static VoiceOverlaySpeakerResult ResolveOverlaySpeakerPrivacy(
         VoiceOverlaySpeakerContext context)
     {
-        if (context == null || IsMissingPlayer(context.Viewer))
+        if (context?.Viewer is null)
             return VoiceOverlaySpeakerResult.HideAll;
-        if (IsMissingPlayer(context.Speaker))
+        if (context.Speaker is null)
             return VoiceOverlaySpeakerResult.HideSource;
         if (_overlaySpeakerRules.Count == 0)
             return VoiceOverlaySpeakerResult.Pass;
@@ -560,7 +560,7 @@ internal static class VoiceModRegistry
         bool isDead,
         bool? localIsDead = null)
     {
-        if (player == null || _resolvingPlayerTraits)
+        if (player is null || _resolvingPlayerTraits)
             return VoicePlayerTraits.None;
         if (isLocal) NotifyPhase(phase, player);
         if (_playerTraits.Count == 0)
@@ -575,11 +575,13 @@ internal static class VoiceModRegistry
         _resolvingPlayerTraits = true;
         try
         {
+            PlayerControl? local = isLocal ? player : SafeLocalPlayer();
+            bool localDead = isLocal ? isDead : localIsDead ?? SafeIsDead(local);
             CallbackGroup<Func<VoiceRuleContext, VoicePlayerTraits>>[] traitGroups = _playerTraits.Snapshot;
             for (int groupIndex = 0; groupIndex < traitGroups.Length; groupIndex++)
             {
                 CallbackGroup<Func<VoiceRuleContext, VoicePlayerTraits>> group = traitGroups[groupIndex];
-                var context = MakeContext(group.ModId, player, phase, isLocal, isDead, localIsDead);
+                var context = MakeContext(group.ModId, player, phase, isLocal, isDead, local, localDead);
                 Func<VoiceRuleContext, VoicePlayerTraits>[] list = group.Callbacks;
                 for (int i = 0; i < list.Length; i++)
                 {
@@ -679,10 +681,20 @@ internal static class VoiceModRegistry
         VoicePhaseKind phase,
         bool isLocal,
         bool isDead,
-        bool? localIsDead = null)
+        bool localIsDead = false,
+        byte playerId = byte.MaxValue,
+        PlayerControl? localPlayer = null)
     {
         if (player == null || !HasAnyRegistrations)
             return ExternalVoiceState.None;
+
+        if (isLocal)
+        {
+            localPlayer = player;
+            localIsDead = isDead;
+        }
+        else if (IsMissingPlayer(localPlayer))
+            localPlayer = null;
 
         bool muted = false, muffled = false;
         string reason = string.Empty;
@@ -701,7 +713,7 @@ internal static class VoiceModRegistry
         for (int groupIndex = 0; groupIndex < ruleGroups.Length; groupIndex++)
         {
             CallbackGroup<Func<VoiceRuleContext, VoiceRuleResult>> group = ruleGroups[groupIndex];
-            var ctx = MakeContext(group.ModId, player, phase, isLocal, isDead, localIsDead);
+            var ctx = MakeContext(group.ModId, player, phase, isLocal, isDead, localPlayer, localIsDead);
             Func<VoiceRuleContext, VoiceRuleResult>[] list = group.Callbacks;
             for (int i = 0; i < list.Length; i++)
             {
@@ -724,9 +736,7 @@ internal static class VoiceModRegistry
 
         // A phase-wide gate is also receiver-enforced. Legacy gates are wrapped into this same
         // contextual path, after the voice rule has had a chance to refresh compatibility caches.
-        PlayerControl? localPlayer = isLocal ? player : SafeLocalPlayer();
-        bool effectiveLocalIsDead = isLocal ? isDead : localIsDead ?? SafeIsDead(localPlayer);
-        if (!muted && TryGetGlobalGate(phase, localPlayer, effectiveLocalIsDead, out string globalReason))
+        if (!muted && TryGetGlobalGate(phase, localPlayer, localIsDead, out string globalReason))
         {
             muted = true;
             reason = SafeReason(globalReason, "Muted");
@@ -737,7 +747,7 @@ internal static class VoiceModRegistry
         for (int groupIndex = 0; groupIndex < channelGroups.Length; groupIndex++)
         {
             CallbackGroup<Func<VoiceRuleContext, VoiceChannelResult?>> group = channelGroups[groupIndex];
-            var context = MakeContext(group.ModId, player, phase, isLocal, isDead, localIsDead);
+            var context = MakeContext(group.ModId, player, phase, isLocal, isDead, localPlayer, localIsDead);
             Func<VoiceRuleContext, VoiceChannelResult?>[] list = group.Callbacks;
             for (int i = 0; i < list.Length; i++)
             {
@@ -768,17 +778,16 @@ internal static class VoiceModRegistry
         for (var groupIndex = 0; groupIndex < radioGroups.Length; groupIndex++)
         {
             CallbackGroup<Func<VoiceRuleContext, VoiceManagedRadioChannelResult?>> group = radioGroups[groupIndex];
-            var context = MakeContext(group.ModId, player, phase, isLocal, isDead, localIsDead);
+            var context = MakeContext(group.ModId, player, phase, isLocal, isDead, localPlayer, localIsDead);
             Func<VoiceRuleContext, VoiceManagedRadioChannelResult?>[] callbacks = group.Callbacks;
             for (var i = 0; i < callbacks.Length; i++)
             {
                 VoiceManagedRadioChannelResult? radio;
                 try { radio = callbacks[i](context); }
-                catch { radio = null; }
+                catch { continue; }
                 if (radio == null || !IsSafePublicKey(radio.Key)) continue;
-
-                var namespacedKey = group.ModId + "\u0000" + radio.Key;
-                if (!VoiceManagedRadioWireKey.IsValid(namespacedKey)) continue;
+                var namespacedKey = ManagedRadioKey(group.ModId, radio.Key, playerId);
+                if (namespacedKey == null || !VoiceManagedRadioWireKey.IsValid(namespacedKey)) continue;
                 var duplicate = false;
                 if (managedRadioChannels != null)
                     for (var existing = 0; existing < managedRadioChannels.Count; existing++)
@@ -1055,6 +1064,31 @@ internal static class VoiceModRegistry
         }
     }
 
+    private const string EndlessHostRoles = "com.gurge44.endlesshostroles";
+
+    internal static string? ManagedRadioKey(string modId, string key, byte member)
+    {
+        const string prefix = "lovers:";
+        if (modId != EndlessHostRoles || !key.StartsWith(prefix, StringComparison.Ordinal))
+            return modId + "\0" + key;
+
+        static bool TryId(ReadOnlySpan<char> text, out byte id) =>
+            byte.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out id) &&
+            id != byte.MaxValue && (text.Length == 1 || text[0] != '0');
+
+        if (member == byte.MaxValue) return null;
+        var ids = key.AsSpan(prefix.Length);
+        int separator = ids.IndexOf(':');
+        if (separator >= 0)
+        {
+            if (!TryId(ids[..separator], out byte first) || !TryId(ids[(separator + 1)..], out byte second) ||
+                first >= second || (member != first && member != second)) return null;
+            return modId + "\0" + key;
+        }
+        if (!TryId(ids, out byte partner) || partner == member) return null;
+        return $"{modId}\0{prefix}{Math.Min(member, partner)}:{Math.Max(member, partner)}";
+    }
+
     private static bool IsSafePublicKey(string? value)
     {
         if (string.IsNullOrWhiteSpace(value) || value.Length > 160) return false;
@@ -1233,13 +1267,13 @@ internal static class VoiceModRegistry
         VoicePhaseKind phase,
         bool isLocal,
         bool isDead,
-        bool? localIsDead = null)
+        PlayerControl? localPlayer,
+        bool localIsDead)
     {
-        PlayerControl? local = isLocal ? player : SafeLocalPlayer();
         return new VoiceRuleContext(player, phase, isLocal, isDead)
         {
-            LocalPlayer = local,
-            LocalIsDead = isLocal ? isDead : localIsDead ?? SafeIsDead(local),
+            LocalPlayer = localPlayer,
+            LocalIsDead = localIsDead,
             GetOption = key => GetBoolValue(Compose(modId, key)),
             GetEnumOption = key => GetEnumValue(Compose(modId, key)),
             GetNumberOption = key => GetNumberValue(Compose(modId, key)),

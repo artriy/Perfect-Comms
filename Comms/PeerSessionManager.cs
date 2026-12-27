@@ -1,7 +1,9 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
-using System.IO;
+using System.Globalization;
 using System.Linq;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -75,25 +77,17 @@ internal readonly struct PeerSessionDiagnosticsSnapshot
 
 internal static class SignalPayload
 {
-    public static byte[] Hello(int protocolVersion, int minCompatibleVersion)
-    {
-        var buffer = new byte[8];
-        WriteInt32(buffer, 0, protocolVersion);
-        WriteInt32(buffer, 4, minCompatibleVersion);
-        return buffer;
-    }
+    private const int ScopeBytes = 16;
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     public static byte[] Hello(int protocolVersion, int minCompatibleVersion, long sessionId)
     {
-        using var stream = new MemoryStream();
-        var header = Hello(protocolVersion, minCompatibleVersion);
-        stream.Write(header, 0, header.Length);
-        WriteInt64(stream, sessionId);
-        return stream.ToArray();
+        var payload = new byte[16];
+        BinaryPrimitives.WriteInt32BigEndian(payload, protocolVersion);
+        BinaryPrimitives.WriteInt32BigEndian(payload.AsSpan(4), minCompatibleVersion);
+        BinaryPrimitives.WriteInt64BigEndian(payload.AsSpan(8), sessionId);
+        return payload;
     }
-
-    public static bool TryReadHello(byte[] payload, out int protocolVersion, out int minCompatibleVersion)
-        => TryReadHello(payload, out protocolVersion, out minCompatibleVersion, out _);
 
     public static bool TryReadHello(
         byte[] payload,
@@ -101,45 +95,23 @@ internal static class SignalPayload
         out int minCompatibleVersion,
         out long sessionId)
     {
-        protocolVersion = 0;
-        minCompatibleVersion = 0;
+        protocolVersion = minCompatibleVersion = 0;
         sessionId = 0;
-        if (payload == null || payload.Length is not (8 or 16)) return false;
-        protocolVersion = ReadInt32(payload, 0);
-        minCompatibleVersion = ReadInt32(payload, 4);
-        if (payload.Length == 16)
-        {
-            var offset = 8;
-            if (!TryReadInt64(payload, ref offset, out sessionId) || offset != payload.Length)
-                return false;
-        }
-        return true;
-    }
-
-    public static byte[] Sdp(long negotiationId, string sdpType, string sdp)
-    {
-        using var stream = new MemoryStream();
-        WriteInt64(stream, negotiationId);
-        WriteString(stream, sdpType);
-        WriteString(stream, sdp);
-        return stream.ToArray();
+        if (payload is not { Length: 16 }) return false;
+        protocolVersion = BinaryPrimitives.ReadInt32BigEndian(payload);
+        minCompatibleVersion = BinaryPrimitives.ReadInt32BigEndian(payload.AsSpan(4));
+        sessionId = BinaryPrimitives.ReadInt64BigEndian(payload.AsSpan(8));
+        return minCompatibleVersion > 0 && minCompatibleVersion <= protocolVersion && sessionId > 0;
     }
 
     public static byte[] Sdp(long sessionId, long negotiationId, string sdpType, string sdp)
     {
-        using var stream = new MemoryStream();
-        WriteInt64(stream, sessionId);
-        WriteInt64(stream, negotiationId);
-        WriteString(stream, sdpType);
-        WriteString(stream, sdp);
-        return stream.ToArray();
-    }
-
-    public static bool TryReadSdp(byte[] payload, out long negotiationId, out string sdpType, out string sdp)
-    {
-        if (TryReadLegacySdp(payload, out negotiationId, out sdpType, out sdp))
-            return true;
-        return TryReadScopedSdp(payload, out _, out negotiationId, out sdpType, out sdp);
+        var typeBytes = checked((ushort)StrictUtf8.GetByteCount(sdpType));
+        var sdpBytes = checked((ushort)StrictUtf8.GetByteCount(sdp));
+        var payload = CreateScopedPayload(sessionId, negotiationId, 4 + typeBytes + sdpBytes);
+        WriteString(payload.AsSpan(ScopeBytes), sdpType, typeBytes);
+        WriteString(payload.AsSpan(ScopeBytes + 2 + typeBytes), sdp, sdpBytes);
+        return payload;
     }
 
     public static bool TryReadScopedSdp(
@@ -149,52 +121,27 @@ internal static class SignalPayload
         out string sdpType,
         out string sdp)
     {
-        sessionId = 0;
-        negotiationId = 0;
-        sdpType = string.Empty;
-        sdp = string.Empty;
-        var offset = 0;
-        return TryReadInt64(payload, ref offset, out sessionId)
-               && TryReadInt64(payload, ref offset, out negotiationId)
-               && TryReadString(payload, ref offset, out sdpType)
-               && TryReadString(payload, ref offset, out sdp)
-               && offset == payload.Length;
-    }
-
-    public static bool TryReadLegacySdp(byte[] payload, out long negotiationId, out string sdpType, out string sdp)
-    {
-        negotiationId = 0;
-        sdpType = string.Empty;
-        sdp = string.Empty;
-        var offset = 0;
-        return TryReadInt64(payload, ref offset, out negotiationId)
-               && TryReadString(payload, ref offset, out sdpType)
-               && TryReadString(payload, ref offset, out sdp)
-               && offset == payload.Length;
-    }
-
-    public static byte[] Candidate(long negotiationId, string candidate)
-    {
-        using var stream = new MemoryStream();
-        WriteInt64(stream, negotiationId);
-        WriteString(stream, candidate);
-        return stream.ToArray();
+        sdpType = sdp = string.Empty;
+        if (!TryReadScope(payload, out sessionId, out negotiationId)
+            || negotiationId == 0 || payload.Length > VoiceProtocol.MaxSdpPayloadBytes)
+            return false;
+        var body = payload.AsSpan(ScopeBytes);
+        if (body.Length < 4) return false;
+        var typeLength = BinaryPrimitives.ReadUInt16BigEndian(body);
+        if (typeLength is not (5 or 6) || body.Length < 4 + typeLength) return false;
+        var type = body.Slice(2, typeLength);
+        if (type.SequenceEqual("offer"u8)) sdpType = "offer";
+        else if (type.SequenceEqual("answer"u8)) sdpType = "answer";
+        else return false;
+        return TryReadString(body[(2 + typeLength)..], out sdp) && IsSdp(sdp);
     }
 
     public static byte[] Candidate(long sessionId, long negotiationId, string candidate)
     {
-        using var stream = new MemoryStream();
-        WriteInt64(stream, sessionId);
-        WriteInt64(stream, negotiationId);
-        WriteString(stream, candidate);
-        return stream.ToArray();
-    }
-
-    public static bool TryReadCandidate(byte[] payload, out long negotiationId, out string candidate)
-    {
-        if (TryReadLegacyCandidate(payload, out negotiationId, out candidate))
-            return true;
-        return TryReadScopedCandidate(payload, out _, out negotiationId, out candidate);
+        var length = checked((ushort)StrictUtf8.GetByteCount(candidate));
+        var payload = CreateScopedPayload(sessionId, negotiationId, 2 + length);
+        WriteString(payload.AsSpan(ScopeBytes), candidate, length);
+        return payload;
     }
 
     public static bool TryReadScopedCandidate(
@@ -203,61 +150,25 @@ internal static class SignalPayload
         out long negotiationId,
         out string candidate)
     {
-        sessionId = 0;
-        negotiationId = 0;
         candidate = string.Empty;
-        var offset = 0;
-        return TryReadInt64(payload, ref offset, out sessionId)
-               && TryReadInt64(payload, ref offset, out negotiationId)
-               && TryReadString(payload, ref offset, out candidate)
-               && offset == payload.Length;
-    }
-
-    public static bool TryReadLegacyCandidate(byte[] payload, out long negotiationId, out string candidate)
-    {
-        negotiationId = 0;
-        candidate = string.Empty;
-        var offset = 0;
-        return TryReadInt64(payload, ref offset, out negotiationId)
-               && TryReadString(payload, ref offset, out candidate)
-               && offset == payload.Length;
+        return TryReadScope(payload, out sessionId, out negotiationId)
+               && negotiationId > 0
+               && payload.Length <= VoiceProtocol.MaxCandidatePayloadBytes
+               && TryReadString(payload.AsSpan(ScopeBytes), out candidate)
+               && IsCandidate(candidate);
     }
 
     public static byte[] Control(long sessionId, long negotiationId)
-    {
-        using var stream = new MemoryStream();
-        WriteInt64(stream, sessionId);
-        WriteInt64(stream, negotiationId);
-        return stream.ToArray();
-    }
+        => CreateScopedPayload(sessionId, negotiationId, 0);
 
     public static bool TryReadControl(byte[] payload, out long sessionId, out long negotiationId)
-    {
-        sessionId = 0;
-        negotiationId = 0;
-        var offset = 0;
-        return TryReadInt64(payload, ref offset, out sessionId)
-               && TryReadInt64(payload, ref offset, out negotiationId)
-               && offset == payload.Length;
-    }
-
-    public static byte[] IceMode(bool relayOnly) => [relayOnly ? (byte)1 : (byte)0];
+        => TryReadScope(payload, out sessionId, out negotiationId) && payload.Length == ScopeBytes;
 
     public static byte[] IceMode(long sessionId, long negotiationId, bool relayOnly)
     {
-        using var stream = new MemoryStream();
-        WriteInt64(stream, sessionId);
-        WriteInt64(stream, negotiationId);
-        stream.WriteByte(relayOnly ? (byte)1 : (byte)0);
-        return stream.ToArray();
-    }
-
-    public static bool TryReadIceMode(byte[] payload, out bool relayOnly)
-    {
-        relayOnly = false;
-        if (payload == null || payload.Length != 1 || payload[0] > 1) return false;
-        relayOnly = payload[0] == 1;
-        return true;
+        var payload = CreateScopedPayload(sessionId, negotiationId, 1);
+        payload[ScopeBytes] = relayOnly ? (byte)1 : (byte)0;
+        return payload;
     }
 
     public static bool TryReadIceMode(
@@ -266,75 +177,196 @@ internal static class SignalPayload
         out long negotiationId,
         out bool relayOnly)
     {
-        sessionId = 0;
-        negotiationId = 0;
         relayOnly = false;
-        var offset = 0;
-        if (!TryReadInt64(payload, ref offset, out sessionId)
-            || !TryReadInt64(payload, ref offset, out negotiationId)
-            || offset + 1 != payload.Length
-            || payload[offset] > 1)
+        if (!TryReadScope(payload, out sessionId, out negotiationId) || negotiationId == 0
+            || payload.Length != ScopeBytes + 1 || payload[ScopeBytes] > 1)
             return false;
-        relayOnly = payload[offset] == 1;
+        relayOnly = payload[ScopeBytes] == 1;
         return true;
     }
 
-    private static void WriteString(Stream stream, string value)
+    private static byte[] CreateScopedPayload(long sessionId, long negotiationId, int bodyBytes)
     {
-        var bytes = Encoding.UTF8.GetBytes(value ?? string.Empty);
-        if (bytes.Length > ushort.MaxValue)
-            throw new ArgumentException($"signal string too large: {bytes.Length}");
-        stream.WriteByte((byte)(bytes.Length >> 8));
-        stream.WriteByte((byte)(bytes.Length & 0xFF));
-        stream.Write(bytes, 0, bytes.Length);
+        var payload = new byte[ScopeBytes + bodyBytes];
+        BinaryPrimitives.WriteInt64BigEndian(payload, sessionId);
+        BinaryPrimitives.WriteInt64BigEndian(payload.AsSpan(8), negotiationId);
+        return payload;
     }
 
-    private static bool TryReadString(byte[] payload, ref int offset, out string value)
+    private static bool TryReadScope(ReadOnlySpan<byte> payload, out long sessionId, out long negotiationId)
+    {
+        sessionId = negotiationId = 0;
+        if (payload.Length < ScopeBytes) return false;
+        sessionId = BinaryPrimitives.ReadInt64BigEndian(payload);
+        negotiationId = BinaryPrimitives.ReadInt64BigEndian(payload[8..]);
+        return sessionId > 0 && negotiationId >= 0;
+    }
+
+    private static void WriteString(Span<byte> destination, string text, ushort length)
+    {
+        BinaryPrimitives.WriteUInt16BigEndian(destination, length);
+        StrictUtf8.GetBytes(text.AsSpan(), destination[2..]);
+    }
+
+    private static bool TryReadString(ReadOnlySpan<byte> field, out string value)
     {
         value = string.Empty;
-        if (payload == null || offset + 2 > payload.Length) return false;
-        var length = (payload[offset] << 8) | payload[offset + 1];
-        offset += 2;
-        if (offset + length > payload.Length) return false;
-        value = Encoding.UTF8.GetString(payload, offset, length);
-        offset += length;
+        if (field.Length < 2 || BinaryPrimitives.ReadUInt16BigEndian(field) != field.Length - 2)
+            return false;
+        try
+        {
+            value = StrictUtf8.GetString(field[2..]);
+            return true;
+        }
+        catch (DecoderFallbackException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool CanSendSdp(string type, string sdp)
+    {
+        if (type is not ("offer" or "answer") || string.IsNullOrEmpty(sdp)) return false;
+        var limit = VoiceProtocol.MaxSdpPayloadBytes - ScopeBytes - 4 - type.Length;
+        if (sdp.Length > limit || !IsSdp(sdp)) return false;
+        try
+        {
+            return StrictUtf8.GetByteCount(sdp) <= limit;
+        }
+        catch (EncoderFallbackException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool CanSendCandidate(string candidate)
+        => candidate != null && candidate.Length <= VoiceProtocol.MaxCandidatePayloadBytes - ScopeBytes - 2
+           && IsCandidate(candidate);
+
+    private static bool IsSdp(ReadOnlySpan<char> sdp)
+    {
+        var first = true;
+        var origin = false;
+        var session = false;
+        var timing = false;
+        var audio = false;
+        while (!sdp.IsEmpty)
+        {
+            var end = sdp.IndexOf('\n');
+            var line = end < 0 ? sdp : sdp[..end];
+            if (end >= 0 && !line.IsEmpty && line[^1] == '\r') line = line[..^1];
+            sdp = end < 0 ? default : sdp[(end + 1)..];
+            if (first)
+            {
+                if (!line.SequenceEqual("v=0")) return false;
+                first = false;
+                continue;
+            }
+            if (line.Length < 3 || line[0] is < 'a' or > 'z' || line[1] != '=') return false;
+            foreach (var ch in line[2..])
+                if (char.IsControl(ch) && ch != '\t') return false;
+            switch (line[0])
+            {
+                case 'v': return false;
+                case 'o': origin = true; break;
+                case 's': session = true; break;
+                case 't': timing = true; break;
+                case 'm':
+                    var media = line[2..];
+                    if (!NextField(ref media).SequenceEqual("audio")
+                        || !InRange(NextField(ref media), 1, ushort.MaxValue)
+                        || NextField(ref media).IsEmpty || media.IsEmpty)
+                        return false;
+                    audio = true;
+                    break;
+                case 'a':
+                    if (line.StartsWith("a=candidate:", StringComparison.Ordinal) && !IsCandidate(line[2..]))
+                        return false;
+                    break;
+            }
+        }
+        return origin && session && timing && audio;
+    }
+
+    private static bool IsCandidate(ReadOnlySpan<char> candidate)
+    {
+        if (candidate.IsEmpty) return true;
+        foreach (var ch in candidate)
+            if (ch is < ' ' or > '~') return false;
+        if (candidate[^1] == ' ') return false;
+        if (candidate.StartsWith("candidate:", StringComparison.Ordinal))
+            candidate = candidate["candidate:".Length..];
+        var foundation = NextField(ref candidate);
+        if (foundation.Length is 0 or > 32) return false;
+        foreach (var ch in foundation)
+            if (ch is not (>= '0' and <= '9' or >= 'A' and <= 'Z' or >= 'a' and <= 'z' or '+' or '/'))
+                return false;
+        if (!InRange(NextField(ref candidate), 1, 256)) return false;
+        var protocol = NextField(ref candidate);
+        if (!protocol.Equals("udp", StringComparison.OrdinalIgnoreCase)
+            && !protocol.Equals("tcp", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!InRange(NextField(ref candidate), 1, int.MaxValue)
+            || !IsIceAddress(NextField(ref candidate))
+            || !InRange(NextField(ref candidate), 1, ushort.MaxValue)
+            || !NextField(ref candidate).SequenceEqual("typ"))
+            return false;
+        var kind = NextField(ref candidate);
+        if (kind is not ("host" or "relay" or "srflx" or "prflx")) return false;
+        while (!candidate.IsEmpty)
+        {
+            var name = NextField(ref candidate);
+            var value = NextField(ref candidate);
+            if (name.IsEmpty || value.IsEmpty) return false;
+            if (name.SequenceEqual("rport") && !InRange(value, 0, ushort.MaxValue)) return false;
+            if (name.SequenceEqual("raddr") && !IsIceAddress(value)) return false;
+            if (name.Equals("tcptype", StringComparison.OrdinalIgnoreCase)
+                && value is not ("active" or "passive" or "so")) return false;
+        }
         return true;
     }
 
-    private static void WriteInt64(Stream stream, long value)
+    private static ReadOnlySpan<char> NextField(ref ReadOnlySpan<char> fields)
     {
-        for (var shift = 56; shift >= 0; shift -= 8)
-            stream.WriteByte((byte)(value >> shift));
+        var end = fields.IndexOf(' ');
+        var field = end < 0 ? fields : fields[..end];
+        fields = end < 0 ? default : fields[(end + 1)..];
+        return field;
     }
 
-    private static bool TryReadInt64(byte[] payload, ref int offset, out long value)
+    private static bool InRange(ReadOnlySpan<char> field, int min, int max)
+        => int.TryParse(field, NumberStyles.None, CultureInfo.InvariantCulture, out var value)
+           && value >= min && value <= max;
+
+    private static bool IsIceAddress(ReadOnlySpan<char> address)
     {
-        value = 0;
-        if (payload == null || offset + 8 > payload.Length) return false;
-        for (var i = 0; i < 8; i++)
-            value = (value << 8) | payload[offset + i];
-        offset += 8;
+        if (address.EndsWith(".local", StringComparison.OrdinalIgnoreCase))
+        {
+            var label = address[..^6];
+            if (label.Length is 0 or > 63 || label[0] == '-' || label[^1] == '-') return false;
+            foreach (var ch in label)
+                if (ch is not (>= '0' and <= '9' or >= 'A' and <= 'Z' or >= 'a' and <= 'z' or '-'))
+                    return false;
+            return true;
+        }
+        if (address.Contains(':'))
+            return address[0] != '[' && IPAddress.TryParse(address, out _);
+        for (var index = 0; index < 4; index++)
+        {
+            var end = address.IndexOf('.');
+            if ((index == 3) != (end < 0)) return false;
+            var octet = end < 0 ? address : address[..end];
+            if (octet.Length > 3 || !InRange(octet, 0, 255)) return false;
+            address = address[(end + 1)..];
+        }
         return true;
     }
-
-    private static void WriteInt32(byte[] buffer, int offset, int value)
-    {
-        buffer[offset] = (byte)(value >> 24);
-        buffer[offset + 1] = (byte)(value >> 16);
-        buffer[offset + 2] = (byte)(value >> 8);
-        buffer[offset + 3] = (byte)value;
-    }
-
-    private static int ReadInt32(byte[] buffer, int offset)
-        => (buffer[offset] << 24) | (buffer[offset + 1] << 16) | (buffer[offset + 2] << 8) | buffer[offset + 3];
 }
 
 internal sealed class PeerSessionManager
 {
     public const int ProtocolVersion = VoiceProtocol.ProtocolVersion;
     public const int MinCompatibleVersion = VoiceProtocol.MinCompatibleVersion;
-    private const int ScopedControlProtocolVersion = 4;
-    private const int IceRestartProtocolVersion = 5;
     private const long HelloResendIntervalMs = 3000;
     private const long FailedHelloAckRetryIntervalMs = 500;
     internal const long DirectHandshakeTimeoutMs = 8000;
@@ -352,6 +384,9 @@ internal sealed class PeerSessionManager
     private const long ThirdRecoveryBackoffMs = 32000;
     private const long MaxRecoveryBackoffMs = 60000;
     private const int MaxPendingLocalCandidates = 64;
+    private const int MaxCandidatesPerNegotiation = 128;
+    private const int CandidateBurst = 2;
+    private const long CandidateBurstIntervalMs = 200;
     internal const long NativeOperationAckTimeoutMs = 10_000;
     private const long FailedTransportCommandRetryIntervalMs = 500;
     private const long RelayCredentialRetryIntervalMs = 5000;
@@ -362,6 +397,43 @@ internal sealed class PeerSessionManager
     private readonly record struct PendingRemoteCandidate(long NegotiationId, string Candidate, long ReceivedAtMs);
     private readonly record struct PendingRemoteSdp(long NegotiationId, string SdpType, string Sdp);
     private readonly record struct PendingLocalSignal(SignalMsgType Type, byte[] Payload);
+
+    private sealed class CandidateFlow
+    {
+        private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
+        private int _remaining;
+        private long _nextBurstMs;
+
+        public bool CanAccept(string candidate)
+            => (candidate.Length == 0 || _seen.Count < MaxCandidatesPerNegotiation) && !_seen.Contains(candidate);
+
+        public void Remember(string candidate) => _seen.Add(candidate);
+
+        public bool Ready(long nowMs) => _remaining > 0 || IsDeadlineDue(_nextBurstMs, nowMs);
+
+        public void Take(long nowMs)
+        {
+            if (IsDeadlineDue(_nextBurstMs, nowMs))
+            {
+                _nextBurstMs = SaturatingAdd(nowMs, CandidateBurstIntervalMs);
+                _remaining = CandidateBurst;
+            }
+            _remaining--;
+        }
+
+        public void Defer(long nowMs, long delayMs)
+        {
+            _remaining = 0;
+            _nextBurstMs = SaturatingAdd(nowMs, delayMs);
+        }
+
+        public void Reset()
+        {
+            _seen.Clear();
+            _remaining = 0;
+            _nextBurstMs = 0;
+        }
+    }
 
     private enum AfterRemoveAction
     {
@@ -387,13 +459,13 @@ internal sealed class PeerSessionManager
     {
         public PeerState State = PeerState.Idle;
         public bool HelloSent;
-        public bool ScopedHelloSent;
         public bool HelloReceived;
         public bool RemoteHelloAcknowledged;
         public long LastHelloAcknowledgementMs;
         public int UnansweredHelloCount;
         public bool Incompatible;
-        public int RemoteProtocolVersion;
+        public long NextSessionChangeMs;
+        public long NextRenegotiationMs;
         public long RemoteSessionId;
         public readonly List<long> RetiredRemoteSessionIds = new();
         public bool RebootstrapAckPending;
@@ -408,6 +480,7 @@ internal sealed class PeerSessionManager
         public int Generation;
         public long NegotiationId;
         public bool NegotiationShared;
+        public bool LocalSdpSent;
         public bool RestartRequested;
         public bool IceRestartInProgress;
         public bool IceRestartRequestPending;
@@ -437,8 +510,10 @@ internal sealed class PeerSessionManager
         public PendingRemoteSdp? PendingTransportSdp;
         public long LastTransportCommandAttemptMs;
         public PendingLocalSignal? PendingLocalSdp;
-        public readonly List<PendingLocalSignal> PendingLocalCandidates = new();
-        public long LastLocalSignalAttemptMs;
+        public readonly Queue<byte[]> PendingLocalCandidates = new();
+        public readonly CandidateFlow LocalCandidates = new();
+        public readonly CandidateFlow RemoteCandidates = new();
+        public long NextLocalSdpRetryMs;
     }
 
     private readonly int _localClientId;
@@ -449,6 +524,8 @@ internal sealed class PeerSessionManager
     private readonly Action<int> _requestRelay;
     private readonly Dictionary<int, PeerEntry> _peers = new();
     private readonly Dictionary<int, PendingRemoval> _pendingRemovals = new();
+    private readonly List<int> _readyCandidatePeers = new();
+    private int _candidateRetryStart;
     private readonly long _localSessionId;
     // Native callbacks can arrive after a reusable helper has handed off to a new backend. Keep
     // generations process-wide so a delayed close/state event from the previous lobby can never
@@ -482,7 +559,7 @@ internal sealed class PeerSessionManager
     }
 
     public static bool IsCompatible(int remoteProtocolVersion, int remoteMinCompatibleVersion)
-        => remoteProtocolVersion >= MinCompatibleVersion && ProtocolVersion >= remoteMinCompatibleVersion;
+        => VoiceProtocol.IsCompatible(remoteProtocolVersion, remoteMinCompatibleVersion);
 
     internal int LocalClientId => _localClientId;
 
@@ -603,11 +680,7 @@ internal sealed class PeerSessionManager
         void RecordProgress() => _lastNativeOperationProgressMs = Math.Max(_lastNativeOperationProgressMs, nowMs);
         if (string.Equals(operation, "native-peer-added", StringComparison.Ordinal))
         {
-            if (!peer.Added)
-            {
-                LogReject("native-operation-ack", clientId, peer, "peer-not-added", $"operation={operation}");
-                return;
-            }
+            if (peer.NativePeerApplied) return;
             RecordProgress();
             CompleteNativePeerAdd(clientId, peer, nowMs, operation);
             return;
@@ -651,11 +724,17 @@ internal sealed class PeerSessionManager
         if (peer.PendingTransportSdp is not { } pending)
             return;
         peer.NativeRemoteDescriptionApplied = true;
+        for (var index = 0; index < peer.PendingRemoteCandidates.Count; index++)
+        {
+            var candidate = peer.PendingRemoteCandidates[index];
+            if (candidate.NegotiationId == pending.NegotiationId && !HasPendingCandidateExpired(candidate, nowMs))
+                peer.PendingRemoteCandidates[index] = candidate with { ReceivedAtMs = nowMs };
+        }
         peer.PendingTransportSdp = null;
         peer.NativeRemoteSdpRequestedAtMs = 0;
         peer.NativeAckTimeoutReported = false;
         peer.LastProgressMs = nowMs;
-        if (string.Equals(pending.SdpType, "answer", StringComparison.OrdinalIgnoreCase))
+        if (pending.SdpType == "answer" && peer.State != PeerState.Established)
             SetState(clientId, peer, PeerState.Connected, "remote-answer-applied");
         LogEvent(
             "native-operation-ack",
@@ -758,6 +837,7 @@ internal sealed class PeerSessionManager
     public void Tick(long nowMs)
     {
         RetryPendingRemovals(nowMs);
+        _readyCandidatePeers.Clear();
         foreach (var pair in _peers)
         {
             var peer = pair.Value;
@@ -819,6 +899,11 @@ internal sealed class PeerSessionManager
                     RecoverPeer(pair.Key, peer, nowMs);
                 continue;
             }
+            if (peer.PendingLocalSdp.HasValue && IsDeadlineDue(peer.NextLocalSdpRetryMs, nowMs))
+                SendPendingLocalSdp(pair.Key, peer, nowMs);
+            if (peer.PendingLocalCandidates.Count > 0 && peer.LocalSdpSent && peer.LocalCandidates.Ready(nowMs))
+                _readyCandidatePeers.Add(pair.Key);
+
             if (peer.State is PeerState.Idle or PeerState.Greeted)
             {
                 var acknowledgementPending = peer.HelloReceived && !peer.RemoteHelloAcknowledged;
@@ -850,7 +935,6 @@ internal sealed class PeerSessionManager
             }
             else if (peer.State is PeerState.Offering or PeerState.Answering or PeerState.Connected)
             {
-                RetryPendingLocalSignals(pair.Key, peer, nowMs);
                 if (peer.LastProgressMs == 0) continue;
                 if (!HasElapsed(peer.LastProgressMs, nowMs, HandshakeTimeoutFor(peer))) continue;
                 if (IsWithinInterval(peer.LastReinitMs, nowMs, ReinitThrottleMs)) continue;
@@ -870,6 +954,16 @@ internal sealed class PeerSessionManager
                     RecoverPeer(pair.Key, peer, nowMs);
             }
         }
+
+        var count = _readyCandidatePeers.Count;
+        if (count == 0) return;
+        for (var i = 0; i < count; i++)
+        {
+            var clientId = _readyCandidatePeers[(_candidateRetryStart + i) % count];
+            if (_peers.TryGetValue(clientId, out var peer))
+                FlushLocalCandidates(clientId, peer, nowMs);
+        }
+        _candidateRetryStart = (_candidateRetryStart + 1) % count;
     }
 
     public void OnPeerConnected(int clientId, int generation)
@@ -1030,9 +1124,6 @@ internal sealed class PeerSessionManager
         return refreshed;
     }
 
-    /// Restarts established ICE agents after an operating-system network-address change. Protocol
-    /// v5 peers keep their media peer and renegotiate in place; older compatible peers use the
-    /// proven remove/recreate fallback.
     public int RestartIceAfterNetworkChange(long nowMs = 0)
     {
         var restarted = 0;
@@ -1154,7 +1245,9 @@ internal sealed class PeerSessionManager
             peer.RecoveryHelloSent = helloSent;
         }
 
-        if (!peer.RecoveryRestartSent)
+        if (!peer.NegotiationShared)
+            peer.RecoveryRestartSent = true;
+        else if (!peer.RecoveryRestartSent)
         {
             peer.RecoveryRestartSent = SendSignal(
                 clientId,
@@ -1248,9 +1341,9 @@ internal sealed class PeerSessionManager
 
     private void RestartPeerPreferInPlace(int clientId, PeerEntry peer, long nowMs, string reason)
     {
-        var canRestartInPlace = peer.RemoteProtocolVersion >= IceRestartProtocolVersion
-                                && peer.Added
+        var canRestartInPlace = peer.Added
                                 && !peer.PendingTransportRemove
+                                && !peer.PendingTransportSdp.HasValue
                                 && peer.State == PeerState.Established;
         if (!canRestartInPlace)
         {
@@ -1306,8 +1399,7 @@ internal sealed class PeerSessionManager
     private void StartIceRestartOffer(int clientId, PeerEntry peer, long nowMs, string reason)
     {
         var previousNegotiationId = peer.NegotiationId;
-        ClearPendingLocalSignals(peer);
-        ClearPendingTransportCommands(peer);
+        ResetNegotiationWork(peer);
         peer.NegotiationId = NextNegotiationId();
         peer.NegotiationShared = false;
         peer.RestartRequested = false;
@@ -1346,8 +1438,7 @@ internal sealed class PeerSessionManager
             BeginRecoveryEpoch(clientId, peer, nowMs, "reinitiate");
         var previousGeneration = peer.Generation;
         var previousNegotiationId = peer.NegotiationId;
-        ClearPendingLocalSignals(peer);
-        ClearPendingTransportCommands(peer);
+        ResetNegotiationWork(peer);
         peer.IceRestartInProgress = false;
         peer.IceRestartRequestPending = false;
         peer.IceRestartRequestStartedMs = 0;
@@ -1462,7 +1553,11 @@ internal sealed class PeerSessionManager
 
         if (_pendingRemovals.TryGetValue(senderClientId, out var pendingRemoval))
         {
-            if (type != SignalMsgType.Bye)
+            if (type == SignalMsgType.Hello
+                && SignalPayload.TryReadHello(payload, out var version, out var minimum, out var session)
+                && IsCompatible(version, minimum)
+                && session != pendingRemoval.Peer.RemoteSessionId
+                && !pendingRemoval.Peer.RetiredRemoteSessionIds.Contains(session))
                 pendingRemoval.RejoinRequested = true;
             LogReject(
                 "signal-rx",
@@ -1475,9 +1570,10 @@ internal sealed class PeerSessionManager
 
         _peers.TryGetValue(senderClientId, out var existingPeer);
         LogEvent("signal-rx", senderClientId, existingPeer, $"type={type} payloadBytes={payloadBytes} nowMs={nowMs}");
-        if (type != SignalMsgType.Hello && existingPeer?.RebootstrapAckPending == true)
+        if (type != SignalMsgType.Hello && (existingPeer?.RemoteHelloAcknowledged == false
+                                            || existingPeer?.RebootstrapAckPending == true && type != SignalMsgType.Offer))
         {
-            LogReject("signal-rx", senderClientId, existingPeer, "replacement-ack-pending", $"type={type}");
+            LogReject("signal-rx", senderClientId, existingPeer, "hello-ack-pending", $"type={type}");
             return;
         }
         if (type != SignalMsgType.Hello && existingPeer?.Incompatible == true)
@@ -1510,61 +1606,55 @@ internal sealed class PeerSessionManager
     {
         if (!TryGetCurrentPeer(clientId, generation, out var peer))
         {
-            LogGenerationReject("local-sdp", clientId, generation, $"sdpType={LogSafe(sdpType)} sdpBytes={Utf8Length(sdp)}");
+            LogGenerationReject("local-sdp", clientId, generation);
             return;
         }
-        if (_transport.RequiresNativeOperationAcknowledgements && !peer.NativePeerApplied)
+        var isOffer = LocalIsOfferer(clientId);
+        if (peer.LocalSdpSent || peer.PendingLocalSdp.HasValue || peer.NegotiationId <= 0
+            || sdpType != (isOffer ? "offer" : "answer")
+            || !SignalPayload.CanSendSdp(sdpType, sdp))
+        {
+            LogReject("local-sdp", clientId, peer, "invalid-or-duplicate");
+            return;
+        }
+
+        if (!peer.NativePeerApplied)
             CompleteNativePeerAdd(clientId, peer, nowMs, "implicit-local-sdp");
-        if (_transport.RequiresNativeOperationAcknowledgements
-            && peer.NativeRemoteSdpRequestedAtMs > 0
-            && peer.PendingTransportSdp.HasValue)
+        if (!isOffer && peer.NativeRemoteSdpRequestedAtMs > 0)
         {
             CompletePendingRemoteSdp(clientId, peer, nowMs, "implicit-local-sdp");
             ReplayPendingCandidates(clientId, peer, peer.NegotiationId, nowMs);
         }
-        if (peer.Incompatible)
-        {
-            LogReject("local-sdp", clientId, peer, "protocol-incompatible");
-            return;
-        }
-        if (peer.NegotiationId <= 0)
-        {
-            LogReject("local-sdp", clientId, peer, "negotiation-missing", $"sdpType={LogSafe(sdpType)} sdpBytes={Utf8Length(sdp)}");
-            return;
-        }
-        var isOffer = string.Equals(sdpType, "offer", StringComparison.OrdinalIgnoreCase);
+
         var signalType = isOffer && peer.IceRestartInProgress
             ? SignalMsgType.IceRestartOffer
             : isOffer ? SignalMsgType.Offer : SignalMsgType.Answer;
-        LogEvent(
-            "local-sdp",
-            clientId,
-            peer,
-            $"accepted=true sdpType={LogSafe(sdpType)} sdpBytes={Utf8Length(sdp)} signalType={signalType}");
-        var signal = new PendingLocalSignal(
-            signalType,
-            peer.RemoteProtocolVersion >= ScopedControlProtocolVersion
-                ? SignalPayload.Sdp(_localSessionId, peer.NegotiationId, sdpType, sdp)
-                : SignalPayload.Sdp(peer.NegotiationId, sdpType, sdp));
-        peer.LastLocalSignalAttemptMs = nowMs;
-        var sent = SendSignal(
-            clientId,
-            peer,
-            signal.Type,
-            signal.Payload,
-            "local-sdp");
+        peer.PendingLocalSdp = new PendingLocalSignal(
+            signalType, SignalPayload.Sdp(_localSessionId, peer.NegotiationId, sdpType, sdp));
+        peer.LastProgressMs = nowMs;
+        SendPendingLocalSdp(clientId, peer, nowMs);
+        if (peer.PendingLocalCandidates.Count > 0)
+            FlushLocalCandidates(clientId, peer, nowMs);
+    }
+
+    private void SendPendingLocalSdp(int clientId, PeerEntry peer, long nowMs)
+    {
+        if (peer.PendingLocalSdp is not { } signal) return;
+        var isOffer = signal.Type is SignalMsgType.Offer or SignalMsgType.IceRestartOffer;
+        if (isOffer) peer.NegotiationShared = true;
+        var sent = SendSignal(clientId, peer, signal.Type, signal.Payload, "local-sdp");
+        if (FindPeer(clientId) != peer || peer.PendingLocalSdp != signal || peer.RebootstrapAckPending) return;
         if (!sent)
         {
-            peer.PendingLocalSdp = signal;
-            peer.LastProgressMs = nowMs;
+            if (isOffer) peer.NegotiationShared = false;
+            peer.NextLocalSdpRetryMs = SaturatingAdd(nowMs, FailedLocalSignalRetryIntervalMs);
             return;
         }
 
         peer.PendingLocalSdp = null;
-        if (isOffer) peer.NegotiationShared = true;
-        // SDP creation can be delayed by device/RTC startup. A successful Offer/Answer is fresh
-        // handshake progress, so give the remote side the full timeout window from this point instead
-        // of retaining the deadline from AddPeer/the incoming Offer.
+        peer.NextLocalSdpRetryMs = 0;
+        peer.LocalSdpSent = true;
+        if (peer.State == PeerState.Established || peer.NativeRemoteSdpRequestedAtMs > 0) return;
         peer.LastProgressMs = nowMs;
         if (!isOffer) SetState(clientId, peer, PeerState.Connected, "local-answer-sent");
     }
@@ -1576,129 +1666,54 @@ internal sealed class PeerSessionManager
     {
         if (!TryGetCurrentPeer(clientId, generation, out var peer))
         {
-            LogGenerationReject("local-candidate", clientId, generation, $"candidateBytes={Utf8Length(candidate)}");
+            LogGenerationReject("local-candidate", clientId, generation);
             return;
         }
-        if (_transport.RequiresNativeOperationAcknowledgements && !peer.NativePeerApplied)
+        if (peer.NegotiationId <= 0 || !SignalPayload.CanSendCandidate(candidate)
+            || !peer.LocalCandidates.CanAccept(candidate))
+            return;
+        if (!peer.NativePeerApplied)
             CompleteNativePeerAdd(clientId, peer, nowMs, "implicit-local-candidate");
-        if (peer.Incompatible)
+
+        if (peer.PendingLocalCandidates.Count >= MaxPendingLocalCandidates && candidate.Length != 0)
         {
-            LogReject("local-candidate", clientId, peer, "protocol-incompatible");
+            LogReject("local-candidate-buffer", clientId, peer, "capacity");
             return;
         }
-        if (peer.NegotiationId <= 0)
-        {
-            LogReject("local-candidate", clientId, peer, "negotiation-missing", $"candidateBytes={Utf8Length(candidate)}");
-            return;
-        }
+        peer.LocalCandidates.Remember(candidate);
         peer.LocalCandidatesAttempted++;
         _localCandidatesAttempted++;
-        LogEvent(
-            "local-candidate",
-            clientId,
-            peer,
-            $"accepted=true candidateBytes={Utf8Length(candidate)} peerCandidateAttempt={peer.LocalCandidatesAttempted} totalCandidateAttempts={_localCandidatesAttempted}");
-        var signal = new PendingLocalSignal(
-            SignalMsgType.Candidate,
-            peer.RemoteProtocolVersion >= ScopedControlProtocolVersion
-                ? SignalPayload.Candidate(_localSessionId, peer.NegotiationId, candidate)
-                : SignalPayload.Candidate(peer.NegotiationId, candidate));
-        if (peer.PendingLocalSdp.HasValue || peer.PendingLocalCandidates.Count > 0)
-        {
-            QueuePendingLocalCandidate(
-                clientId,
-                peer,
-                signal,
-                peer.PendingLocalSdp.HasValue ? "waiting-for-sdp" : "preserve-candidate-order");
-            return;
-        }
-
-        peer.LastLocalSignalAttemptMs = nowMs;
-        if (!SendSignal(clientId, peer, signal.Type, signal.Payload, "local-candidate"))
-            QueuePendingLocalCandidate(clientId, peer, signal, "send-failed");
+        peer.PendingLocalCandidates.Enqueue(SignalPayload.Candidate(_localSessionId, peer.NegotiationId, candidate));
+        if (peer.PendingLocalCandidates.Count == 1)
+            FlushLocalCandidates(clientId, peer, nowMs);
     }
 
-    private void QueuePendingLocalCandidate(
-        int clientId,
-        PeerEntry peer,
-        PendingLocalSignal signal,
-        string reason)
+    private void FlushLocalCandidates(int clientId, PeerEntry peer, long nowMs)
     {
-        if (peer.PendingLocalCandidates.Any(item => item.Payload.AsSpan().SequenceEqual(signal.Payload)))
+        while (peer.LocalSdpSent && !peer.RebootstrapAckPending
+               && peer.LocalCandidates.Ready(nowMs) && peer.PendingLocalCandidates.TryPeek(out var candidate))
         {
-            LogEvent(
-                "local-candidate-buffer",
-                clientId,
-                peer,
-                $"action=duplicate-skip reason={reason} pending={peer.PendingLocalCandidates.Count}");
-            return;
-        }
-
-        if (peer.PendingLocalCandidates.Count >= MaxPendingLocalCandidates)
-        {
-            peer.PendingLocalCandidates.RemoveAt(0);
-            LogReject(
-                "local-candidate-buffer",
-                clientId,
-                peer,
-                "capacity-evicted-oldest",
-                $"capacity={MaxPendingLocalCandidates}");
-        }
-
-        peer.PendingLocalCandidates.Add(signal);
-        LogEvent(
-            "local-candidate-buffer",
-            clientId,
-            peer,
-            $"action=queued reason={reason} pending={peer.PendingLocalCandidates.Count}");
-    }
-
-    private void RetryPendingLocalSignals(int clientId, PeerEntry peer, long nowMs)
-    {
-        if (!peer.PendingLocalSdp.HasValue && peer.PendingLocalCandidates.Count == 0) return;
-        if (peer.LastLocalSignalAttemptMs != 0
-            && nowMs - peer.LastLocalSignalAttemptMs < FailedLocalSignalRetryIntervalMs)
-            return;
-
-        peer.LastLocalSignalAttemptMs = nowMs;
-        if (peer.PendingLocalSdp is { } sdp)
-        {
-            if (!SendSignal(clientId, peer, sdp.Type, sdp.Payload, "local-sdp-retry"))
+            peer.LocalCandidates.Take(nowMs);
+            var sent = SendSignal(clientId, peer, SignalMsgType.Candidate, candidate, "local-candidate");
+            if (FindPeer(clientId) != peer || !peer.PendingLocalCandidates.TryPeek(out var current) || current != candidate)
                 return;
-
-            peer.PendingLocalSdp = null;
-            peer.LastProgressMs = nowMs;
-            if (sdp.Type is SignalMsgType.Offer or SignalMsgType.IceRestartOffer)
-                peer.NegotiationShared = true;
-            if (sdp.Type == SignalMsgType.Answer)
-                SetState(clientId, peer, PeerState.Connected, "local-answer-retry-sent");
-        }
-
-        while (peer.PendingLocalCandidates.Count > 0)
-        {
-            var candidate = peer.PendingLocalCandidates[0];
-            if (!SendSignal(clientId, peer, candidate.Type, candidate.Payload, "local-candidate-retry"))
+            if (!sent)
+            {
+                peer.LocalCandidates.Defer(nowMs, FailedLocalSignalRetryIntervalMs);
                 return;
-            peer.PendingLocalCandidates.RemoveAt(0);
+            }
+            peer.PendingLocalCandidates.Dequeue();
         }
-    }
-
-    private static void ClearPendingLocalSignals(PeerEntry peer)
-    {
-        peer.PendingLocalSdp = null;
-        peer.PendingLocalCandidates.Clear();
-        peer.LastLocalSignalAttemptMs = 0;
     }
 
     private void RetryPendingTransportCommands(int clientId, PeerEntry peer, long nowMs)
     {
-        var hasCurrentCandidates = peer.PendingRemoteCandidates.Any(candidate =>
-            candidate.NegotiationId == peer.NegotiationId);
-        if (!peer.PendingTransportRemove
-            && !peer.PendingTransportAdd
-            && !peer.PendingTransportSdp.HasValue
-            && !hasCurrentCandidates)
+        if (!peer.PendingTransportRemove && !peer.PendingTransportAdd && !peer.PendingTransportSdp.HasValue)
+        {
+            if (peer.Added && peer.RemoteCandidates.Ready(nowMs))
+                ReplayPendingCandidates(clientId, peer, peer.NegotiationId, nowMs);
             return;
+        }
         if (peer.LastTransportCommandAttemptMs != 0
             && nowMs >= peer.LastTransportCommandAttemptMs
             && nowMs - peer.LastTransportCommandAttemptMs < FailedTransportCommandRetryIntervalMs)
@@ -1713,9 +1728,15 @@ internal sealed class PeerSessionManager
             var afterRemove = peer.AfterRemove;
             peer.AfterRemove = AfterRemoveAction.None;
             if (afterRemove == AfterRemoveAction.Reinitiate)
+            {
                 ContinueReinitiateAfterRemoval(clientId, peer, nowMs);
-            else if (afterRemove == AfterRemoveAction.Rebootstrap)
+                return;
+            }
+            if (afterRemove == AfterRemoveAction.Rebootstrap)
+            {
                 ContinueRebootstrapAfterRemoval(clientId, peer, nowMs);
+                return;
+            }
         }
         if (peer.PendingTransportAdd
             && !TryAddNativePeer(
@@ -1731,10 +1752,7 @@ internal sealed class PeerSessionManager
         if (peer.Added && !peer.PendingTransportSdp.HasValue)
             ReplayPendingCandidates(clientId, peer, peer.NegotiationId, nowMs);
 
-        if (!peer.PendingTransportRemove
-            && !peer.PendingTransportAdd
-            && !peer.PendingTransportSdp.HasValue
-            && !peer.PendingRemoteCandidates.Any(candidate => candidate.NegotiationId == peer.NegotiationId))
+        if (!peer.PendingTransportRemove && !peer.PendingTransportAdd && !peer.PendingTransportSdp.HasValue)
             peer.LastTransportCommandAttemptMs = 0;
     }
 
@@ -1763,7 +1781,10 @@ internal sealed class PeerSessionManager
         peer.PendingTransportAdd = false;
         peer.PendingTransportAddOfferer = isOfferer;
         peer.LastTransportCommandAttemptMs = nowMs;
-        if (TransportAddPeer(clientId, peer, isOfferer, reason))
+        var generation = peer.Generation;
+        var written = TransportAddPeer(clientId, peer, isOfferer, reason);
+        if (peer.Generation != generation || FindPeer(clientId) != peer) return false;
+        if (written)
         {
             peer.RelayCapable = RelayAvailable();
             if (_transport.RequiresNativeOperationAcknowledgements && !peer.NativePeerApplied)
@@ -1831,14 +1852,20 @@ internal sealed class PeerSessionManager
             return false;
 
         peer.LastTransportCommandAttemptMs = nowMs;
-        if (!TransportSetRemoteSdp(clientId, peer, pending.SdpType, pending.Sdp, reason))
+        if (_transport.RequiresNativeOperationAcknowledgements)
+            peer.NativeRemoteSdpRequestedAtMs = Math.Max(1, nowMs);
+        var generation = peer.Generation;
+        var written = TransportSetRemoteSdp(clientId, peer, pending.SdpType, pending.Sdp, reason);
+        if (peer.Generation != generation || peer.PendingTransportSdp != pending || FindPeer(clientId) != peer)
+            return false;
+        if (!written)
         {
+            peer.NativeRemoteSdpRequestedAtMs = 0;
             LogEvent("transport-retry", clientId, peer, $"command=set-remote-sdp reason={reason} retryMs={FailedTransportCommandRetryIntervalMs}");
             return false;
         }
         if (_transport.RequiresNativeOperationAcknowledgements)
         {
-            peer.NativeRemoteSdpRequestedAtMs = Math.Max(1, nowMs);
             peer.NativeAckTimeoutReported = false;
             peer.LastProgressMs = 0;
             return false;
@@ -1848,8 +1875,20 @@ internal sealed class PeerSessionManager
         return true;
     }
 
-    private static void ClearPendingTransportCommands(PeerEntry peer)
+    private static void ResetNegotiationWork(PeerEntry peer, long incomingOfferId = 0)
     {
+        peer.LocalSdpSent = false;
+        peer.PendingLocalSdp = null;
+        peer.NextLocalSdpRetryMs = 0;
+        peer.PendingLocalCandidates.Clear();
+        peer.LocalCandidates.Reset();
+        peer.RemoteCandidates.Reset();
+        if (incomingOfferId == 0)
+            peer.PendingRemoteCandidates.Clear();
+        else
+            for (var index = peer.PendingRemoteCandidates.Count - 1; index >= 0; index--)
+                if (peer.PendingRemoteCandidates[index].NegotiationId < incomingOfferId)
+                    peer.PendingRemoteCandidates.RemoveAt(index);
         peer.PendingTransportAdd = false;
         peer.PendingTransportAddOfferer = false;
         peer.PendingTransportSdp = null;
@@ -1901,9 +1940,7 @@ internal sealed class PeerSessionManager
             return;
         }
         var knownPeer = FindPeer(clientId);
-        if (version >= ScopedControlProtocolVersion
-            && remoteSessionId > 0
-            && knownPeer?.RetiredRemoteSessionIds.Contains(remoteSessionId) == true)
+        if (knownPeer?.RetiredRemoteSessionIds.Contains(remoteSessionId) == true)
         {
             LogReject(
                 "hello",
@@ -1913,61 +1950,41 @@ internal sealed class PeerSessionManager
                 $"receivedSession={remoteSessionId} currentRemoteSession={knownPeer.RemoteSessionId} protocol={version} minCompatible={minCompatible}");
             return;
         }
-        if (!IsCompatible(version, minCompatible))
+        var compatible = IsCompatible(version, minCompatible);
+        if (!compatible && knownPeer?.Incompatible == true) return;
+        var remoteSessionChanged = knownPeer is { RemoteSessionId: > 0 }
+                                   && knownPeer.RemoteSessionId != remoteSessionId;
+        if (remoteSessionChanged)
         {
-            var incompatiblePeer = knownPeer;
-            if (incompatiblePeer != null)
-                MarkPeerIncompatible(clientId, incompatiblePeer, version, minCompatible, remoteSessionId, nowMs);
+            if (!IsDeadlineDue(knownPeer!.NextSessionChangeMs, nowMs) || knownPeer.RebootstrapAckPending)
+                return;
+            knownPeer.NextSessionChangeMs = SaturatingAdd(nowMs, ReinitThrottleMs);
+            knownPeer.NextRenegotiationMs = 0;
+            RetireRemoteSession(knownPeer, knownPeer.RemoteSessionId);
+        }
+        if (!compatible)
+        {
+            if (knownPeer != null)
+            {
+                if (!remoteSessionChanged && knownPeer.HelloReceived)
+                    RetireRemoteSession(knownPeer, remoteSessionId);
+                MarkPeerIncompatible(clientId, knownPeer, version, minCompatible, remoteSessionId, nowMs);
+            }
             LogReject(
                 "hello",
                 clientId,
-                incompatiblePeer,
+                knownPeer,
                 "protocol-incompatible",
                 $"protocol={version} minCompatible={minCompatible} localProtocol={ProtocolVersion} localMinCompatible={MinCompatibleVersion}");
             return;
         }
-        if (version >= ScopedControlProtocolVersion && remoteSessionId <= 0)
-        {
-            // v4 starts with the legacy 8-byte discovery Hello so a v3 peer can still parse and
-            // answer it. A v4 peer responds with the scoped 16-byte form before negotiation starts.
-            var discoveryPeer = GetOrCreate(clientId);
-            discoveryPeer.Incompatible = false;
-            discoveryPeer.RemoteProtocolVersion = version;
-            discoveryPeer.UnansweredHelloCount = 0;
-            LogEvent(
-                "signal-accepted",
-                clientId,
-                discoveryPeer,
-                $"type=Hello protocol={version} minCompatible={minCompatible} session=discovery action=send-scoped-hello");
-            if (!discoveryPeer.ScopedHelloSent
-                || discoveryPeer.LastHelloSentMs == 0
-                || nowMs < discoveryPeer.LastHelloSentMs
-                || nowMs - discoveryPeer.LastHelloSentMs >= HelloResendIntervalMs)
-                SendHello(clientId, discoveryPeer, nowMs, force: true, reason: "scoped-session-discovery-response");
-            return;
-        }
 
         var peer = GetOrCreate(clientId);
-        if (version >= ScopedControlProtocolVersion
-            && peer.RetiredRemoteSessionIds.Contains(remoteSessionId))
-        {
-            LogReject(
-                "hello",
-                clientId,
-                peer,
-                "retired-session",
-                $"receivedSession={remoteSessionId} currentRemoteSession={peer.RemoteSessionId}");
-            return;
-        }
         var firstCompatibleHello = !peer.HelloReceived;
-        var previousRemoteSessionId = peer.RemoteSessionId;
-        var remoteSessionChanged = version >= ScopedControlProtocolVersion
-                                   && previousRemoteSessionId > 0
-                                   && previousRemoteSessionId != remoteSessionId;
-        if (remoteSessionChanged)
-            RetireRemoteSession(peer, previousRemoteSessionId);
+        if (peer.RebootstrapAckPending || (!firstCompatibleHello && !remoteSessionChanged
+            && !HasElapsed(peer.LastHelloSentMs, nowMs, FailedHelloAckRetryIntervalMs)))
+            return;
         peer.Incompatible = false;
-        peer.RemoteProtocolVersion = version;
         peer.RemoteSessionId = remoteSessionId;
         peer.UnansweredHelloCount = 0;
         peer.HelloReceived = true;
@@ -1993,11 +2010,6 @@ internal sealed class PeerSessionManager
         var generationBeforeAcknowledgement = peer.Generation;
         var negotiationBeforeAcknowledgement = peer.NegotiationId;
         var addedBeforeAcknowledgement = peer.Added;
-        var shouldRebootstrap = peer.RebootstrapAckPending
-                                || remoteSessionChanged
-                                || (version < ScopedControlProtocolVersion
-                                    && acknowledgementRefreshDue
-                                    && (peer.Added || peer.State is PeerState.Offering or PeerState.Connected or PeerState.Established));
         if (!acknowledgementAlreadySent || acknowledgementRefreshDue)
         {
             var reason = remoteSessionChanged
@@ -2006,7 +2018,7 @@ internal sealed class PeerSessionManager
                 : peer.HelloSent ? "first-remote-hello-ack" : "initial-hello-response";
             // Set this before the send because a synchronous/reentrant signaling transport can
             // deliver the reciprocal Hello back into this manager before SendHello returns.
-            peer.RebootstrapAckPending = shouldRebootstrap;
+            peer.RebootstrapAckPending = remoteSessionChanged;
             peer.RemoteHelloAcknowledged = true;
             peer.LastHelloAcknowledgementMs = nowMs;
             if (!SendHello(clientId, peer, nowMs, force: true, reason: reason))
@@ -2032,14 +2044,12 @@ internal sealed class PeerSessionManager
                                              && peer.Generation == generationBeforeAcknowledgement
                                              && peer.NegotiationId == negotiationBeforeAcknowledgement
                                              && peer.Added == addedBeforeAcknowledgement;
-        if (shouldRebootstrap && activeGenerationStillUnchanged)
+        if (remoteSessionChanged && activeGenerationStillUnchanged)
         {
             peer.RebootstrapAckPending = false;
             RebootstrapAfterDuplicateHello(clientId, peer, nowMs);
             return;
         }
-        if (!shouldRebootstrap)
-            peer.RebootstrapAckPending = false;
         TryStartSession(clientId, peer, nowMs);
     }
 
@@ -2051,27 +2061,21 @@ internal sealed class PeerSessionManager
         long remoteSessionId,
         long nowMs)
     {
-        if (version >= ScopedControlProtocolVersion && remoteSessionId > 0)
-        {
-            if (peer.RemoteSessionId > 0 && peer.RemoteSessionId != remoteSessionId)
-                RetireRemoteSession(peer, peer.RemoteSessionId);
-            peer.RemoteSessionId = remoteSessionId;
-        }
+        peer.RemoteSessionId = remoteSessionId;
         var wasActive = peer.Added
                         || peer.PendingTransportAdd
                         || peer.PendingTransportRemove
                         || peer.State is PeerState.Offering or PeerState.Answering or PeerState.Connected or PeerState.Established;
-        ClearPendingLocalSignals(peer);
-        ClearPendingTransportCommands(peer);
-        peer.PendingRemoteCandidates.Clear();
+        ResetNegotiationWork(peer);
+        peer.NegotiationId = 0;
+        peer.NegotiationShared = false;
+        ResetRecoveryState(peer);
         peer.Incompatible = true;
         peer.HelloReceived = false;
         peer.RemoteHelloAcknowledged = false;
         peer.RebootstrapAckPending = false;
-        peer.RemoteProtocolVersion = version;
         peer.UnansweredHelloCount = 0;
         peer.LastProgressMs = 0;
-        peer.RestartRequested = false;
         peer.AfterRemove = AfterRemoveAction.None;
         if (wasActive)
             peer.Generation = NextGeneration();
@@ -2100,9 +2104,9 @@ internal sealed class PeerSessionManager
     {
         var previousGeneration = peer.Generation;
         var previousNegotiationId = peer.NegotiationId;
-        ClearPendingLocalSignals(peer);
-        ClearPendingTransportCommands(peer);
-        peer.PendingRemoteCandidates.Clear();
+        ResetNegotiationWork(peer);
+        peer.NegotiationId = 0;
+        peer.NegotiationShared = false;
         peer.Generation = NextGeneration();
         peer.LastReinitMs = nowMs;
         peer.DegradedSinceMs = 0;
@@ -2145,11 +2149,6 @@ internal sealed class PeerSessionManager
         }
         else
         {
-            // A replacement process can restart its monotonic counter. Once its fresh Hello has
-            // been acknowledged, forget the predecessor's negotiation id so the first new Offer
-            // cannot be mistaken for a delayed/stale one.
-            peer.NegotiationId = 0;
-            peer.NegotiationShared = false;
             SetState(clientId, peer, PeerState.Answering, "replacement-manager-hello-wait-for-offer");
             peer.LastProgressMs = nowMs;
         }
@@ -2165,76 +2164,13 @@ internal sealed class PeerSessionManager
         out string sdpType,
         out string sdp)
     {
-        negotiationId = 0;
-        sdpType = string.Empty;
-        sdp = string.Empty;
-        if (peer.RemoteProtocolVersion >= ScopedControlProtocolVersion)
+        if (!SignalPayload.TryReadScopedSdp(payload, out var sessionId, out negotiationId, out sdpType, out sdp))
         {
-            if (!SignalPayload.TryReadScopedSdp(
-                    payload,
-                    out var sessionId,
-                    out negotiationId,
-                    out sdpType,
-                    out sdp))
-            {
-                LogReject(operation, clientId, peer, "payload-invalid", $"payloadBytes={payload.Length} scoped=true");
-                return false;
-            }
-            if (sessionId != peer.RemoteSessionId)
-            {
-                LogReject(
-                    operation,
-                    clientId,
-                    peer,
-                    "session-mismatch",
-                    $"receivedSession={sessionId} currentRemoteSession={peer.RemoteSessionId} negotiation={negotiationId}");
-                return false;
-            }
-            return true;
+            LogReject(operation, clientId, peer, "payload-invalid", $"payloadBytes={payload.Length}");
+            return false;
         }
-
-        if (SignalPayload.TryReadLegacySdp(payload, out negotiationId, out sdpType, out sdp))
-            return true;
-        LogReject(operation, clientId, peer, "payload-invalid", $"payloadBytes={payload.Length} scoped=false");
-        return false;
-    }
-
-    private bool TryReadRemoteCandidate(
-        int clientId,
-        PeerEntry peer,
-        byte[] payload,
-        out long negotiationId,
-        out string candidate)
-    {
-        negotiationId = 0;
-        candidate = string.Empty;
-        if (peer.RemoteProtocolVersion >= ScopedControlProtocolVersion)
-        {
-            if (!SignalPayload.TryReadScopedCandidate(
-                    payload,
-                    out var sessionId,
-                    out negotiationId,
-                    out candidate))
-            {
-                LogReject("candidate", clientId, peer, "payload-invalid", $"payloadBytes={payload.Length} scoped=true");
-                return false;
-            }
-            if (sessionId != peer.RemoteSessionId)
-            {
-                LogReject(
-                    "candidate",
-                    clientId,
-                    peer,
-                    "session-mismatch",
-                    $"receivedSession={sessionId} currentRemoteSession={peer.RemoteSessionId} negotiation={negotiationId}");
-                return false;
-            }
-            return true;
-        }
-
-        if (SignalPayload.TryReadLegacyCandidate(payload, out negotiationId, out candidate))
-            return true;
-        LogReject("candidate", clientId, peer, "payload-invalid", $"payloadBytes={payload.Length} scoped=false");
+        if (sessionId == peer.RemoteSessionId) return true;
+        LogReject(operation, clientId, peer, "session-mismatch", $"receivedSession={sessionId}");
         return false;
     }
 
@@ -2258,38 +2194,41 @@ internal sealed class PeerSessionManager
         }
         if (!TryReadRemoteSdp(clientId, peer, "offer", payload, out var negotiationId, out var sdpType, out var sdp))
             return;
-        if (negotiationId <= 0)
-        {
-            LogReject("offer", clientId, peer, "negotiation-invalid", $"negotiation={negotiationId} sdpType={LogSafe(sdpType)} sdpBytes={Utf8Length(sdp)}");
-            return;
-        }
-        if (!string.Equals(sdpType, "offer", StringComparison.OrdinalIgnoreCase))
+        if (sdpType != "offer")
         {
             LogReject("offer", clientId, peer, "sdp-type-mismatch", $"negotiation={negotiationId} sdpType={LogSafe(sdpType)} sdpBytes={Utf8Length(sdp)}");
             return;
         }
 
-        // The offerer's id is monotonically increasing for this process. A duplicate offer must
-        // not recreate the native peer, and a delayed offer from an older negotiation must never
-        // replace the current one.
+        if (peer.RebootstrapAckPending)
+        {
+            peer.RebootstrapAckPending = false;
+            RebootstrapAfterDuplicateHello(clientId, peer, nowMs);
+        }
         if (negotiationId <= peer.NegotiationId)
         {
             LogReject("offer", clientId, peer, "duplicate-or-stale-negotiation", $"receivedNegotiation={negotiationId}");
             return;
         }
 
-        ClearPendingLocalSignals(peer);
-        ClearPendingTransportCommands(peer);
+        if (peer.NegotiationId != 0 && !peer.RestartRequested && !peer.IceRestartRequestPending
+            && !TryBeginRemoteRenegotiation(peer, nowMs))
+            return;
+
+        if (peer.Added || peer.PendingTransportAdd)
+            peer.Generation = NextGeneration();
+        ResetNegotiationWork(peer, negotiationId);
         peer.AfterRemove = AfterRemoveAction.None;
         if (peer.Added)
         {
-            peer.Generation = NextGeneration();
             peer.Added = false;
             TryRemoveNativePeer(clientId, peer, nowMs, "newer-remote-offer");
         }
         peer.NegotiationId = negotiationId;
         peer.NegotiationShared = true;
         peer.RestartRequested = false;
+        peer.IceRestartInProgress = false;
+        peer.IceRestartRequestPending = false;
         SetState(clientId, peer, PeerState.Answering, "remote-offer-accepted");
         peer.LastProgressMs = nowMs;
         peer.PendingTransportSdp = new PendingRemoteSdp(negotiationId, sdpType, sdp);
@@ -2324,14 +2263,16 @@ internal sealed class PeerSessionManager
             LogReject("answer", clientId, peer, "hello-not-received", $"payloadBytes={payload.Length}");
             return;
         }
+        if (!peer.NegotiationShared || peer.PendingTransportSdp.HasValue || peer.NativeRemoteDescriptionApplied)
+            return;
         if (!TryReadRemoteSdp(clientId, peer, "answer", payload, out var negotiationId, out var sdpType, out var sdp))
             return;
-        if (!string.Equals(sdpType, "answer", StringComparison.OrdinalIgnoreCase))
+        if (sdpType != "answer")
         {
             LogReject("answer", clientId, peer, "sdp-type-mismatch", $"negotiation={negotiationId} sdpType={LogSafe(sdpType)} sdpBytes={Utf8Length(sdp)}");
             return;
         }
-        if (negotiationId <= 0 || negotiationId != peer.NegotiationId)
+        if (negotiationId != peer.NegotiationId)
         {
             LogReject("answer", clientId, peer, "negotiation-mismatch", $"receivedNegotiation={negotiationId}");
             return;
@@ -2375,15 +2316,11 @@ internal sealed class PeerSessionManager
             LogReject("candidate", clientId, peer, "hello-not-received", $"payloadBytes={payload.Length}");
             return;
         }
-        if (!TryReadRemoteCandidate(clientId, peer, payload, out var negotiationId, out var candidate))
+        if (!SignalPayload.TryReadScopedCandidate(payload, out var sessionId, out var negotiationId, out var candidate)
+            || sessionId != peer.RemoteSessionId)
         {
             CountRejectedCandidate(peer);
-            return;
-        }
-        if (negotiationId <= 0)
-        {
-            CountRejectedCandidate(peer);
-            LogReject("candidate", clientId, peer, "negotiation-invalid", $"receivedNegotiation={negotiationId} candidateBytes={Utf8Length(candidate)}");
+            LogReject("candidate", clientId, peer, "payload-or-session-invalid", $"payloadBytes={payload.Length}");
             return;
         }
         if (negotiationId != peer.NegotiationId)
@@ -2400,6 +2337,12 @@ internal sealed class PeerSessionManager
             LogReject("candidate", clientId, peer, "negotiation-mismatch", $"receivedNegotiation={negotiationId} candidateBytes={Utf8Length(candidate)}");
             return;
         }
+        if (!peer.NegotiationShared)
+        {
+            CountRejectedCandidate(peer);
+            return;
+        }
+        if (!peer.RemoteCandidates.CanAccept(candidate)) return;
         if (!peer.Added)
         {
             if (peer.PendingTransportAdd)
@@ -2411,19 +2354,16 @@ internal sealed class PeerSessionManager
             LogReject("candidate", clientId, peer, "native-peer-not-added", $"receivedNegotiation={negotiationId} candidateBytes={Utf8Length(candidate)}");
             return;
         }
-        if (!peer.NativePeerApplied
-            || !peer.NativeRemoteDescriptionApplied
-            || peer.PendingTransportSdp.HasValue)
+        if (!peer.NativePeerApplied || !peer.NativeRemoteDescriptionApplied
+            || peer.PendingTransportSdp.HasValue || !peer.RemoteCandidates.Ready(nowMs)
+            || peer.PendingRemoteCandidates.Any(pending => pending.NegotiationId == negotiationId))
         {
             QueuePendingCandidate(clientId, peer, negotiationId, candidate, nowMs);
             return;
         }
-        if (peer.PendingRemoteCandidates.Any(pending => pending.NegotiationId == negotiationId))
-        {
-            QueuePendingCandidate(clientId, peer, negotiationId, candidate, nowMs);
-            return;
-        }
-        if (!ForwardRemoteCandidate(clientId, peer, candidate, "live", nowMs))
+        var generation = peer.Generation;
+        if (!ForwardRemoteCandidate(clientId, peer, candidate, "live", nowMs)
+            && peer.NegotiationId == negotiationId && generation == peer.Generation && peer.Added && FindPeer(clientId) == peer)
             QueuePendingCandidate(clientId, peer, negotiationId, candidate, nowMs);
     }
 
@@ -2446,17 +2386,13 @@ internal sealed class PeerSessionManager
             return;
         }
 
-        if (peer.PendingRemoteCandidates.Count >= MaxPendingRemoteCandidates)
+        if (peer.PendingRemoteCandidates.Count >= MaxPendingRemoteCandidates
+            && (candidate.Length != 0 || peer.PendingRemoteCandidates.Count > MaxPendingRemoteCandidates))
         {
-            var evicted = peer.PendingRemoteCandidates[0];
-            peer.PendingRemoteCandidates.RemoveAt(0);
+            var future = peer.PendingRemoteCandidates.FindLastIndex(item => item.NegotiationId > peer.NegotiationId);
             CountRejectedCandidate(peer);
-            LogReject(
-                "candidate-buffer",
-                clientId,
-                peer,
-                "capacity-evicted-oldest",
-                $"evictedNegotiation={evicted.NegotiationId} capacity={MaxPendingRemoteCandidates}");
+            if (negotiationId != peer.NegotiationId || future < 0) return;
+            peer.PendingRemoteCandidates.RemoveAt(future);
         }
 
         peer.PendingRemoteCandidates.Add(new PendingRemoteCandidate(negotiationId, candidate, nowMs));
@@ -2497,12 +2433,11 @@ internal sealed class PeerSessionManager
                 continue;
             }
 
-            if (!peer.Added
-                || !peer.NativePeerApplied
-                || !peer.NativeRemoteDescriptionApplied
-                || peer.PendingTransportSdp.HasValue)
+            if (!peer.Added || !peer.NativePeerApplied || !peer.NativeRemoteDescriptionApplied
+                || peer.PendingTransportSdp.HasValue || !peer.RemoteCandidates.Ready(nowMs))
                 break;
-            if (!ForwardRemoteCandidate(clientId, peer, pending.Candidate, "buffered-after-offer", nowMs))
+            if (peer.RemoteCandidates.CanAccept(pending.Candidate)
+                && !ForwardRemoteCandidate(clientId, peer, pending.Candidate, "buffered-after-offer", nowMs))
                 break;
             peer.PendingRemoteCandidates.RemoveAt(index);
         }
@@ -2530,9 +2465,18 @@ internal sealed class PeerSessionManager
 
     private bool ForwardRemoteCandidate(int clientId, PeerEntry peer, string candidate, string source, long nowMs)
     {
-        peer.LastTransportCommandAttemptMs = nowMs;
-        if (!TransportAddIceCandidate(clientId, peer, candidate))
+        var generation = peer.Generation;
+        var negotiation = peer.NegotiationId;
+        peer.RemoteCandidates.Take(nowMs);
+        var written = TransportAddIceCandidate(clientId, peer, candidate);
+        if (peer.Generation != generation || peer.NegotiationId != negotiation || FindPeer(clientId) != peer)
             return false;
+        if (!written)
+        {
+            peer.RemoteCandidates.Defer(nowMs, FailedTransportCommandRetryIntervalMs);
+            return false;
+        }
+        peer.RemoteCandidates.Remember(candidate);
         peer.RemoteCandidatesForwarded++;
         _remoteCandidatesForwarded++;
         LogEvent(
@@ -2557,6 +2501,13 @@ internal sealed class PeerSessionManager
         DropPeer(clientId);
     }
 
+    private static bool TryBeginRemoteRenegotiation(PeerEntry peer, long nowMs)
+    {
+        if (!IsDeadlineDue(peer.NextRenegotiationMs, nowMs)) return false;
+        peer.NextRenegotiationMs = SaturatingAdd(nowMs, ReinitThrottleMs);
+        return true;
+    }
+
     private void HandleRestart(int clientId, byte[] payload, long nowMs)
     {
         var knownPeer = FindPeer(clientId);
@@ -2572,21 +2523,10 @@ internal sealed class PeerSessionManager
         }
         if (!TryValidateControlPayload(clientId, peer, SignalMsgType.Restart, payload, requireActiveNegotiation: true))
             return;
-        if (!peer.HelloReceived)
-        {
-            LogReject("restart", clientId, peer, "hello-not-received");
+        if (peer.State is not (PeerState.Connected or PeerState.Established)
+            || IsWithinInterval(peer.LastReinitMs, nowMs, ReinitThrottleMs)
+            || !TryBeginRemoteRenegotiation(peer, nowMs))
             return;
-        }
-        if (peer.State == PeerState.Offering)
-        {
-            LogReject("restart", clientId, peer, "already-offering");
-            return;
-        }
-        if (peer.LastReinitMs != 0 && nowMs - peer.LastReinitMs < ReinitThrottleMs)
-        {
-            LogReject("restart", clientId, peer, "reinit-throttled", $"nowMs={nowMs} lastReinitMs={peer.LastReinitMs}");
-            return;
-        }
         LogEvent("signal-accepted", clientId, peer, $"type=Restart nowMs={nowMs}");
         Reinitiate(clientId, peer, nowMs);
     }
@@ -2602,11 +2542,6 @@ internal sealed class PeerSessionManager
         if (!_peers.TryGetValue(clientId, out var peer))
         {
             LogReject("ice-restart-request", clientId, null, "peer-unknown");
-            return;
-        }
-        if (peer.RemoteProtocolVersion < IceRestartProtocolVersion)
-        {
-            LogReject("ice-restart-request", clientId, peer, "protocol-too-old");
             return;
         }
         if (!TryValidateControlPayload(
@@ -2625,11 +2560,9 @@ internal sealed class PeerSessionManager
                 !peer.HelloReceived ? "hello-not-received" : !peer.Added ? "native-peer-not-added" : "peer-not-established");
             return;
         }
-        if (peer.LastReinitMs != 0 && nowMs - peer.LastReinitMs < ReinitThrottleMs)
-        {
-            LogReject("ice-restart-request", clientId, peer, "restart-throttled", $"nowMs={nowMs} lastRestartMs={peer.LastReinitMs}");
+        if (IsWithinInterval(peer.LastReinitMs, nowMs, ReinitThrottleMs)
+            || !TryBeginRemoteRenegotiation(peer, nowMs))
             return;
-        }
 
         LogEvent("signal-accepted", clientId, peer, $"type=IceRestartRequest nowMs={nowMs}");
         RestartPeerPreferInPlace(clientId, peer, nowMs, "remote-ice-restart-request");
@@ -2648,15 +2581,7 @@ internal sealed class PeerSessionManager
             LogReject("ice-restart-offer", clientId, null, "peer-unknown", $"payloadBytes={payload.Length}");
             return;
         }
-        if (peer.RemoteProtocolVersion < IceRestartProtocolVersion || !peer.HelloReceived)
-        {
-            LogReject(
-                "ice-restart-offer",
-                clientId,
-                peer,
-                peer.RemoteProtocolVersion < IceRestartProtocolVersion ? "protocol-too-old" : "hello-not-received");
-            return;
-        }
+        if (!peer.HelloReceived) return;
         if (!TryReadRemoteSdp(
                 clientId,
                 peer,
@@ -2666,8 +2591,7 @@ internal sealed class PeerSessionManager
                 out var sdpType,
                 out var sdp))
             return;
-        if (negotiationId <= peer.NegotiationId
-            || !string.Equals(sdpType, "offer", StringComparison.OrdinalIgnoreCase))
+        if (negotiationId <= peer.NegotiationId || sdpType != "offer")
         {
             LogReject(
                 "ice-restart-offer",
@@ -2677,7 +2601,8 @@ internal sealed class PeerSessionManager
                 $"receivedNegotiation={negotiationId} sdpType={LogSafe(sdpType)}");
             return;
         }
-        if (!peer.Added || peer.PendingTransportRemove || peer.State != PeerState.Established)
+        if (!peer.Added || peer.PendingTransportRemove || peer.PendingTransportSdp.HasValue
+            || peer.State != PeerState.Established)
         {
             LogReject(
                 "ice-restart-offer",
@@ -2687,8 +2612,9 @@ internal sealed class PeerSessionManager
             return;
         }
 
-        ClearPendingLocalSignals(peer);
-        ClearPendingTransportCommands(peer);
+        if (!peer.IceRestartRequestPending && !TryBeginRemoteRenegotiation(peer, nowMs))
+            return;
+        ResetNegotiationWork(peer, negotiationId);
         var keptNativePeer = TransportRestartIce(
             clientId,
             peer,
@@ -2737,11 +2663,8 @@ internal sealed class PeerSessionManager
     }
 
     private byte[] ControlPayload(PeerEntry peer, SignalMsgType type)
-        => peer.RemoteProtocolVersion >= ScopedControlProtocolVersion
-            ? SignalPayload.Control(
-                _localSessionId,
-                type == SignalMsgType.Bye && !peer.NegotiationShared ? 0 : peer.NegotiationId)
-            : Array.Empty<byte>();
+        => SignalPayload.Control(_localSessionId,
+            type == SignalMsgType.Bye && !peer.NegotiationShared ? 0 : peer.NegotiationId);
 
     private bool TryValidateControlPayload(
         int clientId,
@@ -2750,19 +2673,6 @@ internal sealed class PeerSessionManager
         byte[] payload,
         bool requireActiveNegotiation)
     {
-        if (peer.RemoteProtocolVersion < ScopedControlProtocolVersion)
-        {
-            if (payload.Length == 0)
-                return true;
-            LogReject(
-                "control",
-                clientId,
-                peer,
-                "legacy-payload-invalid",
-                $"type={type} payloadBytes={payload.Length}");
-            return false;
-        }
-
         if (!SignalPayload.TryReadControl(payload, out var sessionId, out var negotiationId))
         {
             LogReject(
@@ -2790,7 +2700,7 @@ internal sealed class PeerSessionManager
         long negotiationId,
         bool requireActiveNegotiation)
     {
-        if (sessionId != peer.RemoteSessionId)
+        if (!peer.HelloReceived || sessionId != peer.RemoteSessionId)
         {
             LogReject(
                 "control",
@@ -2800,11 +2710,9 @@ internal sealed class PeerSessionManager
                 $"type={type} receivedSession={sessionId} currentRemoteSession={peer.RemoteSessionId}");
             return false;
         }
-        var negotiationMatches = requireActiveNegotiation
-            ? negotiationId > 0 && negotiationId == peer.NegotiationId
-            : peer.NegotiationShared
-                ? negotiationId > 0 && negotiationId == peer.NegotiationId
-                : negotiationId == 0;
+        var negotiationMatches = peer.NegotiationShared
+            ? negotiationId == peer.NegotiationId
+            : !requireActiveNegotiation && negotiationId == 0;
         if (!negotiationMatches)
         {
             LogReject(
@@ -2825,65 +2733,20 @@ internal sealed class PeerSessionManager
             LogReject("ice-mode", clientId, null, "peer-unknown", $"payloadBytes={payload.Length}");
             return;
         }
-        bool requestedRelay;
-        if (peer.RemoteProtocolVersion >= ScopedControlProtocolVersion)
-        {
-            if (!SignalPayload.TryReadIceMode(
-                    payload,
-                    out var sessionId,
-                    out var negotiationId,
-                    out requestedRelay))
-            {
-                LogReject("ice-mode", clientId, peer, "payload-invalid", $"payloadBytes={payload.Length}");
-                return;
-            }
-            if (!ValidateControlScope(
-                    clientId,
-                    peer,
-                    SignalMsgType.IceMode,
-                    sessionId,
-                    negotiationId,
-                    requireActiveNegotiation: false))
-                return;
-        }
-        else if (!SignalPayload.TryReadIceMode(payload, out requestedRelay))
-        {
-            LogReject("ice-mode", clientId, peer, "payload-invalid", $"payloadBytes={payload.Length}");
+        if (!SignalPayload.TryReadIceMode(payload, out var sessionId, out var negotiationId, out var requestedRelay)
+            || !ValidateControlScope(clientId, peer, SignalMsgType.IceMode, sessionId, negotiationId, requireActiveNegotiation: true)
+            || peer.State is not (PeerState.Connected or PeerState.Established)
+            || !TryBeginRemoteRenegotiation(peer, nowMs))
             return;
-        }
-        if (!peer.HelloReceived)
-        {
-            LogReject("ice-mode", clientId, peer, "hello-not-received", $"requestedRelay={Bool(requestedRelay)}");
-            return;
-        }
+
         if (requestedRelay && !RelayAvailable())
         {
-            // Protocol v3/v4 peers may still ask for relay-only mode. New clients keep the automatic
-            // mixed policy, fetch TURN credentials, and leave any healthy direct generation alive.
             peer.RelayRequested = true;
-            LogEvent("signal-accepted", clientId, peer, "type=IceMode legacy=true policy=mixed action=request-credentials");
-            _requestRelay(clientId);
+            EnsureRelayCredentialsRequested(clientId, peer, nowMs, "remote-ice-mode");
             return;
         }
-
         peer.RelayRequested = false;
-
-        LogEvent(
-            "signal-accepted",
-            clientId,
-            peer,
-            $"type=IceMode legacy=true requestedRelay={Bool(requestedRelay)} policy=mixed nowMs={nowMs}");
-        if (peer.State is not (PeerState.Connected or PeerState.Established))
-        {
-            LogReject("ice-mode", clientId, peer, "duplicate-during-negotiation", $"requestedRelay={Bool(requestedRelay)}");
-            return;
-        }
-        if (peer.LastReinitMs != 0 && nowMs - peer.LastReinitMs < ReinitThrottleMs)
-        {
-            LogReject("ice-mode", clientId, peer, "reinit-throttled", $"nowMs={nowMs} lastReinitMs={peer.LastReinitMs}");
-            return;
-        }
-        RestartPeerPreferInPlace(clientId, peer, nowMs, "legacy-ice-mode-request");
+        RestartPeerPreferInPlace(clientId, peer, nowMs, "remote-ice-mode");
     }
 
     private void TryStartSession(int clientId, PeerEntry peer, long nowMs)
@@ -2898,9 +2761,11 @@ internal sealed class PeerSessionManager
             LogReject("start-session", clientId, peer, "hello-not-received");
             return;
         }
+        if (!peer.RemoteHelloAcknowledged || peer.RebootstrapAckPending) return;
         if (peer.PendingTransportRemove)
         {
-            peer.AfterRemove = AfterRemoveAction.Rebootstrap;
+            if (peer.AfterRemove == AfterRemoveAction.None && !peer.PendingTransportAdd)
+                peer.AfterRemove = AfterRemoveAction.Rebootstrap;
             LogReject("start-session", clientId, peer, "native-peer-remove-pending");
             return;
         }
@@ -2951,26 +2816,19 @@ internal sealed class PeerSessionManager
 
         var previouslySent = peer.HelloSent;
         var awaitingResponse = !peer.HelloReceived;
-        var scopedHello = peer.RemoteProtocolVersion >= ScopedControlProtocolVersion;
-        var previouslySentScopedHello = peer.ScopedHelloSent;
         // Set before invoking the sender because tests and local transports can synchronously feed
         // the remote response back into this manager. Revert only a first-send failure.
         peer.HelloSent = true;
-        if (scopedHello) peer.ScopedHelloSent = true;
         peer.LastHelloSentMs = nowMs;
         if (peer.State == PeerState.Idle) SetState(clientId, peer, PeerState.Greeted, "send-initial-hello");
         var sent = SendSignal(
             clientId,
             peer,
             SignalMsgType.Hello,
-            scopedHello
-                ? SignalPayload.Hello(ProtocolVersion, MinCompatibleVersion, _localSessionId)
-                : SignalPayload.Hello(ProtocolVersion, MinCompatibleVersion),
+            SignalPayload.Hello(ProtocolVersion, MinCompatibleVersion, _localSessionId),
             reason);
         if (!sent && !previouslySent)
             peer.HelloSent = false;
-        if (!sent && scopedHello && !previouslySentScopedHello)
-            peer.ScopedHelloSent = false;
         if (sent && awaitingResponse && !peer.HelloReceived)
             peer.UnansweredHelloCount = Math.Min(peer.UnansweredHelloCount + 1, 30);
         return sent;
@@ -3334,7 +3192,8 @@ internal sealed class PeerSessionManager
 
     private bool TryGetCurrentPeer(int clientId, int generation, out PeerEntry peer)
     {
-        if (_peers.TryGetValue(clientId, out var found) && found.Generation == generation && !found.RebootstrapAckPending)
+        if (_peers.TryGetValue(clientId, out var found) && found.Generation == generation
+            && found.Added && !found.RebootstrapAckPending)
         {
             peer = found;
             return true;

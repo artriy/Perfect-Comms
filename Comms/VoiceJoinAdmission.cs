@@ -23,7 +23,7 @@ internal readonly record struct VoiceJoinAdmission(int ClientId, VoiceJoinMarker
     internal bool Installed => Marker == VoiceJoinMarker.Exact;
 
     internal bool Allowed(bool requirePerfectComms)
-        => Installed || (!requirePerfectComms && Marker == VoiceJoinMarker.Absent);
+        => Installed || (!requirePerfectComms && Marker is VoiceJoinMarker.Absent or VoiceJoinMarker.Foreign);
 
     internal static VoiceJoinAdmission ClassifyScene(ReadOnlySpan<byte> frame, string expectedVersion)
     {
@@ -34,11 +34,7 @@ internal readonly record struct VoiceJoinAdmission(int ClientId, VoiceJoinMarker
 
         frame = frame[sceneLength..];
         if (frame.IsEmpty) return new(clientId, VoiceJoinMarker.Absent);
-        for (int i = 0; i < Magic.Length; i++)
-        {
-            if (i == frame.Length) return new(clientId, VoiceJoinMarker.Malformed);
-            if (frame[i] != Magic[i]) return new(clientId, VoiceJoinMarker.Foreign);
-        }
+        if (!frame.StartsWith("PCV1"u8)) return new(clientId, VoiceJoinMarker.Foreign);
 
         frame = frame[Magic.Length..];
         if (!TryReadPacked(ref frame, out int versionLength) || versionLength is 0 or > MaxVersionBytes
@@ -61,8 +57,9 @@ internal readonly record struct VoiceJoinAdmission(int ClientId, VoiceJoinMarker
     internal static bool TryReadKickReason(ReadOnlySpan<byte> frame, out string? reason)
     {
         reason = null;
-        if (frame.IsEmpty || frame.Length > MaxFrameBytes || frame[0] != KickReasonFlag) return false;
-        frame = frame[1..];
+        if (frame.Length > MaxFrameBytes || frame.IsEmpty || frame[0] != KickReasonFlag ||
+            !frame[1..].StartsWith("PCV1"u8)) return false;
+        frame = frame[(1 + Magic.Length)..];
         if (!TryReadPacked(ref frame, out int length) || length != frame.Length || !IsText(frame, multiline: true))
             return false;
         reason = Encoding.UTF8.GetString(frame);

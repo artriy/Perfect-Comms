@@ -8,6 +8,7 @@ internal static class VoiceMembership
 {
     private static VoiceRoster _roster = new();
     private static readonly HashSet<int> Present = new();
+    private static readonly HashSet<int> ObservedGuests = new();
     private static int _gameId;
     private static int _localId = -1;
     private static int _hostId = -1;
@@ -16,15 +17,53 @@ internal static class VoiceMembership
     private static long _authoritySince;
     private static long _nextPoll;
     internal static bool MediaEnabled { get; private set; } = true;
-    internal static bool RequirePerfectComms => VoiceJoinGuard.ReactorPresent || _roster.Required;
+    internal static bool RequirePerfectComms => VoiceJoinGuard.AllClientsRequired || _roster.Required;
+    internal static bool HasManagedRoster => _roster.HostId >= 0;
     private static bool HasRoster => _hostId >= 0 && _roster.HostId == _hostId;
     internal static bool Ready => _unmanaged || (MediaEnabled && _roster.Active(_localId));
     internal static bool Unmanaged => _unmanaged;
     internal static bool NeedsRequest => !HasRoster || !_roster.Active(_localId);
-    internal static bool CanRequest => _hostId >= 0 && _hostId != _localId;
+    internal static bool CanRequest => _roster.CanRequestFrom(VoiceJoinGuard.Mode, _hostId, _localId,
+        ObservedGuests.Contains(_hostId));
     internal static VoiceRoster Roster => _roster;
     internal static bool CanExchangeVoice(int id) => MediaEnabled &&
-        (_gameId == 0 || _unmanaged || (_roster.Active(_localId) && _roster.Active(id)));
+        (_gameId == 0 || (_unmanaged ? ObservedGuests.Contains(id) : _roster.Active(_localId) && _roster.Active(id)));
+
+    internal static bool IsCurrent(int gameId, int localId) => gameId != 0 && gameId == _gameId && localId == _localId;
+
+    internal static bool CanSend(VoiceRpcKind kind, int target) => kind switch
+    {
+        VoiceRpcKind.SettingsRequest => CanRequest && target == _hostId,
+        VoiceRpcKind.SettingsSnapshot => _localId == _hostId && _roster.Includes(target),
+        VoiceRpcKind.Radio or VoiceRpcKind.Signal => CanExchangeVoice(target),
+        _ => false
+    };
+
+    internal static bool CanReceive(VoiceRpcKind kind, int sender, ReadOnlySpan<byte> chunk) => kind switch
+    {
+        VoiceRpcKind.SettingsRequest => _roster.CanConfirm(sender) || VoiceJoinGuard.AllClientsRequired,
+        VoiceRpcKind.SettingsSnapshot => true,
+        VoiceRpcKind.Radio => CanExchangeVoice(sender),
+        VoiceRpcKind.Signal => CanExchangeVoice(sender) ||
+            (VoiceJoinGuard.Mode == VoiceNetworkMode.Standalone && !HasManagedRoster &&
+             sender != _hostId && chunk.Length == 19 && chunk[0] == (byte)SignalMsgType.Hello),
+        _ => false
+    };
+
+    internal static void ObserveHello(int sender, byte[] frame)
+    {
+        if (AmongUsRpcSignaling.TryParse(frame, out var type, out var body) && type == SignalMsgType.Hello &&
+            SignalPayload.TryReadHello(body, out int version, out int minimum, out _) &&
+            VoiceProtocol.IsCompatible(version, minimum)) ObservedGuests.Add(sender);
+    }
+
+    internal static void PlayerLeft(int id)
+    {
+        ObservedGuests.Remove(id);
+        VoiceRpc.Forget(id);
+        _roster.RemoveDeparted(id);
+        AmongUsRpcSignaling.RemoveDeferredHello(id, "player-left");
+    }
 
     internal static void BeginSession()
     {
@@ -43,6 +82,8 @@ internal static class VoiceMembership
         _localId = _hostId = -1;
         _roster = new VoiceRoster();
         Present.Clear();
+        ObservedGuests.Clear();
+        VoiceRpc.Reset();
         _wasGuest = _unmanaged = false;
         MediaEnabled = true;
         _nextPoll = 0;
@@ -52,6 +93,12 @@ internal static class VoiceMembership
     {
         if (_gameId == 0 || clientId == _localId) return;
         if (_hostId != _localId) Tick();
+        if (_hostId != _localId)
+        {
+            if (installed) ObservedGuests.Add(clientId);
+            else ObservedGuests.Remove(clientId);
+            return;
+        }
         _roster.Admit(clientId, installed);
         _nextPoll = 0;
     }
@@ -71,7 +118,10 @@ internal static class VoiceMembership
             _nextPoll = 0;
             if (client.AmHost)
             {
-                _roster.Promote(_localId, VoiceJoinGuard.ReactorPresent, _wasGuest);
+                _roster.Promote(_localId, VoiceJoinGuard.AllClientsRequired, _wasGuest);
+                foreach (int id in ObservedGuests)
+                    if (client.FindClientById(id) != null) _roster.Admit(id, true);
+                ObservedGuests.Clear();
                 _wasGuest = false;
                 MediaEnabled = true;
             }
@@ -81,7 +131,7 @@ internal static class VoiceMembership
         {
             if (!HasRoster && MediaEnabled && !_unmanaged && now - _authoritySince >= 10_000)
             {
-                _unmanaged = _roster.HostId < 0 && !VoiceJoinGuard.ReactorPresent && !VoiceRoomSettingsState.RemoteSnapshot.HasValue;
+                _unmanaged = _roster.CanUseLocalRules(VoiceJoinGuard.Mode, VoiceRoomSettingsState.RemoteSnapshot.HasValue);
                 MediaEnabled = _unmanaged;
                 if (!MediaEnabled) VoiceChatHudState.ShowToastThreadSafe("Voice paused: waiting for a Perfect Comms host.");
             }
@@ -94,7 +144,7 @@ internal static class VoiceMembership
         {
             if (remote == null || remote.Id < 0) continue;
             Present.Add(remote.Id);
-            if (VoiceJoinGuard.ReactorPresent) _roster.Admit(remote.Id, true);
+            if (VoiceJoinGuard.AllClientsRequired) _roster.Admit(remote.Id, true);
         }
         _roster.ReconcileClients(Present, client.GameState == InnerNetClient.GameStates.Joined && LobbyBehaviour.Instance != null);
     }
@@ -105,18 +155,19 @@ internal static class VoiceMembership
         if (_gameId == 0 || client == null || !client.AmHost || client.GameId != _gameId ||
             id < 0 || id == _localId || client.FindClientById(id) == null) return false;
         if (_hostId != _localId) Tick();
-        if (VoiceJoinGuard.ReactorPresent) _roster.Admit(id, true);
+        if (VoiceJoinGuard.AllClientsRequired) _roster.Admit(id, true);
         return _roster.Confirm(id);
     }
 
-    internal static bool ReceiveRoster(byte[] bytes, int hostId)
+    internal static bool ReceiveRoster(ReadOnlySpan<byte> bytes, int hostId)
     {
         var client = AmongUsClient.Instance;
         if (_gameId == 0 || client == null || client.GameId != _gameId || client.ClientId != _localId ||
             hostId < 0 || hostId == _localId || VoiceHostAuthority.ResolveLiveHostClientId() != hostId ||
-            !VoiceRoster.TryDecode(bytes, _gameId, hostId, _localId, VoiceJoinGuard.ReactorPresent, out var next) ||
-            (_roster.HostId == hostId && next.Revision < _roster.Revision)) return false;
+            !VoiceRoster.TryDecode(bytes, _gameId, hostId, _localId, VoiceJoinGuard.AllClientsRequired, out var next) ||
+            !next.CanReplace(_roster)) return false;
         _roster = next;
+        ObservedGuests.Clear();
         _hostId = hostId;
         _wasGuest = true;
         _unmanaged = false;
@@ -153,8 +204,10 @@ internal static class VoiceMembership
     {
         get
         {
-            if (VoiceJoinGuard.ReactorPresent) return "Required by Reactor. This setting is locked.";
             if (!VoiceJoinGuard.Healthy) return "Unavailable: the game join hooks did not load.";
+            if (VoiceJoinGuard.Mode == VoiceNetworkMode.Disabled) return "Voice networking is unavailable in this lobby.";
+            if (VoiceJoinGuard.Mode == VoiceNetworkMode.Registered) return "Official voice lobbies require Perfect Comms.";
+            if (VoiceJoinGuard.ReactorPresent) return "Required by Reactor. This setting is locked.";
             if (HostedLobby == null) return "Only the host can change this in the lobby.";
             int unknown = UnconfirmedCount();
             if (unknown < 0 || (unknown > 0 && RequirePerfectComms)) return "Waiting for players to finish joining.";
@@ -165,6 +218,6 @@ internal static class VoiceMembership
     }
 
     internal static bool TrySetRequired(bool required)
-        => VoiceJoinGuard.Healthy && HostedLobby != null &&
-            _roster.SetRequired(required, VoiceJoinGuard.ReactorPresent, UnconfirmedCount());
+        => VoiceJoinGuard.Healthy && HostedLobby != null && VoiceJoinGuard.Mode == VoiceNetworkMode.Standalone &&
+            _roster.SetRequired(required, false, UnconfirmedCount());
 }

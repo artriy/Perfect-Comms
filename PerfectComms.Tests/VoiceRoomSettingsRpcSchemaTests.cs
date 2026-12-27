@@ -48,7 +48,6 @@ public sealed class VoiceRoomSettingsRpcSchemaTests
         var payload = VoiceRoomSettingsRpc.EncodeSnapshotPayload(source, options);
 
         Assert.True(VoiceRoomSettingsRpc.TryDecodeSnapshotPayload(
-            VoiceRoomSettingsRpc.SnapshotKind,
             payload,
             out var decoded,
             out var decodedOptions,
@@ -82,7 +81,7 @@ public sealed class VoiceRoomSettingsRpcSchemaTests
             source, Array.Empty<VoiceRoomSettingsRpc.SyncedModOptionValue>());
 
         Assert.True(VoiceRoomSettingsRpc.TryDecodeSnapshotPayload(
-            VoiceRoomSettingsRpc.SnapshotKind, payload, out var decoded, out _, out var reason), reason);
+            payload, out var decoded, out _, out var reason), reason);
         Assert.Equal(parentEnabled, decoded.ImpostorsTalkAcrossDeath);
         Assert.Equal(meetingEnabled, decoded.ImpostorsTalkAcrossDeathInMeetings);
         Assert.Equal(meetingEnabled,
@@ -110,7 +109,7 @@ public sealed class VoiceRoomSettingsRpcSchemaTests
             source, Array.Empty<VoiceRoomSettingsRpc.SyncedModOptionValue>());
 
         Assert.True(VoiceRoomSettingsRpc.TryDecodeSnapshotPayload(
-            VoiceRoomSettingsRpc.SnapshotKind, payload, out var decoded, out _, out var reason), reason);
+            payload, out var decoded, out _, out var reason), reason);
         Assert.Equal(source.Clamp(), decoded);
         Assert.Equal(ghostListening, decoded.GhostsHearLivingDuringTasks);
         Assert.Equal(ghostListening,
@@ -191,21 +190,30 @@ public sealed class VoiceRoomSettingsRpcSchemaTests
     }
 
     [Fact]
-    public void LegacyKindOneIsRejectedWithoutInterpretingItsAmbiguousPayload()
+    public void LastMalformedOptionDiscardsSettingsAndAllPrecedingOptions()
     {
-        var payload = VoiceRoomSettingsRpc.EncodeSnapshotPayload(
-            VoiceRoomSettingsSnapshot.Defaults,
-            Array.Empty<VoiceRoomSettingsRpc.SyncedModOptionValue>());
+        var payload = VoiceRoomSettingsRpc.EncodeSnapshotPayload(VoiceRoomSettingsSnapshot.Defaults,
+        [
+            new(101, true, 7),
+            new(202, false, 1),
+        ]);
+        payload[^5] = 2;
+        AssertRejected(payload, "invalid-mod-option-kind");
+        payload[^5] = 0;
+        payload[^4] = 2;
+        AssertRejected(payload, "invalid-mod-option-boolean");
+    }
 
-        Assert.False(VoiceRoomSettingsRpc.TryDecodeSnapshotPayload(
-            VoiceRoomSettingsRpc.LegacySnapshotKind,
-            payload,
-            out var decoded,
-            out var options,
-            out var reason));
-        Assert.Equal("legacy-unversioned", reason);
-        Assert.Equal(default, decoded);
-        Assert.Empty(options);
+    [Theory]
+    [InlineData(3 + 4, 0, "invalid-setting")]
+    [InlineData(3 + 8, 255, "invalid-setting")]
+    [InlineData(3 + 12, -1, "invalid-setting")]
+    [InlineData(3 + 36, 0x7F800000, "non-finite-number")]
+    public void InvalidNumericSettingsFailClosed(int offset, int bits, string reason)
+    {
+        var payload = VoiceRoomSettingsRpc.EncodeSnapshotPayload(VoiceRoomSettingsSnapshot.Defaults, []);
+        BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(offset), bits);
+        AssertRejected(payload, reason);
     }
 
     [Fact]
@@ -220,7 +228,7 @@ public sealed class VoiceRoomSettingsRpcSchemaTests
         AssertRejected(unsupported, "unsupported-schema");
 
         var invalidBoolean = (byte[])payload.Clone();
-        invalidBoolean[3 + 16] = 2; // first boolean after four 32-bit fixed fields
+        invalidBoolean[3 + 16] = 2;
         AssertRejected(invalidBoolean, "invalid-boolean");
 
         var trailing = new byte[payload.Length + 1];
@@ -243,7 +251,6 @@ public sealed class VoiceRoomSettingsRpcSchemaTests
         BinaryPrimitives.WriteUInt16LittleEndian(truncated.AsSpan(1), checked((ushort)(truncated.Length - 3)));
 
         Assert.False(VoiceRoomSettingsRpc.TryDecodeSnapshotPayload(
-            VoiceRoomSettingsRpc.SnapshotKind,
             truncated,
             out var decoded,
             out var decodedOptions,
@@ -258,14 +265,13 @@ public sealed class VoiceRoomSettingsRpcSchemaTests
     {
         var tooMany = new List<VoiceRoomSettingsRpc.SyncedModOptionValue>();
         for (int i = 0; i < 257; i++)
-            tooMany.Add(new VoiceRoomSettingsRpc.SyncedModOptionValue(i, false, i));
+            tooMany.Add(new VoiceRoomSettingsRpc.SyncedModOptionValue(i, true, i));
 
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             VoiceRoomSettingsRpc.EncodeSnapshotPayload(VoiceRoomSettingsSnapshot.Defaults, tooMany));
 
         var oversized = new byte[VoiceRoomSettingsRpc.MaxSnapshotPayloadBytes + 1];
         Assert.False(VoiceRoomSettingsRpc.TryDecodeSnapshotPayload(
-            VoiceRoomSettingsRpc.SnapshotKind,
             oversized,
             out _,
             out var decodedOptions,
@@ -277,7 +283,6 @@ public sealed class VoiceRoomSettingsRpcSchemaTests
     private static void AssertRejected(byte[] payload, string expectedReason)
     {
         Assert.False(VoiceRoomSettingsRpc.TryDecodeSnapshotPayload(
-            VoiceRoomSettingsRpc.SnapshotKind,
             payload,
             out var decoded,
             out var options,

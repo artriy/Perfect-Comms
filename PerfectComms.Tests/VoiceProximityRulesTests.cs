@@ -21,14 +21,18 @@ public sealed class VoiceProximityRulesTests : IDisposable
     }
 
     [Fact]
-    public void ClientsWithoutGhostListeningAudiencePolicyAreRejected()
+    public void VoiceRequiresAnOverlappingScopedProtocolRange()
     {
-        Assert.True(VoiceProtocol.IsCompatible(8, 8));
+        Assert.True(VoiceProtocol.IsCompatible(9, 9));
         Assert.True(VoiceProtocol.IsCompatible(9, 8));
-        Assert.True(VoiceProtocol.IsCompatible(8, 7));
+        Assert.True(VoiceProtocol.IsCompatible(10, 9));
+        Assert.False(VoiceProtocol.IsCompatible(9, 0));
+        Assert.False(VoiceProtocol.IsCompatible(9, 10));
+        Assert.False(VoiceProtocol.IsCompatible(10, 10));
+        Assert.False(VoiceProtocol.IsCompatible(8, 8));
+        Assert.False(VoiceProtocol.IsCompatible(8, 7));
         Assert.False(VoiceProtocol.IsCompatible(7, 7));
         Assert.False(VoiceProtocol.IsCompatible(7, 8));
-        Assert.False(VoiceProtocol.IsCompatible(9, 9));
         Assert.False(VoiceProtocol.IsCompatible(6, 6));
         Assert.False(VoiceProtocol.IsCompatible(5, 5));
         Assert.False(VoiceProtocol.IsCompatible(3, 3));

@@ -47,7 +47,8 @@ internal static class VoiceLobbyRegistryPublisher
     {
         request = new VoiceLobbyPublishRequest();
         var client = AmongUsClient.Instance;
-        if (client == null || !client.AmConnected || !client.AmHost || client.GameId == 0)
+        if (client == null || !client.AmConnected || !client.AmHost || client.GameId == 0 ||
+            !VoiceJoinGuard.CanStartVoiceForCurrentSession(client.GameId, out _) || !VoiceMembership.Ready)
             return false;
         if (!TryResolveState(client, out var state)) return false;
 

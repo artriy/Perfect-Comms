@@ -249,7 +249,7 @@ public sealed class PerfectCommsConfigStoreTests
             var payload = VoiceRoomSettingsRpc.EncodeSnapshotPayload(
                 snapshot, Array.Empty<VoiceRoomSettingsRpc.SyncedModOptionValue>());
             Assert.True(VoiceRoomSettingsRpc.TryDecodeSnapshotPayload(
-                VoiceRoomSettingsRpc.SnapshotKind, payload, out var decoded, out _, out var reason), reason);
+                payload, out var decoded, out _, out var reason), reason);
             Assert.False(decoded.ImpostorsTalkAcrossDeathInMeetings);
 
             store.Dispose();

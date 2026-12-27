@@ -14,12 +14,62 @@ internal sealed class VoiceRoster
     private readonly Dictionary<int, bool> _seats = new();
     private HashSet<int>? _handoffCandidates;
     private HashSet<int>? _admissionsDuringHandoff;
+    private byte[]? _partialSnapshot;
+    private readonly HashSet<int> _delivered = new();
     internal Dictionary<int, bool>.KeyCollection Installed => _seats.Keys;
     internal int Revision { get; private set; }
     internal bool Required { get; private set; } = true;
     internal int HostId { get; private set; } = -1;
     internal bool Includes(int id) => _seats.ContainsKey(id);
     internal bool Active(int id) => _seats.TryGetValue(id, out bool confirmed) && confirmed;
+    internal bool CanConfirm(int id) => Includes(id) || _handoffCandidates?.Contains(id) == true;
+    internal bool HasPending => _seats.ContainsValue(false);
+
+    internal bool CanRequestFrom(VoiceNetworkMode mode, int host, int local, bool observed) =>
+        host >= 0 && local >= 0 && host != local && mode switch
+        {
+            VoiceNetworkMode.Reactor => true,
+            VoiceNetworkMode.Registered => Active(host),
+            VoiceNetworkMode.Standalone => Active(host) || observed,
+            _ => false
+        };
+
+    internal bool CanUseLocalRules(VoiceNetworkMode mode, bool hadHostSettings) =>
+        mode == VoiceNetworkMode.Standalone && HostId < 0 && !hadHostSettings;
+
+    internal bool DeliverSnapshot(byte[] payload, bool pendingOnly, Func<int, byte[], bool> send)
+    {
+        if (_partialSnapshot != null && !payload.AsSpan().SequenceEqual(_partialSnapshot))
+            _delivered.Clear();
+
+        bool complete = true;
+        foreach (int id in Installed)
+        {
+            if (id == HostId || (pendingOnly && Active(id)) || _delivered.Contains(id)) continue;
+            if (send(id, payload)) _delivered.Add(id);
+            else complete = false;
+        }
+        _partialSnapshot = complete ? null : payload;
+        if (complete) _delivered.Clear();
+        return complete;
+    }
+
+    internal void RemoveDeparted(int id)
+    {
+        _handoffCandidates?.Remove(id);
+        _admissionsDuringHandoff?.Remove(id);
+        if (_seats.Remove(id)) Revision++;
+    }
+
+    internal bool CanReplace(VoiceRoster previous)
+    {
+        if (HostId != previous.HostId || Revision > previous.Revision) return true;
+        if (Revision < previous.Revision || Required != previous.Required || _seats.Count != previous._seats.Count)
+            return false;
+        foreach (var (id, active) in _seats)
+            if (!previous._seats.TryGetValue(id, out bool prior) || active != prior) return false;
+        return true;
+    }
 
     internal void Promote(int id, bool reactor, bool wasGuest)
     {

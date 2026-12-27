@@ -22,8 +22,11 @@ Opus packets may carry up to 100 ms of encrypted speech redundancy so an authori
 short network loss. This history is transient, and the encoder is reset at microphone stop/start and before
 a newly authorized peer is added so that peer cannot recover speech from before its authorization boundary.
 
-Voice connects automatically in online lobbies. Muting your microphone or deafening yourself
-does not disconnect you from other players.
+Voice connects automatically in supported lobbies. Muting your microphone or deafening yourself
+does not disconnect you from other players. Standalone joins on supported custom servers include
+your Perfect Comms version. The optional **Official voice lobbies** setting uses a shared mod
+identifier for hosting and searching on official servers. This identifier is the same for all
+Perfect Comms users. It does not identify a player or authenticate lobby membership.
 
 On Android, Push to Talk can keep the microphone open after the first press so the next press starts
 faster. Between presses, input is discarded locally, not sent. Deafening, leaving the lobby, or putting

@@ -6,7 +6,7 @@ description: "Version matching, supported game builds, platform differences, TOU
 
 ## Matching the host version {#everyone-needs-the-hosts-exact-version}
 
-By default every player needs the host's **exact Perfect Comms version**. Without Reactor the host can turn off [Require Perfect Comms](/host#lobby-tab) to admit people who don't have the mod. Installed copies still need to match.
+Everyone using voice needs the host's **exact Perfect Comms version**. On a supported custom server without Reactor, the host can turn off [Require Perfect Comms](/host#lobby-tab) to admit people without the mod. Standalone admission works as follows:
 
 - Different version: removed with **Perfect Comms version mismatch.** (lobby's version and theirs), then **Update Perfect Comms to join this lobby.**
 - No Perfect Comms: rejected in required lobbies. In optional lobbies you can play and use game chat, but can't hear or transmit voice.
@@ -15,7 +15,7 @@ With Reactor installed, Perfect Comms registers as required on all clients and R
 
 Desktop and Android players can share a voice lobby. On Android, use the official release in the [Starlight app](/install#android-on-starlight), not a separate DLL.
 
-Check the release notes for compatibility changes. v4.1.12 introduced voice protocol 8 and host-settings format 5.
+Perfect Comms 4.3.0 uses voice protocol 9. Versions that use protocol 8, including 4.2.0, cannot connect to it.
 
 ### Checking your version
 
@@ -23,13 +23,22 @@ Check the release notes for compatibility changes. v4.1.12 introduced voice prot
 - The version-mismatch message names both versions.
 - The [latest release](https://github.com/artriy/Perfect-Comms/releases/latest) page shows the newest version; the main-menu update card appears when one exists ([Updating](/install#updating)).
 
+## Voice servers
+
+- **Custom servers without Reactor:** Perfect Comms recognizes `au-eu.duikbo.at`, `au-as.duikbo.at`, `www.aumods.org`, and `www.aumods.us`. For a private server, ask the operator whether it supports Perfect Comms. Set [CustomVoiceMatchmaker](/privacy#config-file-settings) to the exact hostname on each client. A region's display name does not enable voice.
+- **TOU-Mira and other Reactor modpacks:** use a server that negotiates Reactor's server handshake. Perfect Comms uses its own registered Reactor channel. It does not switch to standalone packets if that handshake is missing.
+- **Official servers:** voice is off by default. To try a mod-only lobby, everyone must first enable **Voice settings > Advanced > Official voice lobbies** without Reactor. The host must create a new lobby. The option changes official hosting and search, not an existing game. Guests wait for the host's matching roster. Mixed lobbies are not supported in this mode.
+- **Other mods:** Perfect Comms does not replace another mod's official registration. If it detects a conflicting RPC or join hook, it leaves voice off rather than trying other IDs. You can still use game chat.
+
+The official option uses [Innersloth's all-client registration](https://github.com/Innersloth-LLC/AmongUsModdingInformation#built-in-registration-helpers-among-us-180). Live official-server behavior is unverified. Registration is not a guarantee of server acceptance or exemption from server rules.
+
 ## Voice lobbies and "Wrong version"
 
 In **Voice lobbies**, **Wrong version** means the advertised Perfect Comms release or voice protocol differs from yours. Update to the host's version even when the mod is optional.
 
 ## Lobbies whose host does not run Perfect Comms
 
-There is no version check. Players with Perfect Comms still connect voice, but with no host settings, each waits about 10 seconds and then uses their own saved [Host voice settings](/host), so rules can differ per player. For consistent rules, have the host install Perfect Comms.
+On a supported standalone custom server, players who identify each other as compatible can use voice after about 10 seconds. Each uses their own saved [Host voice settings](/host), so rules can differ. If a Perfect Comms host leaves an existing managed lobby, voice pauses instead of switching to local rules when the new host supplies no roster.
 
 Voice does not start in Freeplay or in games hosted on this computer (`localhost` or a loopback address).
 
@@ -87,7 +96,7 @@ These are two examples of mods that add role-specific voice rules through the [P
 
 ### Endless Host Roles (EHR)
 
-[Endless Host Roles v8.1.2](https://github.com/Gurge44/EndlessHostRoles/releases/tag/v8.1.2) includes experimental Perfect Comms integration for IL2CPP builds, not Mono. Without Reactor, the host can allow players without Perfect Comms. EHR applies its rules through local role information on clients running EHR. Don't assume clients without EHR have the same role-specific voice restrictions.
+[Endless Host Roles v8.1.2](https://github.com/Gurge44/EndlessHostRoles/releases/tag/v8.1.2) includes experimental Perfect Comms integration for IL2CPP builds, not Mono. Use a supported custom server. Perfect Comms leaves EHR's official registration alone. EHR applies its rules through local role information on clients running EHR. Don't assume clients without EHR have the same role-specific voice restrictions.
 
 **Role mutes**
 
@@ -103,7 +112,7 @@ These are two examples of mods that add role-specific voice rules through the [P
 
 **Team Radio**
 
-- **Lovers:** EHR adds a **Lovers** channel with an **L** badge outside the lobby while both partners are alive. In v8.1.2, [EHR assigns different channel keys to the two partners](https://github.com/Gurge44/EndlessHostRoles/blob/v8.1.2/Modules/ModCompatibility/PerfectCommsVoiceIntegration.cs). The badge can appear even though the partners cannot hear each other on that channel.
+- **Lovers:** EHR adds a **Lovers** channel with an **L** badge outside the lobby while both partners are alive. Perfect Comms matches the [partner IDs reported by EHR v8.1.2](https://github.com/Gurge44/EndlessHostRoles/blob/v8.1.2/Modules/ModCompatibility/PerfectCommsVoiceIntegration.cs) only when each player names the other.
 
 ## Connection status messages
 

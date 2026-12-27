@@ -47,7 +47,8 @@ internal static class VoiceSnapshotBuilder
                 local,
                 apiPhase,
                 isLocal: true,
-                isDead: localVoiceDead);
+                isDead: localVoiceDead,
+                playerId: localPlayerId);
             if (localExternal.ListenerActive)
             {
                 localControlledVictimPos = localExternal.ListenerOrigin;
@@ -74,7 +75,8 @@ internal static class VoiceSnapshotBuilder
             bool dataDead = data?.IsDead == true;
             bool roleOnlyDead = !dataDead && data?.Role?.IsDead == true;
             bool baseDead = dataDead || roleOnlyDead;
-            bool playerIsLocal = player.PlayerId == localPlayerId;
+            byte playerId = player.PlayerId;
+            bool playerIsLocal = playerId == localPlayerId;
             VoicePlayerTraits traits = playerIsLocal
                 ? localTraits
                 : VoiceModRegistry.ResolvePlayerTraits(
@@ -92,7 +94,9 @@ internal static class VoiceSnapshotBuilder
                     apiPhase,
                     isLocal: false,
                     isDead: voiceDead,
-                    localIsDead: localVoiceDead);
+                    localIsDead: localVoiceDead,
+                    playerId: playerId,
+                    localPlayer: local);
             external = external with
             {
                 Pair = VoiceModRegistry.ResolvePair(
@@ -103,7 +107,7 @@ internal static class VoiceSnapshotBuilder
                     voiceDead),
             };
             players.Add(new VoicePlayerSnapshot(
-                PlayerId: player.PlayerId,
+                PlayerId: playerId,
                 ClientId: clientId,
                 PlayerName: name,
                 Position: (Vector2)player.transform.position,

@@ -6,6 +6,12 @@ using Xunit;
 
 public sealed class PeerSessionManagerMeshTests
 {
+    private static string AudioSdp(string name)
+        => $"v=0\r\no=- 123 1 IN IP4 127.0.0.1\r\ns={name}\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n";
+
+    private static string Candidate(int id)
+        => $"candidate:{id} 1 udp 2122260223 192.0.2.1 5000 typ host";
+
     private sealed class MeshTransport : IVoiceTransport
     {
         public bool RequiresNativeOperationAcknowledgements => false;
@@ -63,25 +69,26 @@ public sealed class PeerSessionManagerMeshTests
         public readonly List<(int Target, SignalMsgType Type, byte[] Payload)> Sent = new();
         public Action<int, SignalMsgType, byte[]>? Forward;
         public Func<int, SignalMsgType, byte[], bool>? ShouldDeliver;
+        public Func<int, SignalMsgType, bool>? TrySend;
 
         public bool Send(int targetClientId, SignalMsgType type, byte[] payload)
         {
             Sent.Add((targetClientId, type, payload));
+            if (TrySend?.Invoke(targetClientId, type) == false) return false;
             if (ShouldDeliver?.Invoke(targetClientId, type, payload) != false)
                 Forward?.Invoke(targetClientId, type, payload);
             return true;
         }
     }
 
-    [Fact]
-    public void TenClientMeshRoutesEveryNegotiationAndSurvivesOneClientRejoin()
+    [Theory]
+    [InlineData(10)]
+    [InlineData(15)]
+    public void FullMeshRoutesEveryNegotiationAndSurvivesOneClientRejoin(int clientCount)
     {
-        const int clientCount = 10;
         const int leavingClientId = 5;
         var mesh = new Mesh(clientCount);
 
-        // Mirror a full roster notification on every client. Signaling is delivered synchronously
-        // through the same payloads that the Among Us RPC sender frames for the network.
         mesh.NotifyFullRoster();
         for (var first = 1; first <= clientCount; first++)
         for (var second = first + 1; second <= clientCount; second++)
@@ -136,6 +143,53 @@ public sealed class PeerSessionManagerMeshTests
 
         AssertOldGenerationsAreFenced(mesh, oldGenerations);
         AssertStableLinks(mesh, stableGenerations);
+    }
+
+    [Fact]
+    public void CongestedCandidateRetriesShareCapacityAcrossFourteenEstablishedPeers()
+    {
+        var mesh = new Mesh(15);
+        mesh.NotifyFullRoster();
+        var peers = mesh.ClientIds.Skip(1).ToArray();
+        foreach (var peer in peers)
+            mesh.CompletePair(1, peer, "initial");
+
+        var remaining = 0;
+        mesh.Senders[1].TrySend = (_, type) => type != SignalMsgType.Candidate || remaining-- > 0;
+        var burst = Enumerable.Range(101, 6).Select(Candidate).ToArray();
+        mesh.NowMs = 1500;
+        foreach (var peer in peers)
+        {
+            var generation = mesh.Transports[1].LatestGeneration(peer);
+            foreach (var candidate in burst)
+            {
+                mesh.Managers[1].OnLocalCandidate(peer, generation, candidate, mesh.NowMs);
+                mesh.Managers[1].OnLocalCandidate(peer, generation, candidate, mesh.NowMs);
+            }
+        }
+        foreach (var peer in peers) Assert.Equal(2, mesh.Transports[peer].Candidates.Count);
+
+        for (var tick = 0; tick < peers.Length; tick++)
+        {
+            remaining = 1;
+            mesh.NowMs += 500;
+            mesh.Managers[1].Tick(mesh.NowMs);
+        }
+        foreach (var peer in peers)
+            Assert.Equal(new[] { burst[0] }, mesh.Transports[peer].Candidates.Skip(2).Select(item => item.Candidate));
+
+        mesh.Senders[1].TrySend = null;
+        for (var tick = 0; tick < 3; tick++)
+        {
+            mesh.NowMs += 500;
+            mesh.Managers[1].Tick(mesh.NowMs);
+        }
+        foreach (var peer in peers)
+        {
+            Assert.Equal(burst, mesh.Transports[peer].Candidates.Skip(2).Select(item => item.Candidate));
+            Assert.Equal(PeerState.Established, StateOf(mesh.Managers[1], peer));
+            Assert.Empty(mesh.Transports[peer].Removed);
+        }
     }
 
     [Fact]
@@ -194,6 +248,7 @@ public sealed class PeerSessionManagerMeshTests
         public Dictionary<int, MeshSender> Senders { get; } = new();
         public long NowMs { get; set; } = 1000;
         private readonly HashSet<(int Source, int Target)> _partitionedEdges = new();
+        private readonly Dictionary<int, VoiceSignalLink> _links = new();
 
         public void InstallClient(int clientId)
         {
@@ -203,8 +258,10 @@ public sealed class PeerSessionManagerMeshTests
             Transports[clientId] = transport;
             Senders[clientId] = sender;
             Managers[clientId] = manager;
+            foreach (var other in _links.Values) other.Forget(clientId);
+            var link = _links[clientId] = new VoiceSignalLink(clientId);
             sender.Forward = (target, type, payload) =>
-                Managers[target].OnSignal(clientId, type, payload, NowMs);
+                Managers[target].OnSignal(clientId, type, link.Send(_links[target], type, payload, NowMs), NowMs);
             sender.ShouldDeliver = (target, _, _) => !_partitionedEdges.Contains((clientId, target));
         }
 
@@ -241,14 +298,14 @@ public sealed class PeerSessionManagerMeshTests
                 answererId,
                 offererGeneration,
                 "offer",
-                $"{epoch}_OFFER_{offererId}_TO_{answererId}",
+                AudioSdp($"{epoch}_OFFER_{offererId}_TO_{answererId}"),
                 NowMs);
 
             var answererGeneration = answererTransport.LatestGeneration(offererId);
             offerer.OnLocalCandidate(
                 answererId,
                 offererGeneration,
-                $"{epoch}_CANDIDATE_{offererId}_TO_{answererId}",
+                Candidate(offererId),
                 NowMs);
             offerer.OnLocalCandidate(answererId, offererGeneration, string.Empty, NowMs);
 
@@ -256,12 +313,12 @@ public sealed class PeerSessionManagerMeshTests
                 offererId,
                 answererGeneration,
                 "answer",
-                $"{epoch}_ANSWER_{answererId}_TO_{offererId}",
+                AudioSdp($"{epoch}_ANSWER_{answererId}_TO_{offererId}"),
                 NowMs);
             answerer.OnLocalCandidate(
                 offererId,
                 answererGeneration,
-                $"{epoch}_CANDIDATE_{answererId}_TO_{offererId}",
+                Candidate(answererId),
                 NowMs);
             answerer.OnLocalCandidate(offererId, answererGeneration, string.Empty, NowMs);
 
@@ -279,13 +336,13 @@ public sealed class PeerSessionManagerMeshTests
 
     private static void AssertInitialMesh(Mesh mesh, int clientCount)
     {
-        // Ten clients form 45 links and therefore 90 independently fenced native peer objects.
-        Assert.Equal(90, mesh.Transports.Values.Sum(transport => transport.Added.Count));
-        Assert.Equal(45, mesh.Senders.Values.Sum(sender =>
+        int links = clientCount * (clientCount - 1) / 2;
+        Assert.Equal(links * 2, mesh.Transports.Values.Sum(transport => transport.Added.Count));
+        Assert.Equal(links, mesh.Senders.Values.Sum(sender =>
             sender.Sent.Count(message => message.Type == SignalMsgType.Offer)));
-        Assert.Equal(45, mesh.Senders.Values.Sum(sender =>
+        Assert.Equal(links, mesh.Senders.Values.Sum(sender =>
             sender.Sent.Count(message => message.Type == SignalMsgType.Answer)));
-        Assert.Equal(180, mesh.Senders.Values.Sum(sender =>
+        Assert.Equal(links * 4, mesh.Senders.Values.Sum(sender =>
             sender.Sent.Count(message => message.Type == SignalMsgType.Candidate)));
 
         foreach (var localClientId in mesh.ClientIds)
@@ -339,8 +396,6 @@ public sealed class PeerSessionManagerMeshTests
         Mesh mesh,
         IReadOnlyDictionary<(int Local, int Remote), int> oldGenerations)
     {
-        // Delayed callbacks from every old native generation must be inert on both sides of all
-        // nine rebuilt links. They may not signal, restart, remove, or demote the fresh sessions.
         foreach (var pair in oldGenerations)
         {
             var manager = mesh.Managers[pair.Key.Local];
@@ -357,12 +412,12 @@ public sealed class PeerSessionManagerMeshTests
                 pair.Key.Remote,
                 pair.Value,
                 "offer",
-                "STALE_OFFER",
+                AudioSdp("stale"),
                 mesh.NowMs);
             manager.OnLocalCandidate(
                 pair.Key.Remote,
                 pair.Value,
-                "STALE_CANDIDATE",
+                Candidate(100),
                 mesh.NowMs);
             manager.OnPeerConnected(pair.Key.Remote, pair.Value);
             manager.OnPeerConnectionLost(pair.Key.Remote, pair.Value, mesh.NowMs);

@@ -4,6 +4,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using PerfectComms.Starlight.Media;
+#if MERGED_STARLIGHT
+using VoiceChatPlugin.VoiceChat;
+#endif
 
 namespace PerfectComms.Starlight.InteropProbe;
 
@@ -377,6 +380,10 @@ internal sealed class InteropSession
     private readonly string _peerId;
     private readonly byte[] _peer;
     private readonly object _signalGate = new();
+#if MERGED_STARLIGHT
+    private readonly VoiceSignalLink _mobile = new(1);
+    private readonly VoiceSignalLink _desktop = new(2);
+#endif
     private readonly List<string> _managedCandidates = [];
     private readonly List<string> _nativeCandidates = [];
     private readonly TaskCompletionSource<bool> _managedConnected = NewSignal();
@@ -459,6 +466,10 @@ internal sealed class InteropSession
         {
             throw new ProbeFailureException("media-sustained");
         }
+#if MERGED_STARLIGHT
+        if (Environment.GetEnvironmentVariable("PERFECTCOMMS_INTEROP_DIAGNOSTICS") == "1")
+            Console.WriteLine($"signaling.max-packet managedOfferer={_managedOfferer} mobile={_mobile.LargestPacket} desktop={_desktop.LargestPacket}");
+#endif
     }
 
     private async Task ProbePrivateMediaAsync()
@@ -595,6 +606,29 @@ internal sealed class InteropSession
             throw new ProbeFailureException(failure);
     }
 
+#if MERGED_STARLIGHT
+    private string TransferSignal(VoiceSignalLink from, VoiceSignalLink to, string? type, string value)
+    {
+        if (type == null)
+        {
+            if (!SignalPayload.CanSendCandidate(value)) throw new ProbeFailureException("ice-format");
+            var message = from.Send(to, SignalMsgType.Candidate,
+                SignalPayload.Candidate(1, _generation, value), Environment.TickCount64);
+            if (!SignalPayload.TryReadScopedCandidate(message, out var session, out var epoch, out var candidate)
+                || session != 1 || epoch != _generation || candidate != value)
+                throw new ProbeFailureException("ice-roundtrip");
+            return candidate;
+        }
+        if (!SignalPayload.CanSendSdp(type, value)) throw new ProbeFailureException("sdp-format");
+        var payload = from.Send(to, type == "offer" ? SignalMsgType.Offer : SignalMsgType.Answer,
+            SignalPayload.Sdp(1, _generation, type, value), Environment.TickCount64);
+        if (!SignalPayload.TryReadScopedSdp(payload, out long id, out long negotiation, out var name, out var sdp)
+            || id != 1 || negotiation != _generation || name != type || sdp != value)
+            throw new ProbeFailureException("sdp-roundtrip");
+        return sdp;
+    }
+#endif
+
     private void OnManagedSdp(string peerId, int generation, string type, string sdp)
     {
         if (!IsExpectedPeer(peerId, generation))
@@ -605,6 +639,9 @@ internal sealed class InteropSession
             try
             {
                 string expected = _managedOfferer ? "offer" : "answer";
+#if MERGED_STARLIGHT
+                sdp = TransferSignal(_mobile, _desktop, type, sdp);
+#endif
                 if (_managedSdpForwarded ||
                     !string.Equals(type, expected, StringComparison.Ordinal) ||
                     !TryEncodeBounded(type, 16, out byte[] typeBytes) ||
@@ -664,6 +701,9 @@ internal sealed class InteropSession
     {
         try
         {
+#if MERGED_STARLIGHT
+            candidate = TransferSignal(_mobile, _desktop, null, candidate);
+#endif
             if (!TryEncodeBounded(candidate, MaximumCandidateBytes, out byte[] candidateBytes))
             {
                 Fail("managed-candidate");
@@ -812,6 +852,9 @@ internal sealed class InteropSession
                 return;
             }
             string? sdp = sdpElement.GetString();
+#if MERGED_STARLIGHT
+            if (sdp != null) sdp = TransferSignal(_desktop, _mobile, expected, sdp);
+#endif
             if (sdp is null || Encoding.UTF8.GetByteCount(sdp) > MaximumControlBytes ||
                 !_managed.SetRemoteSdp(_peerId, _generation, expected, sdp))
             {
@@ -843,6 +886,9 @@ internal sealed class InteropSession
                 return;
             }
             string? candidate = candidateElement.GetString();
+#if MERGED_STARLIGHT
+            if (candidate != null) candidate = TransferSignal(_desktop, _mobile, null, candidate);
+#endif
             if (candidate is null || Encoding.UTF8.GetByteCount(candidate) > MaximumCandidateBytes)
             {
                 Fail("native-candidate");

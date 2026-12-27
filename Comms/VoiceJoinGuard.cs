@@ -13,14 +13,17 @@ internal static class VoiceJoinGuard
     private const byte SubmessageTag = byte.MaxValue;
 
     private static Il2CppStateMachineWrapper<InnerNetClient, string>? _sendScene;
-    private static Il2CppStateMachineWrapper<InnerNetClient, MessageReader>? _receiveData;
+    private static int _channelGeneration = -1;
+    private static long _waitingSince;
+    internal static VoiceNetworkMode Mode { get; private set; }
+    internal static bool AllClientsRequired => Mode is VoiceNetworkMode.Registered or VoiceNetworkMode.Reactor;
 
     internal static bool ReactorPresent { get; private set; }
     internal static bool Healthy { get; private set; }
 
     private static string? _pendingKickReason;
 
-    private static bool _loggedActive;
+    private static long _pendingKickTime;
 
     private static bool _patchHealthEvaluated;
     private static string _patchHealthReason = "not-evaluated";
@@ -29,16 +32,17 @@ internal static class VoiceJoinGuard
 
     private static void Dbg(string msg) => VoiceChatPluginMain.Logger.LogMessage("[JoinGuard] " + msg);
 
-    // Kept for VCManager's existing call sites; nothing to reset in the new model.
     public static void Reset()
     {
-        _loggedActive = false;
+        Mode = VoiceNetworkMode.Disabled;
+        _channelGeneration = -1;
+        _waitingSince = 0;
+        VoiceOfficialRegistration.Reset();
         _pendingKickReason = null;
         _nextPatchWarningUtc = DateTime.MinValue;
         _nextGenerationWarningUtc = DateTime.MinValue;
     }
 
-    // Kept for VCManager's per-frame call; the new model is event-driven via patches.
     public static void Tick()
     {
         if (_patchHealthEvaluated && !Healthy)
@@ -46,46 +50,34 @@ internal static class VoiceJoinGuard
             WarnCriticalPatchFailure();
             return;
         }
-        if (_loggedActive) return;
-        if (AmongUsClient.Instance == null) return;
-        try
+        if (Mode == VoiceNetworkMode.Registered && _waitingSince != 0 && !VoiceMembership.HasManagedRoster &&
+            Environment.TickCount64 - _waitingSince >= 10_000)
         {
-            var client = AmongUsClient.Instance;
-            if (client.GameState == InnerNetClient.GameStates.Joined
-                && client.GameId != 0
-                && !VoiceRoomLifetimeGate.IsConfirmedJoinedGame(client.GameId))
-            {
-                WarnUnconfirmedGeneration();
-                return;
-            }
+            _waitingSince = 0;
+            VoiceChatHudState.ShowToastThreadSafe("Voice off: no matching Perfect Comms host confirmed this lobby.");
         }
-        catch { }
-        _loggedActive = true;
-        if (ReactorPresent) return;
-        Dbg($"active ver={VoiceChatPluginMain.Version} (scene-change gate)");
     }
 
-    internal static void Initialize(Harmony harmony, bool reactorPresent)
+    internal static void Initialize(Harmony harmony, bool reactorPresent, bool reactorRegistered)
     {
         ReactorPresent = reactorPresent;
         _sendScene = reactorPresent ? null : TryInstallStandalonePrefix<string>(
             harmony, nameof(InnerNetClient.CoSendSceneChange), "sceneName", typeof(CoSendSceneChangePatch));
-        _receiveData = reactorPresent ? null : TryInstallStandalonePrefix<MessageReader>(
-            harmony, nameof(InnerNetClient.HandleGameDataInner), "reader", typeof(HandleGameDataInnerPatch));
         bool disconnect = HasOurPatch(AccessTools.Method(typeof(InnerNetClient), nameof(InnerNetClient.DisconnectInternal)),
             typeof(DisconnectInternalPatch), prefix: true);
         bool joined = HasOurPatch(AccessTools.Method(typeof(AmongUsClient), nameof(AmongUsClient.OnGameJoined)),
             typeof(OnGameJoinedPatch), prefix: false);
-        var handleRpc = AccessTools.Method(typeof(PlayerControl), nameof(PlayerControl.HandleRpc));
-        bool signaling = HasOurPatch(handleRpc,
-            typeof(AmongUsRpcSignaling).GetNestedType("PlayerControlHandleRpcPatch", BindingFlags.NonPublic), prefix: false);
-        bool settings = HasOurPatch(handleRpc,
-            typeof(VoiceRoomSettingsRpc).GetNestedType("PlayerControlHandleRpcPatch", BindingFlags.NonPublic), prefix: false);
+        bool receive = reactorPresent ? reactorRegistered :
+            HasOurPatch(AccessTools.Method(typeof(PlayerControl), nameof(PlayerControl.HandleRpc)),
+                typeof(VoiceRpc.StandalonePatch), prefix: false);
+        bool validate = HasOurPatch(AccessTools.Method(typeof(InnerNetClient), nameof(InnerNetClient.HandleGameDataInner)),
+            typeof(HandleGameDataInnerPatch), prefix: true);
+        bool left = HasOurPatch(AccessTools.Method(typeof(AmongUsClient), nameof(AmongUsClient.OnPlayerLeft)),
+            typeof(PlayerLeftPatch), prefix: false);
 
-        Healthy = AreCriticalHooksRegistered(
-            joined, disconnect, signaling && settings, _sendScene != null, _receiveData != null, reactorPresent);
+        Healthy = AreCriticalHooksRegistered(joined && left, disconnect, receive, _sendScene != null, validate, reactorPresent);
         _patchHealthEvaluated = true;
-        _patchHealthReason = $"join={joined} disconnect={disconnect} signaling={signaling} settings={settings} inject={_sendScene != null} validate={_receiveData != null} reactor={reactorPresent}";
+        _patchHealthReason = $"join={joined} leave={left} disconnect={disconnect} receive={receive} inject={_sendScene != null} validate={validate} reactor={reactorPresent}";
 
         VoiceDiagnostics.Log(
             "voice.patch-health",
@@ -127,6 +119,40 @@ internal static class VoiceJoinGuard
            && receivePatch
            && (reactorHandlesVersionGate || (versionInjectPatch && versionValidatePatch));
 
+    internal static bool HasChannel(int gameId) => Healthy && Mode != VoiceNetworkMode.Disabled &&
+        _channelGeneration == VoiceRoomLifetimeGate.CurrentSessionGeneration &&
+        VoiceRoomLifetimeGate.IsConfirmedJoinedGame(gameId) &&
+        (Mode != VoiceNetworkMode.Reactor || VoiceReactorRpc.ServerSupported);
+
+    private static void BeginChannel(AmongUsClient client)
+    {
+        int generation = VoiceRoomLifetimeGate.CurrentSessionGeneration;
+        if (_channelGeneration == generation) return;
+        _channelGeneration = generation;
+        Mode = VoiceNetworkMode.Disabled;
+        _pendingKickReason = null;
+        _waitingSince = 0;
+        bool registered = VoiceOfficialRegistration.ConsumeCreation();
+        if (!Healthy || client.NetworkMode != NetworkModes.OnlineGame ||
+            !VoiceRoomLifetimeGate.IsConfirmedJoinedGame(client.GameId) ||
+            VoiceChatRoom.IsLocalVoiceEndpoint(client.networkAddress)) return;
+
+        var region = VoiceNetworkPolicy.CurrentRegion();
+        var policy = VoiceNetworkPolicy.Choose(region, ReactorPresent, VoiceReactorRpc.ServerSupported,
+            ReactorPresent || VoiceNetworkPolicy.StandaloneChannelAvailable(_sendScene?.MoveNext, region == VoiceRegion.Official),
+            VoiceSettings.Instance?.OfficialVoiceLobbies.Value == true,
+            !string.IsNullOrEmpty(CurrentModRegistration.ModRegistrationGuidString), client.AmHost, registered);
+        Mode = policy.Mode;
+        VoiceDiagnostics.Log("voice.channel", $"mode={Mode} region={region} registeredCreation={registered} reason={policy.Reason}");
+        if (Mode == VoiceNetworkMode.Disabled)
+        {
+            VoiceChatHudState.ShowToastThreadSafe(policy.Reason);
+            return;
+        }
+        if (Mode == VoiceNetworkMode.Registered && !client.AmHost) _waitingSince = Environment.TickCount64;
+        VoiceMembership.BeginSession();
+    }
+
     internal static bool CanStartVoiceForCurrentSession(int gameId, out string reason)
     {
         if (!_patchHealthEvaluated)
@@ -147,11 +173,21 @@ internal static class VoiceJoinGuard
             return false;
         }
 
+        if (!HasChannel(gameId))
+        {
+            reason = "unsupported-voice-channel";
+            return false;
+        }
+        if (Mode == VoiceNetworkMode.Registered && !VoiceMembership.HasManagedRoster)
+        {
+            reason = "awaiting-registered-host";
+            return false;
+        }
         reason = string.Empty;
         return true;
     }
 
-    private static bool HasOurPatch(MethodBase? target, Type? patchType, bool prefix)
+    internal static bool HasOurPatch(MethodBase? target, Type? patchType, bool prefix)
     {
         if (target == null || patchType == null) return false;
         var info = Harmony.GetPatchInfo(target);
@@ -194,8 +230,6 @@ internal static class VoiceJoinGuard
         $"This lobby requires Perfect Comms {VoiceChatPluginMain.Version}.\n\n" +
         "Install or enable Perfect Comms to join this lobby.";
 
-    // Host -> target client: tag-255 GameDataTo carrying the kick reason. Same shape
-    // Reactor uses in KickWithReason; the host emitting this does not disconnect it.
     private static void SendKickReason(InnerNetClient inc, int targetClientId, string reason)
     {
         try
@@ -208,10 +242,11 @@ internal static class VoiceJoinGuard
                 writer.WritePacked(targetClientId);
                 writer.StartMessage(SubmessageTag);
                 writer.Write(VoiceJoinAdmission.KickReasonFlag);
+                foreach (char symbol in VoiceJoinAdmission.Magic) writer.Write((byte)symbol);
                 writer.Write(reason);
                 writer.EndMessage();
                 writer.EndMessage();
-                inc.SendOrDisconnect(writer);
+                if (writer.Length <= VoiceRpc.MaxWireBytes) inc.SendOrDisconnect(writer);
             }
             finally { writer.Recycle(); }
         }
@@ -224,18 +259,19 @@ internal static class VoiceJoinGuard
         public static bool Prefix(Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase __instance, ref bool __result)
         {
             var wrapper = _sendScene;
-            if (!Healthy || wrapper == null) return true;
+            if (Mode != VoiceNetworkMode.Standalone || wrapper == null) return true;
             bool committed = false;
             try
             {
                 if (!wrapper.IsInitial(__instance)) return true;
                 var inc = wrapper.Instance(__instance);
-                if (inc.AmHost || inc.connection?.State != ConnectionState.Connected || inc.ClientId < 0)
+                if (inc.AmHost || !HasChannel(inc.GameId) || inc.connection?.State != ConnectionState.Connected || inc.ClientId < 0)
                     return true;
 
                 var clientData = inc.FindClientById(inc.ClientId);
                 if (clientData == null) return true;
                 var sceneName = wrapper.Parameter(__instance);
+                if (string.IsNullOrWhiteSpace(sceneName) || sceneName.Length > 240) return true;
                 var writer = MessageWriter.Get(SendOption.Reliable);
                 try
                 {
@@ -248,6 +284,7 @@ internal static class VoiceJoinGuard
                     writer.Write(VoiceChatPluginMain.Version);
                     writer.EndMessage();
                     writer.EndMessage();
+                    if (writer.Length > VoiceRpc.MaxWireBytes) return true;
 
                     wrapper.Complete(__instance);
                     __result = false;
@@ -267,77 +304,69 @@ internal static class VoiceJoinGuard
         }
     }
 
-    // ---- Host side: validate the injected version at scene-change, before spawn ----
+    [HarmonyPatch(typeof(InnerNetClient), nameof(InnerNetClient.HandleGameDataInner))]
     private static class HandleGameDataInnerPatch
     {
-        public static bool Prefix(Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase __instance, ref bool __result)
+        public static void Prefix(InnerNetClient __instance, MessageReader __0)
         {
-            var wrapper = _receiveData;
-            if (!Healthy || wrapper == null) return true;
-            MessageReader? reader = null;
-            bool hostScene = false;
+            if (Mode != VoiceNetworkMode.Standalone) return;
             try
             {
-                if (!wrapper.IsInitial(__instance)) return true;
-                reader = wrapper.Parameter(__instance);
-                if (reader == null || reader.Tag is not (SceneChangeFlag or SubmessageTag)) return true;
+                if (__0 == null || __0.Tag is not (SceneChangeFlag or SubmessageTag) ||
+                    !HasChannel(__instance.GameId)) return;
+                int length = __0.Length;
+                int offset = __0.Offset;
+                var buffer = __0.Buffer;
+                if (buffer == null || !VoiceRpc.ValidReaderRange(offset, length, __0.Position, buffer.Length,
+                    VoiceJoinAdmission.MaxFrameBytes)) return;
+                Span<byte> frame = stackalloc byte[length];
+                for (int i = 0; i < length; i++) frame[i] = buffer[offset + i];
 
-                var inc = wrapper.Instance(__instance);
-                hostScene = reader.Tag == SceneChangeFlag;
-                if (hostScene != inc.AmHost || ShouldPassToGame(inc, reader, hostScene)) return true;
+                if (__0.Tag == SubmessageTag)
+                {
+                    if (!__instance.AmHost && VoiceJoinAdmission.TryReadKickReason(frame, out var reason))
+                    {
+                        _pendingKickReason = reason;
+                        _pendingKickTime = Environment.TickCount64;
+                    }
+                    return;
+                }
+
+                var admission = VoiceJoinAdmission.ClassifyScene(frame, VoiceChatPluginMain.Version);
+                int id = admission.ClientId;
+                if (id < 0 || id == __instance.ClientId || __instance.GameState != InnerNetClient.GameStates.Joined)
+                    return;
+                var remote = __instance.FindClientById(id);
+                if (remote == null || remote.InScene || remote.Character != null || VoiceMembership.Roster.Includes(id))
+                    return;
+                if (!__instance.AmHost || admission.Allowed(VoiceMembership.RequirePerfectComms))
+                {
+                    VoiceMembership.RecordAdmission(id, admission.Installed);
+                    return;
+                }
+                string rejection = admission.Marker switch
+                {
+                    VoiceJoinMarker.Absent or VoiceJoinMarker.Foreign => MissingMessage(),
+                    VoiceJoinMarker.Mismatch => MismatchMessage(admission.ClientVersion!),
+                    _ => $"Unsupported Perfect Comms handshake. Update to {VoiceChatPluginMain.Version} to join."
+                };
+                Dbg($"reject id={id} marker={admission.Marker} ours={VoiceChatPluginMain.Version}");
+                SendKickReason(__instance, id, rejection);
+                __instance.KickPlayer(id, false);
             }
             catch (Exception ex)
             {
-                Dbg("HandleGameDataInner validation failed: " + ex.Message);
-                if (!hostScene) return true;
+                VoiceDiagnostics.DebugWarning($"[VC] Could not read voice admission: {ex.GetType().Name}");
             }
-
-            __result = false;
-            try { wrapper.Complete(__instance); }
-            catch (Exception ex) { Dbg("Could not finish rejected message: " + ex.Message); }
-            try { reader!.Recycle(); }
-            catch (Exception ex) { Dbg("Could not recycle intercepted message: " + ex.Message); }
-            return false;
         }
+    }
 
-        private static bool ShouldPassToGame(InnerNetClient inc, MessageReader reader, bool hostScene)
+    [HarmonyPatch(typeof(AmongUsClient), nameof(AmongUsClient.OnPlayerLeft))]
+    private static class PlayerLeftPatch
+    {
+        public static void Postfix(ClientData __0)
         {
-            int length = reader.BytesRemaining;
-            if (reader.Position != 0 || length is <= 0 or > VoiceJoinAdmission.MaxFrameBytes)
-                return !hostScene;
-
-            var buffer = reader.Buffer;
-            int offset = reader.Offset;
-            if (!hostScene && buffer[offset] != VoiceJoinAdmission.KickReasonFlag) return true;
-            Span<byte> frame = stackalloc byte[length];
-            for (int i = 0; i < length; i++) frame[i] = buffer[offset + i];
-
-            if (!hostScene)
-            {
-                if (!VoiceJoinAdmission.TryReadKickReason(frame, out var reason)) return true;
-                _pendingKickReason = reason;
-                return false;
-            }
-
-            var admission = VoiceJoinAdmission.ClassifyScene(frame, VoiceChatPluginMain.Version);
-            int id = admission.ClientId;
-            if (id < 0 || id == inc.ClientId || inc.FindClientById(id) == null) return false;
-            if (admission.Allowed(VoiceMembership.RequirePerfectComms))
-            {
-                VoiceMembership.RecordAdmission(id, admission.Installed);
-                return true;
-            }
-
-            string rejection = admission.Marker switch
-            {
-                VoiceJoinMarker.Absent => MissingMessage(),
-                VoiceJoinMarker.Mismatch => MismatchMessage(admission.ClientVersion!),
-                _ => $"Unsupported Perfect Comms handshake. Update to {VoiceChatPluginMain.Version} to join."
-            };
-            Dbg($"reject id={id} marker={admission.Marker} ours={VoiceChatPluginMain.Version}");
-            SendKickReason(inc, id, rejection);
-            inc.KickPlayer(id, false);
-            return false;
+            if (Mode != VoiceNetworkMode.Disabled && __0 != null) VoiceMembership.PlayerLeft(__0.Id);
         }
     }
 
@@ -388,9 +417,10 @@ internal static class VoiceJoinGuard
                 catch { }
             }
 
-            string? reason = _pendingKickReason;
-            _pendingKickReason = null;
-            if (ReactorPresent || __0 != DisconnectReasons.Kicked || reason == null) return;
+            string? reason = Mode == VoiceNetworkMode.Standalone && Environment.TickCount64 - _pendingKickTime <= 5000
+                ? _pendingKickReason : null;
+            Reset();
+            if (__0 != DisconnectReasons.Kicked || reason == null) return;
             __0 = DisconnectReasons.Custom;
             __instance.LastCustomDisconnect = reason;
             Dbg("disconnect swap -> perfect comms reason");
@@ -400,14 +430,12 @@ internal static class VoiceJoinGuard
     [HarmonyPatch(typeof(AmongUsClient), nameof(AmongUsClient.OnGameJoined))]
     private static class OnGameJoinedPatch
     {
-        public static void Postfix()
+        public static void Postfix(AmongUsClient __instance)
         {
-            // This is a confirmed new network session, unlike stale Joined/scene state that can
-            // remain visible while DisconnectInternal is still transitioning away from EndGame.
             VoiceRoomLifetimeGate.ConfirmJoinedSession("among-us-on-game-joined");
             try
             {
-                VoiceMembership.BeginSession();
+                BeginChannel(__instance);
                 if (!VoiceChatRoom.IsCurrentSessionEligible(out var ineligibleReason))
                 {
                     VoiceDiagnostics.Log(
@@ -421,6 +449,8 @@ internal static class VoiceJoinGuard
             }
             catch (Exception ex)
             {
+                Mode = VoiceNetworkMode.Disabled;
+                VoiceChatHudState.ShowToastThreadSafe("Voice unavailable: lobby compatibility could not be confirmed.");
                 VoiceDiagnostics.DebugError($"[VC] OnGameJoined voice bootstrap failed: {ex.Message}");
             }
         }

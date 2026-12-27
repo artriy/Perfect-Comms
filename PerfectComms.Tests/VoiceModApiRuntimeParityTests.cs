@@ -1391,6 +1391,34 @@ public sealed class VoiceModApiRuntimeParityTests : IDisposable
     }
 
     [Fact]
+    public void LegacyPartnerIdsUseSnapshotIdentityAndRemainIsolatedFromOtherMods()
+    {
+        const string ehr = "com.gurge44.endlesshostroles";
+        _modIds.Add(ehr);
+        var other = NewModId("unrelated");
+        var first = FakePlayer();
+        var second = FakePlayer();
+        VoiceRuleContext? remote = null;
+        PerfectCommsApi.RegisterManagedRadioChannel(ehr, context =>
+        {
+            if (!context.IsLocal) remote = context;
+            return new VoiceManagedRadioChannelResult(ReferenceEquals(context.Player, first) ? "lovers:8" : "lovers:3", "Lovers", "L");
+        });
+        PerfectCommsApi.RegisterManagedRadioChannel(other, _ =>
+            new VoiceManagedRadioChannelResult("lovers:8", "Other", "O"));
+
+        var left = VoiceModRegistry.ResolvePlayer(first, VoicePhaseKind.Tasks, true, false, playerId: 3);
+        var right = VoiceModRegistry.ResolvePlayer(second, VoicePhaseKind.Tasks, false, false,
+            localIsDead: true, playerId: 8, localPlayer: first);
+        var unknown = VoiceModRegistry.ResolvePlayer(first, VoicePhaseKind.Tasks, true, false);
+        Assert.Same(first, remote!.LocalPlayer);
+        Assert.True(remote.LocalIsDead);
+        Assert.Contains(left.ManagedRadioChannels!, radio => radio.Key == ehr + "\0lovers:3:8");
+        Assert.Contains(right.ManagedRadioChannels!, radio => radio.Key == ehr + "\0lovers:3:8");
+        Assert.Equal(other + "\0lovers:8", Assert.Single(unknown.ManagedRadioChannels!).Key);
+    }
+
+    [Fact]
     public void ManagedRadioRegistrationNamespacesSanitizesAndUnregistersState()
     {
         string modId = NewModId("managed-radio");

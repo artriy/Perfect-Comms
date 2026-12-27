@@ -15,17 +15,6 @@ internal static class VoiceTeamRadioChannels
         VoiceTeamRadioChannel.Impostors,
     ];
 
-    public static VoiceTeamRadioChannel FromWire(bool active, byte? channel)
-    {
-        if (!active)
-            return VoiceTeamRadioChannel.None;
-
-        if (!channel.HasValue)
-            return VoiceTeamRadioChannel.All;
-
-        return Normalize((VoiceTeamRadioChannel)channel.Value);
-    }
-
     public static VoiceTeamRadioChannel Normalize(VoiceTeamRadioChannel channel)
         => channel is VoiceTeamRadioChannel.Impostors
             or VoiceTeamRadioChannel.External

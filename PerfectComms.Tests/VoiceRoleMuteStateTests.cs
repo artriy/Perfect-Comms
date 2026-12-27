@@ -12,6 +12,7 @@ public sealed class VoiceRoleMuteStateTests
     {
         string modId = $"tests.voice-life.spectator.{Guid.NewGuid():N}";
         var player = (PlayerControl)RuntimeHelpers.GetUninitializedObject(typeof(PlayerControl));
+        GC.SuppressFinalize(player);
         PerfectCommsApi.RegisterVoicePlayerTraits(modId, _ => VoicePlayerTraits.Spectator);
         var settings = VoiceRoomSettingsSnapshot.Defaults with
         {

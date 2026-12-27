@@ -2,62 +2,40 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Text;
-using HarmonyLib;
-using Hazel;
 
 namespace VoiceChatPlugin.VoiceChat;
 
 internal static class VoiceRoomSettingsRpc
 {
-    private const byte RpcId = 203;
-    internal const byte LegacySnapshotKind = 1;
-    private const byte RequestKind = 6;
-    internal const byte SnapshotKind = 5;
     internal const byte SnapshotSchema = 5;
     private const int MaxSyncedModOptions = 256;
-
-    // Each schema is a self-contained, exact binary layout. The old kind-1 envelope had no
-    // schema marker and was extended in-place repeatedly; its remaining-byte heuristics can
-    // misread later fields at earlier offsets, so it must never enter the current decoder.
-    private const int SnapshotHeaderBytes = 3; // schema:byte + bodyLength:ushort
+    private const int SnapshotHeaderBytes = 3;
     private const int FixedSettingsBytes = 40;
-    private const int ModOptionBytes = 9; // keyHash:int + isEnum:byte + value:int
+    private const int ModOptionBytes = 9;
     private const int MaxBackendServerUrlBytes = 512;
     internal const int MaxSnapshotPayloadBytes = SnapshotHeaderBytes + FixedSettingsBytes + 2
         + MaxBackendServerUrlBytes + 2 + MaxSyncedModOptions * ModOptionBytes;
 
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+    private static readonly byte[] CurrentVersion = StrictUtf8.GetBytes(VoiceChatPluginMain.Version);
 
     internal readonly record struct SyncedModOptionValue(int Hash, bool IsEnum, int Value);
 
-    public static bool TrySendSnapshot(VoiceRoomSettingsSnapshot settings, int targetClientId)
+    public static bool TrySendSnapshot(VoiceRoomSettingsSnapshot settings, int targetClientId, bool pendingOnly)
     {
         var client = AmongUsClient.Instance;
         var roster = VoiceMembership.Roster;
         if (client == null || !client.AmHost || roster.HostId != client.ClientId ||
-            (targetClientId >= 0 && !roster.Includes(targetClientId))) return false;
-        if (roster.Installed.Count == 1 && targetClientId < 0) return true;
+            targetClientId == client.ClientId || (targetClientId >= 0 && !roster.Includes(targetClientId))) return false;
+        if (roster.Installed.Count == 1) return true;
         try
         {
-            var seats = roster.Encode(client.GameId);
-            var rules = EncodeSnapshotPayload(settings, CollectModOptions());
-            bool sent = true;
-            foreach (var id in roster.Installed)
-            {
-                if (id == client.ClientId || (targetClientId >= 0 && id != targetClientId)) continue;
-                if (!TryStartWriter(id, "snapshot", out var writer))
-                {
-                    sent = false;
-                    continue;
-                }
-                writer.Write(SnapshotKind);
-                writer.Write((byte)seats.Length);
-                writer.Write((byte)(seats.Length >> 8));
-                writer.Write(seats);
-                writer.Write(rules);
-                sent &= TryFinishWriter(writer, id, "snapshot");
-            }
-            return sent;
+            var payload = EncodeSnapshot(roster.Encode(client.GameId), settings, CollectModOptions());
+            if (targetClientId >= 0)
+                return VoiceRpc.Send(targetClientId, VoiceRpcKind.SettingsSnapshot, payload);
+
+            return roster.DeliverSnapshot(payload, pendingOnly,
+                static (id, body) => VoiceRpc.Send(id, VoiceRpcKind.SettingsSnapshot, body));
         }
         catch (Exception ex)
         {
@@ -70,86 +48,63 @@ internal static class VoiceRoomSettingsRpc
 
     public static bool TrySendRequest(int targetClientId)
     {
-        if (targetClientId < 0 || !VoiceMembership.CanRequest ||
-            !TryStartWriter(targetClientId, "request", out var writer)) return false;
-        try
-        {
-            writer.Write(RequestKind);
-            writer.Write(AmongUsClient.Instance.GameId);
-            writer.Write(targetClientId);
-            writer.Write(VoiceChatPluginMain.Version);
-            return TryFinishWriter(writer, targetClientId, "request");
-        }
-        catch (Exception ex)
-        {
-            VoiceDiagnostics.Log(
-                "settings.rpc.send_failed",
-                $"op=request target={targetClientId} errorType={ex.GetType().Name} error=\"{Safe(ex.Message)}\"");
-            return false;
-        }
-    }
-
-    private static bool TryStartWriter(int targetClientId, string operation, out MessageWriter writer)
-    {
-        writer = null!;
-        if (targetClientId < 0)
-        {
-            VoiceDiagnostics.Log("settings.rpc.send_deferred", $"op={operation} target={targetClientId} reason=invalid-target");
-            return false;
-        }
-
         var client = AmongUsClient.Instance;
-        if (client == null)
-        {
-            VoiceDiagnostics.Log("settings.rpc.send_deferred", $"op={operation} target={targetClientId} reason=client-unavailable");
-            return false;
-        }
-
-        var localPlayer = PlayerControl.LocalPlayer;
-        if (localPlayer == null)
-        {
-            VoiceDiagnostics.Log("settings.rpc.send_deferred", $"op={operation} target={targetClientId} reason=local-player-unavailable");
-            return false;
-        }
-
-        try
-        {
-            writer = client.StartRpcImmediately(
-                localPlayer.NetId,
-                RpcId,
-                SendOption.Reliable,
-                targetClientId);
-            return writer != null;
-        }
-        catch (Exception ex)
-        {
-            VoiceDiagnostics.Log(
-                "settings.rpc.send_failed",
-                $"op={operation} target={targetClientId} stage=start errorType={ex.GetType().Name} error=\"{Safe(ex.Message)}\"");
-            return false;
-        }
+        return client != null && targetClientId >= 0 && VoiceMembership.CanRequest &&
+            VoiceRpc.Send(targetClientId, VoiceRpcKind.SettingsRequest, EncodeRequestPayload(client.GameId, targetClientId));
     }
 
-    private static bool TryFinishWriter(MessageWriter writer, int targetClientId, string operation)
+    internal static byte[] EncodeRequestPayload(int gameId, int targetClientId)
     {
-        try
+        var payload = new byte[9 + CurrentVersion.Length];
+        BinaryPrimitives.WriteInt32LittleEndian(payload, gameId);
+        BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(4), targetClientId);
+        payload[8] = checked((byte)CurrentVersion.Length);
+        CurrentVersion.CopyTo(payload, 9);
+        return payload;
+    }
+
+    internal static bool MatchesRequest(ReadOnlySpan<byte> payload, int gameId, int targetClientId)
+        => gameId != 0 && targetClientId >= 0 && payload.Length == 9 + CurrentVersion.Length &&
+           BinaryPrimitives.ReadInt32LittleEndian(payload) == gameId &&
+           BinaryPrimitives.ReadInt32LittleEndian(payload[4..]) == targetClientId &&
+           payload[8] == CurrentVersion.Length && payload[9..].SequenceEqual(CurrentVersion);
+
+    internal static byte[] EncodeSnapshot(
+        ReadOnlySpan<byte> roster, VoiceRoomSettingsSnapshot settings, IReadOnlyList<SyncedModOptionValue> modOptions)
+    {
+        if (roster.IsEmpty || roster.Length > VoiceRoster.MaxBytes)
+            throw new ArgumentOutOfRangeException(nameof(roster));
+
+        var payload = EncodeSnapshotPayload(settings, modOptions, prefixBytes: 3 + CurrentVersion.Length + roster.Length);
+        BinaryPrimitives.WriteUInt16LittleEndian(payload, (ushort)roster.Length);
+        payload[2] = checked((byte)CurrentVersion.Length);
+        CurrentVersion.CopyTo(payload, 3);
+        roster.CopyTo(payload.AsSpan(3 + CurrentVersion.Length));
+        return payload;
+    }
+
+    internal static bool TryDecodeSnapshotEnvelope(
+        ReadOnlySpan<byte> payload,
+        out ReadOnlySpan<byte> roster,
+        out VoiceRoomSettingsSnapshot settings,
+        out SyncedModOptionValue[] modOptions,
+        out string reason)
+    {
+        roster = default;
+        int size = payload.Length < 2 ? 0 : BinaryPrimitives.ReadUInt16LittleEndian(payload);
+        int start = 3 + CurrentVersion.Length;
+        if (size == 0 || size > VoiceRoster.MaxBytes || size > payload.Length - start ||
+            payload[2] != CurrentVersion.Length || !payload.Slice(3, CurrentVersion.Length).SequenceEqual(CurrentVersion))
         {
-            var client = AmongUsClient.Instance;
-            if (client == null)
-            {
-                VoiceDiagnostics.Log("settings.rpc.send_deferred", $"op={operation} target={targetClientId} reason=client-lost-before-finish");
-                return false;
-            }
-            client.FinishRpcImmediately(writer);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            VoiceDiagnostics.Log(
-                "settings.rpc.send_failed",
-                $"op={operation} target={targetClientId} stage=finish errorType={ex.GetType().Name} error=\"{Safe(ex.Message)}\"");
+            settings = default;
+            modOptions = Array.Empty<SyncedModOptionValue>();
+            reason = "invalid-roster-or-version";
             return false;
         }
+        if (!TryDecodeSnapshotPayload(payload[(start + size)..], out settings, out modOptions, out reason))
+            return false;
+        roster = payload.Slice(start, size);
+        return true;
     }
 
     private static string Safe(string? value)
@@ -169,24 +124,20 @@ internal static class VoiceRoomSettingsRpc
 
     internal static byte[] EncodeSnapshotPayload(
         VoiceRoomSettingsSnapshot settings,
-        IReadOnlyList<SyncedModOptionValue> modOptions)
+        IReadOnlyList<SyncedModOptionValue> modOptions,
+        int prefixBytes = 0)
     {
         if (modOptions == null) throw new ArgumentNullException(nameof(modOptions));
         if (modOptions.Count > MaxSyncedModOptions)
             throw new ArgumentOutOfRangeException(nameof(modOptions), $"at most {MaxSyncedModOptions} values are allowed");
 
         settings = NormalizeForWire(settings);
-        var serverUrlBytes = StrictUtf8.GetBytes(settings.BackendServerUrl ?? string.Empty);
-        if (serverUrlBytes.Length > MaxBackendServerUrlBytes)
-            throw new ArgumentOutOfRangeException(nameof(settings), $"backend URL exceeds {MaxBackendServerUrlBytes} UTF-8 bytes");
+        int bodyLength = FixedSettingsBytes + 4 + modOptions.Count * ModOptionBytes;
+        var payload = new byte[prefixBytes + SnapshotHeaderBytes + bodyLength];
+        payload[prefixBytes] = SnapshotSchema;
+        BinaryPrimitives.WriteUInt16LittleEndian(payload.AsSpan(prefixBytes + 1), checked((ushort)bodyLength));
 
-        int payloadLength = SnapshotHeaderBytes + FixedSettingsBytes + 2 + serverUrlBytes.Length
-            + 2 + modOptions.Count * ModOptionBytes;
-        var payload = new byte[payloadLength];
-        payload[0] = SnapshotSchema;
-        BinaryPrimitives.WriteUInt16LittleEndian(payload.AsSpan(1), checked((ushort)(payloadLength - SnapshotHeaderBytes)));
-
-        int offset = SnapshotHeaderBytes;
+        int offset = prefixBytes + SnapshotHeaderBytes;
         WriteInt32(payload, ref offset, settings.Backend);
         WriteSingle(payload, ref offset, settings.MaxChatDistance);
         WriteInt32(payload, ref offset, settings.FalloffMode);
@@ -213,19 +164,19 @@ internal static class VoiceRoomSettingsRpc
         WriteBoolean(payload, ref offset, settings.GhostsHearLivingDuringTasks);
         WriteSingle(payload, ref offset, settings.GracePeriodSeconds);
 
-        if (offset != SnapshotHeaderBytes + FixedSettingsBytes)
+        if (offset != prefixBytes + SnapshotHeaderBytes + FixedSettingsBytes)
             throw new InvalidOperationException("settings schema size invariant failed");
 
-        BinaryPrimitives.WriteUInt16LittleEndian(payload.AsSpan(offset), checked((ushort)serverUrlBytes.Length));
+        BinaryPrimitives.WriteUInt16LittleEndian(payload.AsSpan(offset), 0);
         offset += 2;
-        serverUrlBytes.CopyTo(payload.AsSpan(offset));
-        offset += serverUrlBytes.Length;
         BinaryPrimitives.WriteUInt16LittleEndian(payload.AsSpan(offset), checked((ushort)modOptions.Count));
         offset += 2;
 
         for (int i = 0; i < modOptions.Count; i++)
         {
             var value = modOptions[i];
+            if (!value.IsEnum && value.Value is not (0 or 1))
+                throw new ArgumentOutOfRangeException(nameof(modOptions), "invalid boolean mod option");
             WriteInt32(payload, ref offset, value.Hash);
             WriteBoolean(payload, ref offset, value.IsEnum);
             WriteInt32(payload, ref offset, value.Value);
@@ -237,26 +188,14 @@ internal static class VoiceRoomSettingsRpc
     }
 
     internal static bool TryDecodeSnapshotPayload(
-        byte kind,
         ReadOnlySpan<byte> payload,
         out VoiceRoomSettingsSnapshot settings,
-        out List<SyncedModOptionValue> modOptions,
+        out SyncedModOptionValue[] modOptions,
         out string reason)
     {
         settings = default;
-        modOptions = new List<SyncedModOptionValue>();
+        modOptions = Array.Empty<SyncedModOptionValue>();
         reason = string.Empty;
-
-        if (kind == LegacySnapshotKind)
-        {
-            reason = "legacy-unversioned";
-            return false;
-        }
-        if (kind != SnapshotKind)
-        {
-            reason = "unknown-kind";
-            return false;
-        }
         if (payload.Length > MaxSnapshotPayloadBytes)
         {
             reason = "payload-oversized";
@@ -284,8 +223,7 @@ internal static class VoiceRoomSettingsRpc
             return false;
         }
 
-        int offset = SnapshotHeaderBytes;
-        int backend = ReadInt32(payload, ref offset);
+        int offset = SnapshotHeaderBytes + sizeof(int);
         float maxChatDistance = ReadSingle(payload, ref offset);
         int falloffMode = ReadInt32(payload, ref offset);
         int occlusionMode = ReadInt32(payload, ref offset);
@@ -333,10 +271,9 @@ internal static class VoiceRoomSettingsRpc
             return false;
         }
 
-        string backendServerUrl;
         try
         {
-            backendServerUrl = StrictUtf8.GetString(payload.Slice(offset, serverUrlLength));
+            StrictUtf8.GetCharCount(payload.Slice(offset, serverUrlLength));
         }
         catch (DecoderFallbackException)
         {
@@ -354,7 +291,7 @@ internal static class VoiceRoomSettingsRpc
             return false;
         }
 
-        var parsedOptions = new List<SyncedModOptionValue>(modOptionCount);
+        var parsedOptions = modOptionCount == 0 ? Array.Empty<SyncedModOptionValue>() : new SyncedModOptionValue[modOptionCount];
         for (int i = 0; i < modOptionCount; i++)
         {
             int hash = ReadInt32(payload, ref offset);
@@ -364,17 +301,17 @@ internal static class VoiceRoomSettingsRpc
                 return false;
             }
             int value = ReadInt32(payload, ref offset);
-            parsedOptions.Add(new SyncedModOptionValue(hash, isEnum, value));
-        }
-        if (offset != payload.Length)
-        {
-            reason = "trailing-data";
-            return false;
+            if (!isEnum && value is not (0 or 1))
+            {
+                reason = "invalid-mod-option-boolean";
+                return false;
+            }
+            parsedOptions[i] = new SyncedModOptionValue(hash, isEnum, value);
         }
 
-        settings = new VoiceRoomSettingsSnapshot(
-            backend,
-            backendServerUrl,
+        var decoded = new VoiceRoomSettingsSnapshot(
+            VoiceRoomSettingsSnapshot.ReservedBackend,
+            VoiceRoomSettingsSnapshot.ReservedBackendServerUrl,
             maxChatDistance,
             falloffMode,
             occlusionMode,
@@ -398,7 +335,13 @@ internal static class VoiceRoomSettingsRpc
             meetingOnlyImpostorChat,
             impostorsTalkAcrossDeath,
             impostorsTalkAcrossDeathInMeetings,
-            ghostsHearLivingDuringTasks).Clamp();
+            ghostsHearLivingDuringTasks);
+        if (decoded != decoded.Clamp())
+        {
+            reason = "invalid-setting";
+            return false;
+        }
+        settings = decoded;
         modOptions = parsedOptions;
         return true;
     }
@@ -464,90 +407,42 @@ internal static class VoiceRoomSettingsRpc
         return raw <= 1;
     }
 
-    [HarmonyPatch(typeof(PlayerControl), nameof(PlayerControl.HandleRpc))]
-    private static class PlayerControlHandleRpcPatch
+    internal static void Receive(PlayerControl player, VoiceRpcKind kind, byte[] payload)
     {
-        public static void Postfix(PlayerControl __instance, byte callId, MessageReader reader)
+        var client = AmongUsClient.Instance;
+        if (client == null) return;
+        if (kind == VoiceRpcKind.SettingsRequest)
         {
-            if (callId != RpcId) return;
-
-            try
-            {
-                var kind = reader.ReadByte();
-                if (kind == SnapshotKind || kind == LegacySnapshotKind)
-                {
-                    if (AmongUsClient.Instance?.AmHost == true) return;
-                    if (!VoiceHostAuthority.IsTrustedHostSender(__instance,
-                            VoiceChatRoom.Current?.CurrentSnapshot,
-                            "rpc",
-                            out var sender,
-                            out var authReason,
-                            out var hostClientId,
-                            out var hostPlayerId))
-                    {
-                        VoiceDiagnostics.Log("settings.snapshot.rejected",
-                            $"{sender.ToDiagnosticFields()} reason={authReason} hostClient={hostClientId} hostPlayer={hostPlayerId}");
-                        // Stale host id (e.g. post-migration): re-request a fresh snapshot.
-                        VoiceChatRoom.NoteHostSettingsSnapshotRejected(trustedSender: false);
-                        return;
-                    }
-
-                    // The unversioned kind-1 payload was extended in-place across many releases.
-                    // It is impossible to distinguish all of those layouts safely, so a legacy
-                    // sender matched to the host object is asked for a compatible snapshot instead
-                    // of applying shifted settings. A host-object match is compatibility validation
-                    // rather than hostile-client authentication. Current payloads are bounded before
-                    // allocating their byte buffer.
-                    if (kind == LegacySnapshotKind || reader.BytesRemaining < 2 ||
-                        reader.BytesRemaining > 2 + VoiceRoster.MaxBytes + MaxSnapshotPayloadBytes)
-                    {
-                        string wireReason = kind == LegacySnapshotKind ? "legacy-unversioned" : "payload-oversized";
-                        VoiceDiagnostics.Log("settings.snapshot.rejected",
-                            $"{sender.ToDiagnosticFields()} reason={wireReason} kind={kind} hostClient={hostClientId} hostPlayer={hostPlayerId}");
-                        VoiceChatRoom.NoteHostSettingsSnapshotRejected(trustedSender: true);
-                        return;
-                    }
-
-                    int rosterBytes = reader.ReadByte() | (reader.ReadByte() << 8);
-                    if (rosterBytes > VoiceRoster.MaxBytes || rosterBytes > reader.BytesRemaining ||
-                        reader.BytesRemaining - rosterBytes > MaxSnapshotPayloadBytes) return;
-                    var roster = reader.ReadBytes(rosterBytes);
-                    var payload = reader.ReadBytes(reader.BytesRemaining);
-                    if (!TryDecodeSnapshotPayload(kind, payload, out var settings, out var modOptions, out var decodeReason))
-                    {
-                        VoiceDiagnostics.Log("settings.snapshot.rejected",
-                            $"{sender.ToDiagnosticFields()} reason={decodeReason} kind={kind} hostClient={hostClientId} hostPlayer={hostPlayerId}");
-                        VoiceChatRoom.NoteHostSettingsSnapshotRejected(trustedSender: true);
-                        return;
-                    }
-
-                    // Everything is still inert here. Mutate host-synced state only after both
-                    // the host-object compatibility check and complete, exact schema validation succeed.
-                    if (!VoiceMembership.ReceiveRoster(roster, hostClientId)) return;
-                    VoiceRoomSettingsState.ApplyRemote(settings, AmongUsClient.Instance?.GameId ?? 0);
-                    VoiceModRegistry.BeginRemoteSync();
-                    ApplyDecodedModOptions(trusted: true, modOptions, VoiceModRegistry.ApplySyncedValue);
-                    VoiceChatRoom.NoteHostSettingsSnapshotApplied("rpc", hostClientId, hostPlayerId);
-                    VoiceDiagnostics.Log("settings.snapshot.applied",
-                        $"{sender.ToDiagnosticFields()} kind=host-snapshot schema={SnapshotSchema} hostClient={hostClientId} hostPlayer={hostPlayerId}");
-                    return;
-                }
-
-                var client = AmongUsClient.Instance;
-                if (kind != RequestKind || client == null || !client.AmHost ||
-                    reader.BytesRemaining != 2 * sizeof(int) + 1 + VoiceChatPluginMain.Version.Length ||
-                    reader.ReadInt32() != client.GameId || reader.ReadInt32() != client.ClientId ||
-                    reader.ReadByte() != VoiceChatPluginMain.Version.Length) return;
-                foreach (char c in VoiceChatPluginMain.Version)
-                    if (reader.ReadByte() != c) return;
-                var guest = VoiceHostAuthority.FromPlayer(__instance, "rpc");
-                if (VoiceMembership.ConfirmRequester(guest.SenderClientId))
-                    VoiceChatRoom.RespondToHostSettingsRequest(guest);
-            }
-            catch (Exception ex)
-            {
-                VoiceDiagnostics.Log("settings.rpc.error", $"error=\"{ex.Message}\"");
-            }
+            if (!client.AmHost || !MatchesRequest(payload, client.GameId, client.ClientId)) return;
+            var guest = VoiceHostAuthority.FromPlayer(player, "rpc");
+            if (VoiceMembership.ConfirmRequester(guest.SenderClientId))
+                VoiceChatRoom.RespondToHostSettingsRequest(guest);
+            return;
         }
+
+        if (kind != VoiceRpcKind.SettingsSnapshot || client.AmHost) return;
+        if (!VoiceHostAuthority.IsTrustedHostSender(player, VoiceChatRoom.Current?.CurrentSnapshot, "rpc",
+                out var sender, out var authReason, out var hostClientId, out var hostPlayerId))
+        {
+            VoiceDiagnostics.Log("settings.snapshot.rejected",
+                $"{sender.ToDiagnosticFields()} reason={authReason} hostClient={hostClientId} hostPlayer={hostPlayerId}");
+            VoiceChatRoom.NoteHostSettingsSnapshotRejected(trustedSender: false);
+            return;
+        }
+        if (!TryDecodeSnapshotEnvelope(payload, out var roster, out var settings, out var modOptions, out var reason))
+        {
+            VoiceDiagnostics.Log("settings.snapshot.rejected",
+                $"{sender.ToDiagnosticFields()} reason={reason} hostClient={hostClientId} hostPlayer={hostPlayerId}");
+            VoiceChatRoom.NoteHostSettingsSnapshotRejected(trustedSender: true);
+            return;
+        }
+
+        if (!VoiceMembership.ReceiveRoster(roster, hostClientId)) return;
+        VoiceRoomSettingsState.ApplyRemote(settings, client.GameId);
+        VoiceModRegistry.BeginRemoteSync();
+        ApplyDecodedModOptions(trusted: true, modOptions, VoiceModRegistry.ApplySyncedValue);
+        VoiceChatRoom.NoteHostSettingsSnapshotApplied("rpc", hostClientId, hostPlayerId);
+        VoiceDiagnostics.Log("settings.snapshot.applied",
+            $"{sender.ToDiagnosticFields()} kind=host-snapshot schema={SnapshotSchema} hostClient={hostClientId} hostPlayer={hostPlayerId}");
     }
 }

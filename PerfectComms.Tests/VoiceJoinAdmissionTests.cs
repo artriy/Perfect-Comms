@@ -20,7 +20,7 @@ public sealed class VoiceJoinAdmissionTests
     }
 
     [Fact]
-    public void OnlyCleanEndOfSceneAdmitsATextOnlyClient()
+    public void VanillaGuestIsTextOnlyWhenOptional()
     {
         var join = VoiceJoinAdmission.ClassifyScene("\u0001\u0005Lobby"u8, Version);
         Assert.Equal(VoiceJoinMarker.Absent, join.Marker);
@@ -48,19 +48,32 @@ public sealed class VoiceJoinAdmissionTests
         for (int length = 0; length < frame.Length; length++)
         {
             if (length == vanillaLength) continue;
-            AssertRejected(VoiceJoinAdmission.ClassifyScene(frame[..length], Version), VoiceJoinMarker.Malformed);
+            var join = VoiceJoinAdmission.ClassifyScene(frame[..length], Version);
+            if (length > vanillaLength && length < vanillaLength + VoiceJoinAdmission.Magic.Length)
+            {
+                Assert.Equal(VoiceJoinMarker.Foreign, join.Marker);
+                Assert.False(join.Installed);
+                Assert.False(join.Allowed(true));
+            }
+            else AssertRejected(join, VoiceJoinMarker.Malformed);
         }
     }
 
     [Theory]
+    [InlineData("P")]
+    [InlineData("PC")]
+    [InlineData("PCV")]
     [InlineData("reactor")]
     [InlineData("PCV2\u00054.2.0")]
     [InlineData("\0")]
     [InlineData("otherPCV1\u00054.2.0")]
-    public void ForeignSuffixNeverCountsAsCleanAbsence(string suffix)
+    public void ForeignExtensionDoesNotClaimVoiceOrRejectAnOptionalGuest(string suffix)
     {
         var join = VoiceJoinAdmission.ClassifyScene(Encoding.UTF8.GetBytes("\u0001\u0005Lobby" + suffix), Version);
-        AssertRejected(join, VoiceJoinMarker.Foreign);
+        Assert.Equal(VoiceJoinMarker.Foreign, join.Marker);
+        Assert.False(join.Installed);
+        Assert.False(join.Allowed(true));
+        Assert.True(join.Allowed(false));
     }
 
     [Theory]
@@ -96,14 +109,15 @@ public sealed class VoiceJoinAdmissionTests
     [Fact]
     public void OnlyAnEntireKnownKickReasonIsIntercepted()
     {
-        byte[] frame = [240, 6, .. "A\nB123"u8];
+        byte[] frame = [240, .. "PCV1"u8, 6, .. "A\nB123"u8];
         Assert.True(VoiceJoinAdmission.TryReadKickReason(frame, out var reason));
         Assert.Equal("A\nB123", reason);
         for (int length = 0; length < frame.Length; length++)
             Assert.False(VoiceJoinAdmission.TryReadKickReason(frame.AsSpan(0, length), out _));
         Assert.False(VoiceJoinAdmission.TryReadKickReason([.. frame, 0], out _));
-        Assert.False(VoiceJoinAdmission.TryReadKickReason([240, 1, 0xff], out _));
-        Assert.False(VoiceJoinAdmission.TryReadKickReason([239, 6, .. "A\nB123"u8], out _));
+        Assert.False(VoiceJoinAdmission.TryReadKickReason([240, 6, .. "A\nB123"u8], out _));
+        Assert.False(VoiceJoinAdmission.TryReadKickReason([240, .. "PCV1"u8, 1, 0xff], out _));
+        Assert.False(VoiceJoinAdmission.TryReadKickReason([239, .. "PCV1"u8, 6, .. "A\nB123"u8], out _));
     }
 
     private static void AssertRejected(VoiceJoinAdmission join, VoiceJoinMarker marker)

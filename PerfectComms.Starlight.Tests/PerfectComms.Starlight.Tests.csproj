@@ -33,6 +33,26 @@
              Link="VoiceQuickActionsTests.cs" />
     <Compile Include="..\PerfectComms.Tests\HostSettingsResetTests.cs"
              Link="HostSettingsResetTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\AssemblyInfo.cs" Link="AssemblyInfo.cs" />
+    <Compile Include="..\PerfectComms.Tests\VoiceSignalLink.cs" Link="VoiceSignalLink.cs" />
+    <Compile Include="..\PerfectComms.Tests\AmongUsRpcSignalingFramingTests.cs" Link="AmongUsRpcSignalingFramingTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\PeerSessionManagerTests.cs" Link="PeerSessionManagerTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\PeerSessionManagerMeshTests.cs" Link="PeerSessionManagerMeshTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\VoiceNetworkPolicyTests.cs" Link="VoiceNetworkPolicyTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\VoiceRpcTests.cs" Link="VoiceRpcTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\VoiceReactorRpcTests.cs" Link="VoiceReactorRpcTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\VoiceControlPayloadTests.cs" Link="VoiceControlPayloadTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\VoiceRoomSettingsRpcSchemaTests.cs" Link="VoiceRoomSettingsRpcSchemaTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\VoiceRoomSettingsStateTests.cs" Link="VoiceRoomSettingsStateTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\VoiceJoinAdmissionTests.cs" Link="VoiceJoinAdmissionTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\VoiceRosterTests.cs" Link="VoiceRosterTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\VoiceRoomLifetimeGateTests.cs" Link="VoiceRoomLifetimeGateTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\VoiceProximityRulesTests.cs" Link="VoiceProximityRulesTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\PrivateRadioRecipientPolicyTests.cs" Link="PrivateRadioRecipientPolicyTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\VoiceRoleMuteStateTests.cs" Link="VoiceRoleMuteStateTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\ImpostorCommunicationPolicyTests.cs" Link="ImpostorCommunicationPolicyTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\GhostListeningPolicyTests.cs" Link="GhostListeningPolicyTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\VoiceModRegistryOverlayPrivacyTests.cs" Link="VoiceModRegistryOverlayPrivacyTests.cs" />
   </ItemGroup>
 
   <Import Project="../Starlight/HostReferences.targets" />

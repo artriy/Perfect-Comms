@@ -928,21 +928,13 @@ public class VoiceChatRoom
                             && (!_lastSentHostSettingsRoster.HasValue || _lastSentHostSettingsRoster.Value != roster.Value);
         int revision = VoiceMembership.Roster.Revision;
         var effectiveForce = force || rosterChanged || revision != _lastSentRosterRevision;
+        bool pendingOnly = isBroadcast && !effectiveForce && _lastSentHostSettings.HasValue
+            && _lastSentHostSettings.Value.Equals(settings) && _lastSentModOptionRevision == modRevision;
+        if (pendingOnly && (now - _hostSettingsBroadcastGate.LastSuccessUtc < TimeSpan.FromSeconds(2)
+            || !VoiceMembership.Roster.HasPending)) return false;
+        if (isBroadcast && !_hostSettingsBroadcastGate.CanAttempt(now, force: effectiveForce)) return false;
 
-        if (isBroadcast)
-        {
-            if (!effectiveForce
-                && _lastSentHostSettings.HasValue
-                && _lastSentHostSettings.Value.Equals(settings)
-                && _lastSentModOptionRevision == modRevision)
-                return false;
-            if (!_hostSettingsBroadcastGate.CanAttempt(now, force: effectiveForce))
-                return false;
-        }
-
-        // Keep settings on the host-object-routed custom RPC instead of the voice side-channel.
-        // Receiver-side host matching is a compatibility check, not hostile-client authentication.
-        var sent = VoiceRoomSettingsRpc.TrySendSnapshot(settings, targetClientId);
+        var sent = VoiceRoomSettingsRpc.TrySendSnapshot(settings, targetClientId, pendingOnly);
         if (isBroadcast)
             _hostSettingsBroadcastGate.RecordAttempt(now, sent);
         if (!sent)
@@ -953,8 +945,6 @@ public class VoiceChatRoom
             return false;
         }
 
-        // A targeted response must not advance global broadcast dedupe: the rest of the lobby did
-        // not receive it. Broadcast fallback responses may safely advance it.
         if (isBroadcast)
         {
             _lastSentHostSettings = settings;

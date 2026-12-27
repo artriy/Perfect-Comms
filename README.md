@@ -32,7 +32,7 @@
   <tr><td><b>Built into the game</b></td><td>Talk through your own mic inside the match. No Discord or mute bots.</td></tr>
   <tr><td><b>Proximity audio</b></td><td>Clear up close and quiet at a distance, with optional wall and vision occlusion.</td></tr>
   <tr><td><b>Host-tuned rounds</b></td><td>Hearing range, ghost and meeting rules, Team Radio, and an optional Meetings &amp; Lobby Only mode.</td></tr>
-  <tr><td><b>Mixed lobbies</b></td><td>Without Reactor, hosts can let friends without the mod play using game chat. Players with Perfect Comms connect to voice automatically.</td></tr>
+  <tr><td><b>Mixed lobbies</b></td><td>On supported custom servers without Reactor, hosts can let friends without the mod play using game chat.</td></tr>
   <tr><td><b>Role-aware voice</b></td><td>Role mutes, private Team Radio, and hearing effects with <a href="#featured-mod-integrations">mods such as TOU-Mira and Endless Host Roles</a>.</td></tr>
   <tr><td><b>Voice lobbies</b></td><td>Find voice-ready public lobbies from the main menu.</td></tr>
   <tr><td><b>Plug and play</b></td><td>A short first-time setup, then every option is one key away (<code>F10</code>).</td></tr>
@@ -41,6 +41,8 @@
 ## Install
 
 Desktop and Android players can share the same voice lobby using the same Perfect Comms version.
+
+Starting with 4.3.0, everyone using voice needs protocol 9. Use a supported custom server or a server that negotiates Reactor for your modpack. On official servers, voice is off by default. To try a mod-only lobby, everyone must enable **Voice settings > Advanced > Official voice lobbies** before the host creates a new lobby. This uses [Innersloth's all-client registration](https://github.com/Innersloth-LLC/AmongUsModdingInformation#built-in-registration-helpers-among-us-180), not the host-only flag. Live official-server compatibility is unverified. See [server and mod compatibility](docs/compatibility.md#voice-servers).
 
 ### Android (Starlight)
 
@@ -169,4 +171,4 @@ Package `4.2.0` targets API 1.3. This API adds `PerfectCommsApi.IsInputBlocked` 
   <img src="assets/brand/divider.svg" alt="" width="900">
 </p>
 
-> Perfect Comms is an unofficial mod. It is not affiliated with Innersloth, Among Us, BepInEx, MiraAPI, Reactor, BetterCrewLink, or any supported mods.
+> This mod is not affiliated with Among Us or Innersloth LLC, and the content contained therein is not endorsed or otherwise sponsored by Innersloth LLC. Portions of the materials contained herein are property of Innersloth LLC. © Innersloth LLC.

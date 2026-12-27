@@ -28,7 +28,7 @@ The tab's last setting:
 
 | Setting | Default | What it controls |
 | :--- | :---: | :--- |
-| **Require Perfect Comms** | On | Turn off to admit players without the mod. Players with the mod still need the host's version. Reactor locks this on. |
+| **Require Perfect Comms** | On | Turn off on supported standalone custom servers to admit players without the mod. Players with the mod still need the host's version. Reactor and official voice lobbies lock this on. |
 | **Public Voice Lobby** | Off | Lists the lobby in the Perfect Comms live directory; carries no audio and changes no rules. |
 
 **Require Perfect Comms** controls who can enter the lobby. Players with the mod connect to voice automatically in either mode. Muting or deafening doesn't affect who can join.
@@ -105,5 +105,5 @@ Other mods can add tabs with synced options through the [mod integration API](/a
 
 - Only the current host can edit (others see **Host only**). Host and players should run the same Perfect Comms version; incompatible snapshots are rejected and re-requested.
 - The host sends settings on every change and roster change; joining players request them. Clients accept settings only from the current host.
-- If you join a game hosted without Perfect Comms, voice can use local rules after 10 seconds without host settings.
+- On a [supported standalone custom server](/compatibility#voice-servers), players who identify each other as compatible can use local rules after 10 seconds if the host never ran Perfect Comms.
 - When the host changes, the old ghost-listening grant expires immediately. A new Perfect Comms host inherits the room's installation requirement and sends their own voice rules. If the room had a managed voice roster and the new host doesn't provide one within 10 seconds, voice pauses. Game chat still works.

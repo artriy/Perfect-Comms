@@ -9,8 +9,11 @@ internal static class VoiceAudioOcclusion
     private const float CacheSeconds = 0.15f;
     private const float PositionQuantize = 4f;
     private const int MaxCacheEntries = 128;
-    private static readonly int ShadowMask = LayerMask.GetMask("Shadow");
-    private static readonly int ObjectsLayer = LayerMask.NameToLayer("Objects");
+    private static class PhysicsLayers
+    {
+        internal static readonly int ShadowMask = LayerMask.GetMask("Shadow");
+        internal static readonly int ObjectsLayer = LayerMask.NameToLayer("Objects");
+    }
     private static readonly Dictionary<OcclusionCacheKey, OcclusionCacheEntry> Cache = new();
 
     // Door geometry is authored as a finite EdgeCollider2D polyline. Resolve and transform those points only
@@ -80,7 +83,7 @@ internal static class VoiceAudioOcclusion
         if (Cache.Count > MaxCacheEntries)
             Cache.Clear();
 
-        bool hasWall = Physics2D.Linecast(listenerPos, targetPos, ShadowMask);
+        bool hasWall = Physics2D.Linecast(listenerPos, targetPos, PhysicsLayers.ShadowMask);
         bool hasClosedDoor = IsClosedDoorBetween(listenerPos, targetPos);
         var result = new VoiceOcclusionResult(hasWall, hasClosedDoor, hasWall || hasClosedDoor ? 0f : 1f, VoiceAudioFilterMode.None);
         Cache[key] = new OcclusionCacheEntry(result, now);
@@ -309,7 +312,7 @@ internal static class VoiceAudioOcclusion
         {
             _lastDoorScanFrame = -1; // force door geometry/state to build now
             RefreshClosedDoorCacheIfNeeded();
-            Physics2D.Linecast(around, around + new Vector2(0.1f, 0f), ShadowMask); // build the physics broadphase
+            Physics2D.Linecast(around, around + new Vector2(0.1f, 0f), PhysicsLayers.ShadowMask);
         }
         catch
         {
@@ -435,7 +438,7 @@ internal static class VoiceAudioOcclusion
         {
             if (edge == null || edge.isTrigger) continue;
             var edgeObject = edge.gameObject;
-            if (edgeObject != null && edgeObject.layer == ObjectsLayer)
+            if (edgeObject != null && edgeObject.layer == PhysicsLayers.ObjectsLayer)
                 return edge;
             if (namedShadow == null &&
                 edgeObject != null &&

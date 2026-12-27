@@ -12,6 +12,7 @@
     <NuGetLockFilePath Condition="'$(MergedStarlightAssemblyPath)' != ''">$(MSBuildThisFileDirectory)packages.merged.lock.json</NuGetLockFilePath>
     <MergedStarlightReferenceDirectory Condition="'$(MergedStarlightAssemblyPath)' != ''">$(BaseIntermediateOutputPath)$(Configuration)/$(TargetFramework)/merged-reference/</MergedStarlightReferenceDirectory>
     <MergedStarlightReferencePath Condition="'$(MergedStarlightAssemblyPath)' != ''">$(MergedStarlightReferenceDirectory)PerfectComms.dll</MergedStarlightReferencePath>
+    <DefineConstants Condition="'$(MergedStarlightAssemblyPath)' != ''">$(DefineConstants);MERGED_STARLIGHT</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(MergedStarlightAssemblyPath)' == ''">
@@ -19,6 +20,7 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(MergedStarlightAssemblyPath)' != ''">
+    <Compile Include="..\..\PerfectComms.Tests\VoiceSignalLink.cs" Link="VoiceSignalLink.cs" />
     <Reference Include="PerfectComms">
       <HintPath>$(MergedStarlightReferencePath)</HintPath>
       <Private>true</Private>

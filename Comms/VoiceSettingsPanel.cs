@@ -1269,6 +1269,8 @@ public static class VoiceSettingsPanel
         Action(defs, "First-time setup", "Review your audio, controls and HUD.", "Run setup again", ShowFirstRunSetup,
             "Reopens the guided audio, controls, and HUD setup. Your current settings are kept unless you finish with changes.");
 
+        Toggle(defs, "Official voice lobbies", "Experimental. Mod-only hosting and search from the next lobby.",
+            s.OfficialVoiceLobbies, () => !VoiceJoinGuard.ReactorPresent);
         defs.Group("Troubleshooting");
         Toggle(defs, "Show 15 sample players", "Test the in-game speaking bar until you restart.",
             s.ShowFake15Players, () => !s.DisableSpeakingBar.Value);

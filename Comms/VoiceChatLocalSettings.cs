@@ -309,6 +309,8 @@ public class VoiceChatLocalSettings
     public ConfigEntry<string> LobbyBrowserTitle { get; }
     public ConfigEntry<string> LobbyBrowserLanguage { get; }
     public ConfigEntry<string> LobbyRegistryUrl { get; }
+    internal ConfigEntry<bool> OfficialVoiceLobbies { get; }
+    internal ConfigEntry<string> CustomVoiceMatchmaker { get; }
 
     // Config-file only (not shown in the in-game menu): optional custom TURN credentials for automatic fallback.
     // Empty values use short-lived managed credentials from the configured Perfect Comms registry.
@@ -408,7 +410,6 @@ public class VoiceChatLocalSettings
             "Voice Server",
             "WineForceRelay");
         bool hadAutoJoinVoice = SpeakingBarScalePolicy.ConfigTextContainsSetting(existingConfigText, "Audio", "AutoJoinVoice");
-        RefreshDeviceLists();
 
         MicVolume = config.Bind("Audio", "MicVolume", 1f,
             new ConfigDescription("Adjusts how loudly your microphone is sent to other players. This does not change when the mic counts as speaking.",
@@ -749,6 +750,11 @@ public class VoiceChatLocalSettings
             VoiceLobbyRegistryEndpoint.DefaultRegistryUrl,
             new ConfigDescription("Perfect Comms live public-lobby directory endpoint"));
 
+        OfficialVoiceLobbies = config.Bind("Voice Server", "OfficialVoiceLobbies", false,
+            new ConfigDescription("Use Perfect Comms registration when hosting or searching official servers. Everyone must enable this before joining and use the same version. Other mods keep their matchmaking registration."));
+        CustomVoiceMatchmaker = config.Bind("Voice Server", "CustomVoiceMatchmaker", "",
+            new ConfigDescription("Exact matchmaker hostname for a private server whose operator allows Perfect Comms. Leave empty unless your server supports this mod. Cannot enable unregistered official lobbies."));
+
         TurnServerUrl = config.Bind("Voice Server", "TurnServerUrl",
             "",
             new ConfigDescription("Optional custom TURN relay for automatic fallback (turn: over UDP/TCP, turns: over TLS/TCP, or turns: over DTLS/UDP). Leave empty to use the project's managed TURN credentials fetched at runtime."));
@@ -827,7 +833,7 @@ public class VoiceChatLocalSettings
                 SpeakingBarNamePosition, SpeakingBarBackdrop, SpeakingBarScale, SpeakingBarFixedAllPlayers,
                 SpeakingBarLivePreview, MeetingSpeakingOverlay, OverlayScale,
                 DebugVoiceStats, SyntheticMicTone, ShowFake15Players, MicCalibrationDiagnostics,
-                UpdateNotificationsEnabled
+                UpdateNotificationsEnabled, OfficialVoiceLobbies
             };
             foreach (var entry in personal)
                 entry.BoxedValue = entry.DefaultValue;

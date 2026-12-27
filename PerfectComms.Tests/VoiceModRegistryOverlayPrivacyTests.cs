@@ -323,6 +323,8 @@ public sealed class VoiceModRegistryOverlayPrivacyTests : IDisposable
         Type playerType = typeof(VoiceOverlayViewerContext)
             .GetProperty("Viewer")!
             .PropertyType;
-        return RuntimeHelpers.GetUninitializedObject(playerType);
+        var player = RuntimeHelpers.GetUninitializedObject(playerType);
+        GC.SuppressFinalize(player);
+        return player;
     }
 }

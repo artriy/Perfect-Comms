@@ -22,7 +22,7 @@ namespace VoiceChatPlugin;
 public class VoiceChatPluginMain : BasePlugin
 {
     public const string Id = "com.edgetel.perfectcomms";
-    public const string Version = "4.2.0";
+    public const string Version = "4.3.0";
     public static ManualLogSource Logger { get; private set; } = null!;
     internal static ConfigFile PluginConfig { get; private set; } = null!;
     private static PerfectCommsConfigStore? _configStore;
@@ -104,6 +104,7 @@ public class VoiceChatPluginMain : BasePlugin
             message => Log.LogWarning(message));
         PluginConfig = _configStore.Config;
         VoiceModConfigPersistence.Config = PluginConfig;
+        VoiceChatLocalSettings.RefreshDeviceLists();
         VoiceSettings.Instance = new VoiceChatLocalSettings(PluginConfig);
         VoiceSettings.Instance.WireRuntimeHandlers();
         VoiceChatKeybinds.Initialize(PluginConfig);
@@ -124,7 +125,8 @@ public class VoiceChatPluginMain : BasePlugin
         ApplyHarmonyPatchesResiliently();
         IL2CPPChainloader.Instance.Finished += () =>
         {
-            VoiceJoinGuard.Initialize(Harmony, IL2CPPChainloader.Instance.Plugins.ContainsKey("gg.reactor.api"));
+            bool reactor = IL2CPPChainloader.Instance.Plugins.ContainsKey("gg.reactor.api");
+            VoiceJoinGuard.Initialize(Harmony, reactor, reactor && VoiceReactorRpc.Register(this));
             VoiceReactorCredits.Register(Harmony);
         };
         VanillaLobbyPatchDiagnostics.LogPatchState(Harmony);

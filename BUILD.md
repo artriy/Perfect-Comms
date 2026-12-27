@@ -88,10 +88,15 @@ APM libraries.
 Desktop helpers require sidecar protocol 18 for OBS recording control and
 privacy-safe recording metadata; Pion ABI remains 3. Rebuild every platform's
 helper and Pion companion together; older binaries must not be packaged.
-Public fanout and ICE behavior are unchanged.
-Voice clients use game protocol 8 and host-settings schema 5 for the default-off
-ghost-listening rule and its restricted task audience. All voice participants must
-update together; the mobile interop contract remains ABI 5.
+Voice clients use game protocol 9 and host-settings schema 5. All voice participants
+must update together. The mobile interop contract remains ABI 5.
+
+Standalone voice uses targeted RPC 249. This ID is not reserved across mods.
+Reactor uses ID 0 in the Perfect Comms namespace, not the game's RPC 0. Neither
+mode probes other IDs. The merged Starlight interop probe passes native and managed
+SDP and ICE through the voice packet codecs in both directions. Set
+`PERFECTCOMMS_INTEROP_DIAGNOSTICS=1` to report peak voice packet sizes without
+logging connection addresses. The game transport adds its own headers.
 
 RustSec audits every native lockfile during CI. The desktop codec is the bundled
 libopus 1.6.1 source from the pinned `opusic-sys` binding, compiled with DRED on

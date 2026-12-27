@@ -1,10 +1,9 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Threading;
-using HarmonyLib;
-using Hazel;
 
 namespace VoiceChatPlugin.VoiceChat;
 
@@ -28,8 +27,7 @@ internal readonly record struct SignalingSubscription(long Id)
 
 internal static class AmongUsRpcSignaling
 {
-    public const byte SignalingRpcId = 209;
-    internal const int MaxDecompressedPayloadBytes = 256 * 1024;
+    internal const int MaxFrameBytes = VoiceProtocol.MaxSdpPayloadBytes + 128;
     private static readonly object SubscriberSync = new();
     private static readonly SignalingHelloMailbox DeferredHellos = new();
     private static Action<int, SignalMsgType, byte[]>? _subscriber;
@@ -177,119 +175,93 @@ internal static class AmongUsRpcSignaling
 
     public static bool Send(int targetClientId, SignalMsgType type, byte[] payload)
     {
-        if (!VoiceMembership.CanExchangeVoice(targetClientId)) return false;
-        payload ??= Array.Empty<byte>();
-        var client = AmongUsClient.Instance;
-        var localPlayer = PlayerControl.LocalPlayer;
-        var payloadBytes = payload.Length;
-        if (targetClientId < 0)
-        {
-            LogReject("tx", -1, targetClientId, type, payloadBytes, 0, "invalid-target");
-            return false;
-        }
-        if (client == null)
-        {
-            LogReject("tx", -1, targetClientId, type, payloadBytes, 0, "client-unavailable");
-            return false;
-        }
-        if (localPlayer == null)
-        {
-            LogReject("tx", client.ClientId, targetClientId, type, payloadBytes, 0, "local-player-unavailable");
-            return false;
-        }
-
+        if (!VoiceMembership.CanExchangeVoice(targetClientId) || !ValidSize(type, payload.Length)) return false;
         try
         {
             var frame = Frame(type, payload);
-            var writer = client.StartRpcImmediately(
-                localPlayer.NetId,
-                SignalingRpcId,
-                SendOption.Reliable,
-                targetClientId);
-            writer.WriteBytesAndSize(frame);
-            client.FinishRpcImmediately(writer);
-            VoiceDiagnostics.Log(
-                "signaling.rpc.tx",
-                $"sender={client.ClientId} target={targetClientId} type={type} payloadBytes={payloadBytes} wireBytes={frame.Length} {DescribePayload(type, payload)}");
+            if (!VoiceRpc.Send(targetClientId, VoiceRpcKind.Signal, frame)) return false;
+            if (VoiceDiagnostics.IsEnabled)
+                VoiceDiagnostics.Log("signaling.rpc.tx",
+                    $"target={targetClientId} type={type} payloadBytes={payload.Length} frameBytes={frame.Length} {DescribePayload(type, payload)}");
             return true;
         }
         catch (Exception ex)
         {
-            // A peer can disappear between roster polling and this reliable send. Never let a
-            // signaling race escape into the game's main loop.
-            VoiceDiagnostics.Log(
-                "signaling.rpc.send-error",
-                $"sender={client.ClientId} target={targetClientId} type={type} payloadBytes={payloadBytes} stage=send errorType={ex.GetType().Name} error=\"{LogSafe(ex.Message)}\"");
+            VoiceDiagnostics.Log("signaling.rpc.send-error",
+                $"target={targetClientId} type={type} payloadBytes={payload.Length} errorType={ex.GetType().Name}");
             return false;
         }
     }
 
+    private static bool ValidSize(SignalMsgType type, int length) => type switch
+    {
+        SignalMsgType.Hello or SignalMsgType.Bye or SignalMsgType.Restart or SignalMsgType.IceRestartRequest => length == 16,
+        SignalMsgType.IceMode => length == 17,
+        SignalMsgType.Candidate => length is >= 18 and <= VoiceProtocol.MaxCandidatePayloadBytes,
+        SignalMsgType.Offer or SignalMsgType.Answer or SignalMsgType.IceRestartOffer =>
+            length is > 20 and <= VoiceProtocol.MaxSdpPayloadBytes,
+        _ => false
+    };
+
     public static byte[] Frame(SignalMsgType type, byte[] payload)
     {
-        var body = IsCompressed(type) ? Gzip(payload ?? Array.Empty<byte>()) : (payload ?? Array.Empty<byte>());
-        if (body.Length > ushort.MaxValue)
-            throw new ArgumentException($"signaling payload too large: {body.Length}");
-
-        var frame = new byte[3 + body.Length];
+        if (!ValidSize(type, payload.Length)) throw new ArgumentException("Invalid signal size", nameof(payload));
+        byte[] frame;
+        if (IsCompressed(type))
+        {
+            using var output = new MemoryStream();
+            output.Position = 3;
+            using (var gzip = new GZipStream(output, CompressionLevel.Optimal, leaveOpen: true))
+                gzip.Write(payload, 0, payload.Length);
+            frame = output.ToArray();
+        }
+        else
+        {
+            frame = new byte[3 + payload.Length];
+            payload.CopyTo(frame, 3);
+        }
         frame[0] = (byte)type;
-        frame[1] = (byte)(body.Length >> 8);
-        frame[2] = (byte)(body.Length & 0xFF);
-        Buffer.BlockCopy(body, 0, frame, 3, body.Length);
+        BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(1), (ushort)payload.Length);
         return frame;
     }
 
     public static bool TryParse(byte[] frame, out SignalMsgType type, out byte[] payload)
-        => TryParse(frame, out type, out payload, out _);
-
-    private static bool TryParse(
-        byte[] frame,
-        out SignalMsgType type,
-        out byte[] payload,
-        out string failureReason)
     {
-        type = SignalMsgType.Hello;
+        type = default;
         payload = Array.Empty<byte>();
-        failureReason = string.Empty;
-        if (frame == null)
+        if (frame == null || frame.Length is < 3 or > MaxFrameBytes) return false;
+        type = (SignalMsgType)frame[0];
+        int length = BinaryPrimitives.ReadUInt16BigEndian(frame.AsSpan(1));
+        if (!ValidSize(type, length)) return false;
+        if (!IsCompressed(type))
         {
-            failureReason = "frame-null";
-            return false;
+            if (frame.Length != 3 + length) return false;
+            payload = frame[3..];
+            return true;
         }
-        if (frame.Length < 3)
-        {
-            failureReason = "header-too-short";
-            return false;
-        }
+        if (frame.Length < 21 || frame[3] != 0x1f || frame[4] != 0x8b || frame[5] != 8 || frame[6] != 0 ||
+            BinaryPrimitives.ReadUInt32LittleEndian(frame.AsSpan(frame.Length - 4)) != length) return false;
 
-        var rawType = frame[0];
-        if (rawType > (byte)SignalMsgType.IceRestartOffer)
-        {
-            failureReason = $"unknown-type-{rawType}";
-            return false;
-        }
-
-        var length = (frame[1] << 8) | frame[2];
-        if (frame.Length != 3 + length)
-        {
-            failureReason = $"length-mismatch-declared-{length}-actual-{frame.Length - 3}";
-            return false;
-        }
-
-        var body = new byte[length];
-        Buffer.BlockCopy(frame, 3, body, 0, length);
-
-        type = (SignalMsgType)rawType;
         try
         {
-            payload = IsCompressed(type) ? Gunzip(body) : body;
+            using var input = new MemoryStream(frame, 3, frame.Length - 3, writable: false);
+            using var gzip = new GZipStream(input, CompressionMode.Decompress);
+            var result = new byte[length];
+            int offset = 0;
+            while (offset < length)
+            {
+                int read = gzip.Read(result, offset, length - offset);
+                if (read == 0) return false;
+                offset += read;
+            }
+            if (gzip.ReadByte() != -1) return false;
+            payload = result;
+            return true;
         }
-        catch (Exception ex)
+        catch (InvalidDataException)
         {
-            failureReason = $"decompress-{ex.GetType().Name}";
             return false;
         }
-
-        return true;
     }
 
     private static bool IsCompressed(SignalMsgType type)
@@ -307,52 +279,26 @@ internal static class AmongUsRpcSignaling
             case SignalMsgType.Offer:
             case SignalMsgType.Answer:
             case SignalMsgType.IceRestartOffer:
-                return SignalPayload.TryReadSdp(payload, out var negotiationId, out var sdpType, out var sdp)
+                return SignalPayload.TryReadScopedSdp(payload, out _, out var negotiationId, out var sdpType, out var sdp)
                     ? $"negotiation={negotiationId} sdpType={LogSafe(sdpType)} sdpBytes={Encoding.UTF8.GetByteCount(sdp)}"
                     : "metadata=unparseable";
             case SignalMsgType.Candidate:
-                return SignalPayload.TryReadCandidate(payload, out var candidateNegotiationId, out var candidate)
+                return SignalPayload.TryReadScopedCandidate(payload, out _, out var candidateNegotiationId, out var candidate)
                     ? $"negotiation={candidateNegotiationId} candidateBytes={Encoding.UTF8.GetByteCount(candidate)}"
                     : "metadata=unparseable";
             case SignalMsgType.IceMode:
                 if (SignalPayload.TryReadIceMode(payload, out var iceSession, out var iceNegotiation, out var scopedRelayOnly))
                     return $"session={iceSession} negotiation={iceNegotiation} relayOnly={scopedRelayOnly.ToString().ToLowerInvariant()}";
-                return SignalPayload.TryReadIceMode(payload, out var relayOnly)
-                    ? $"relayOnly={relayOnly.ToString().ToLowerInvariant()} legacy=true"
-                    : "metadata=unparseable";
+                return "metadata=unparseable";
             case SignalMsgType.Bye:
             case SignalMsgType.Restart:
             case SignalMsgType.IceRestartRequest:
                 if (SignalPayload.TryReadControl(payload, out var controlSession, out var controlNegotiation))
                     return $"session={controlSession} negotiation={controlNegotiation}";
-                return payload.Length == 0 ? "metadata=empty legacy=true" : "metadata=unexpected-payload";
+                return "metadata=unexpected-payload";
             default:
                 return "metadata=unknown-type";
         }
-    }
-
-    private static void LogReject(
-        string direction,
-        int senderClientId,
-        int targetClientId,
-        SignalMsgType type,
-        int payloadBytes,
-        int wireBytes,
-        string reason)
-        => LogReject(direction, senderClientId, targetClientId, type.ToString(), payloadBytes, wireBytes, reason);
-
-    private static void LogReject(
-        string direction,
-        int senderClientId,
-        int targetClientId,
-        string type,
-        int payloadBytes,
-        int wireBytes,
-        string reason)
-    {
-        VoiceDiagnostics.Log(
-            "signaling.rpc.reject",
-            $"direction={direction} sender={senderClientId} target={targetClientId} type={type} payloadBytes={payloadBytes} wireBytes={wireBytes} reason={reason}");
     }
 
     private static string LogSafe(string? value)
@@ -360,31 +306,6 @@ internal static class AmongUsRpcSignaling
         if (string.IsNullOrEmpty(value)) return "none";
         var sanitized = value.Replace('\\', '/').Replace('"', '\'').Replace('\r', ' ').Replace('\n', ' ');
         return sanitized.Length <= 160 ? sanitized : sanitized.Substring(0, 160);
-    }
-
-    private static byte[] Gzip(byte[] data)
-    {
-        using var output = new MemoryStream();
-        using (var gzip = new GZipStream(output, CompressionLevel.Optimal, leaveOpen: true))
-            gzip.Write(data, 0, data.Length);
-        return output.ToArray();
-    }
-
-    private static byte[] Gunzip(byte[] data)
-    {
-        using var input = new MemoryStream(data);
-        using var gzip = new GZipStream(input, CompressionMode.Decompress);
-        using var output = new MemoryStream();
-        var buffer = new byte[8192];
-        while (true)
-        {
-            var read = gzip.Read(buffer, 0, buffer.Length);
-            if (read == 0) break;
-            if (output.Length + read > MaxDecompressedPayloadBytes)
-                throw new InvalidDataException("signaling payload exceeds decompression limit");
-            output.Write(buffer, 0, read);
-        }
-        return output.ToArray();
     }
 
     private static long NextSubscriberGenerationLocked()
@@ -411,7 +332,7 @@ internal static class AmongUsRpcSignaling
 
     private static bool IsCurrentRosterClient(int clientId)
     {
-        if (clientId < 0) return false;
+        if (clientId < 0 || !VoiceMembership.CanExchangeVoice(clientId)) return false;
         try
         {
             var client = AmongUsClient.Instance;
@@ -426,7 +347,7 @@ internal static class AmongUsRpcSignaling
         return false;
     }
 
-    private static void RemoveDeferredHello(int senderClientId, string reason)
+    internal static void RemoveDeferredHello(int senderClientId, string reason)
     {
         if (!TryGetCurrentScope(out var scope)) return;
         if (DeferredHellos.Remove(scope, senderClientId))
@@ -435,71 +356,17 @@ internal static class AmongUsRpcSignaling
                 $"sender={senderClientId} target={scope.LocalClientId} reason={reason} pending={DeferredHellos.Count}");
     }
 
-    [HarmonyPatch(typeof(PlayerControl), nameof(PlayerControl.HandleRpc))]
-    private static class PlayerControlHandleRpcPatch
+    internal static void Receive(PlayerControl player, int senderClientId, byte[] frame)
     {
-        public static void Postfix(PlayerControl __instance, byte __0, MessageReader __1)
-        {
-            if (__0 != SignalingRpcId) return;
+        if (!TryParse(frame, out var type, out var payload)) return;
+        if (VoiceDiagnostics.IsEnabled)
+            VoiceDiagnostics.Log("signaling.rpc.rx",
+                $"sender={senderClientId} type={type} payloadBytes={payload.Length} frameBytes={frame.Length} {DescribePayload(type, payload)}");
 
-            try
-            {
-                var frame = __1.ReadBytesAndSize();
-                var senderClientId = -1;
-                var clientInstance = AmongUsClient.Instance;
-                var targetClientId = clientInstance?.ClientId ?? -1;
-                if (clientInstance != null)
-                {
-                    // This resolves the owner of the routed PlayerControl object. HandleRpc does not
-                    // prove which network peer supplied that object id, so it is not hostile-peer auth.
-                    var client = clientInstance.GetClientFromCharacter(__instance);
-                    if (client != null) senderClientId = client.Id;
-                }
-
-                if (!VoiceMembership.CanExchangeVoice(senderClientId)) return;
-                if (frame == null)
-                {
-                    LogReject("rx", senderClientId, targetClientId, "unknown", 0, 0, "frame-null");
-                    return;
-                }
-                if (senderClientId < 0)
-                {
-                    LogReject("rx", senderClientId, targetClientId, frame.Length > 0 ? $"raw-{frame[0]}" : "unknown", 0, frame.Length, "sender-unresolved");
-                }
-
-                if (!TryParse(frame, out var type, out var payload, out var failureReason))
-                {
-                    LogReject("rx", senderClientId, targetClientId, frame.Length > 0 ? $"raw-{frame[0]}" : "unknown", 0, frame.Length, $"frame-parse-{failureReason}");
-                    return;
-                }
-
-                VoiceDiagnostics.Log(
-                    "signaling.rpc.rx",
-                    $"sender={senderClientId} target={targetClientId} type={type} payloadBytes={payload.Length} wireBytes={frame.Length} {DescribePayload(type, payload)}");
-
-                if (type == SignalMsgType.Bye)
-                    RemoveDeferredHello(senderClientId, "bye-received");
-
-                Action<int, SignalMsgType, byte[]>? handler;
-                lock (SubscriberSync)
-                    handler = _subscriber;
-                if (handler == null)
-                {
-                    if (type == SignalMsgType.Hello
-                        && senderClientId >= 0
-                        && DeferHello(senderClientId, unchecked((uint)__instance.NetId), payload, "no-subscriber"))
-                        return;
-                    LogReject("rx", senderClientId, targetClientId, type, payload.Length, frame.Length, "no-subscriber");
-                    return;
-                }
-                handler.Invoke(senderClientId, type, payload);
-            }
-            catch (Exception ex)
-            {
-                VoiceDiagnostics.Log(
-                    "signaling.rpc.error",
-                    $"stage=read-resolve-parse-dispatch errorType={ex.GetType().Name} error=\"{LogSafe(ex.Message)}\"");
-            }
-        }
+        if (type == SignalMsgType.Bye) RemoveDeferredHello(senderClientId, "bye-received");
+        Action<int, SignalMsgType, byte[]>? handler;
+        lock (SubscriberSync) handler = _subscriber;
+        if (handler != null) handler.Invoke(senderClientId, type, payload);
+        else if (type == SignalMsgType.Hello) DeferHello(senderClientId, player.NetId, payload, "no-subscriber");
     }
 }

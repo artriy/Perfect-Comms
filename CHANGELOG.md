@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Voice protocol 9 requires a matching Perfect Comms update on desktop and Android. Voice no longer uses RPCs 203, 205, or 209. Compatible Reactor servers use a separate Perfect Comms channel.
+- Official voice lobbies are experimental and off by default. Enable **Official voice lobbies** in Advanced before hosting or joining a new mod-only lobby. Other mods keep their matchmaking registration. Unsupported lobbies show why voice is off.
+- Large voice messages now travel in smaller packets. Voice retries missed join settings, limits repeated connection attempts, and ignores stale radio updates.
+- Fixed private Lovers radio for matching EHR v8.1.2 partners. Standalone version checks no longer move the scene reader shared with other mods.
 - Fixed desktop audio startup getting stuck on slow or unavailable network adapters. Main menu microphone and speaker tests now work without a voice connection.
 - Added more detail to optional diagnostics so network startup failures can be distinguished from microphone or speaker failures.
 

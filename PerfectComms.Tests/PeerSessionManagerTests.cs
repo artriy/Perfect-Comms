@@ -80,6 +80,10 @@ public sealed class PeerSessionManagerTests
     }
 
     private const long TestRemoteSessionId = 0x1234;
+    private static string SdpText(string session)
+        => $"v=0\r\no=- 123 1 IN IP4 127.0.0.1\r\ns={session}\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n";
+    private static string IceText(string id)
+        => $"candidate:1 1 udp 2122260223 192.0.2.1 5000 typ host ufrag {id}";
     private static byte[] CompatHello() => SignalPayload.Hello(PeerSessionManager.ProtocolVersion, PeerSessionManager.MinCompatibleVersion, TestRemoteSessionId);
     private static byte[] ScopedControl(long negotiationId) => SignalPayload.Control(TestRemoteSessionId, negotiationId);
     private static byte[] ScopedSdp(long negotiationId, string sdpType, string sdp)
@@ -100,18 +104,7 @@ public sealed class PeerSessionManagerTests
     [Fact]
     public void NegotiationPayloadsRoundTripAndRejectTrailingBytes()
     {
-        var sdp = SignalPayload.Sdp(42, "offer", "v=0");
-        Xunit.Assert.True(SignalPayload.TryReadSdp(sdp, out var sdpId, out var kind, out var text));
-        Xunit.Assert.Equal(42, sdpId);
-        Xunit.Assert.Equal("offer", kind);
-        Xunit.Assert.Equal("v=0", text);
-
-        var candidate = SignalPayload.Candidate(42, "candidate:1");
-        Xunit.Assert.True(SignalPayload.TryReadCandidate(candidate, out var candidateId, out var value));
-        Xunit.Assert.Equal(42, candidateId);
-        Xunit.Assert.Equal("candidate:1", value);
-
-        var scopedSdp = SignalPayload.Sdp(17, 42, "offer", "v=0");
+        var scopedSdp = SignalPayload.Sdp(17, 42, "offer", SdpText("voice"));
         Xunit.Assert.True(SignalPayload.TryReadScopedSdp(
             scopedSdp,
             out var sdpSession,
@@ -121,9 +114,9 @@ public sealed class PeerSessionManagerTests
         Xunit.Assert.Equal(17, sdpSession);
         Xunit.Assert.Equal(42, scopedSdpId);
         Xunit.Assert.Equal("offer", scopedKind);
-        Xunit.Assert.Equal("v=0", scopedText);
+        Xunit.Assert.Equal(SdpText("voice"), scopedText);
 
-        var scopedCandidate = SignalPayload.Candidate(17, 42, "candidate:1");
+        var scopedCandidate = SignalPayload.Candidate(17, 42, IceText("voice"));
         Xunit.Assert.True(SignalPayload.TryReadScopedCandidate(
             scopedCandidate,
             out var candidateSession,
@@ -131,26 +124,210 @@ public sealed class PeerSessionManagerTests
             out var scopedValue));
         Xunit.Assert.Equal(17, candidateSession);
         Xunit.Assert.Equal(42, scopedCandidateId);
-        Xunit.Assert.Equal("candidate:1", scopedValue);
+        Xunit.Assert.Equal(IceText("voice"), scopedValue);
 
         var control = SignalPayload.Control(17, 42);
         Xunit.Assert.True(SignalPayload.TryReadControl(control, out var sessionId, out var controlId));
         Xunit.Assert.Equal(17, sessionId);
         Xunit.Assert.Equal(42, controlId);
 
-        Xunit.Assert.False(SignalPayload.TryReadSdp(sdp.Concat(new byte[] { 0 }).ToArray(), out _, out _, out _));
-        Xunit.Assert.False(SignalPayload.TryReadCandidate(candidate.Take(7).ToArray(), out _, out _));
+        Xunit.Assert.False(SignalPayload.TryReadScopedSdp(scopedSdp[8..], out _, out _, out _, out _));
+        Xunit.Assert.False(SignalPayload.TryReadScopedCandidate(scopedCandidate[8..], out _, out _, out _));
         Xunit.Assert.False(SignalPayload.TryReadScopedSdp(scopedSdp.Concat(new byte[] { 0 }).ToArray(), out _, out _, out _, out _));
         Xunit.Assert.False(SignalPayload.TryReadScopedCandidate(scopedCandidate.Take(15).ToArray(), out _, out _, out _));
         Xunit.Assert.False(SignalPayload.TryReadControl(control.Concat(new byte[] { 0 }).ToArray(), out _, out _));
     }
 
     [Fact]
+    public void MalformedScopesAndLegacyControlsCannotChangeAnEstablishedPeer()
+    {
+        var transport = new MockTransport();
+        var sender = new MockSender();
+        var requests = new List<int>();
+        var manager = new PeerSessionManager(3, transport, sender, requestRelay: requests.Add);
+        manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
+        var generation = transport.LatestGeneration(7);
+        manager.OnLocalSdp(7, generation, "offer", SdpText("voice"), 1100);
+        var offer = Assert.Single(sender.Sent, message => message.Type == SignalMsgType.Offer);
+        Assert.True(SignalPayload.TryReadScopedSdp(offer.Payload, out _, out var negotiation, out _, out _));
+        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(negotiation, "answer", SdpText("voice")), 1200);
+        manager.OnPeerConnected(7, generation);
+        sender.Sent.Clear();
+
+        foreach (var invalid in new[]
+                 {
+                     CompatHello()[..8], CompatHello()[..15], CompatHello().Append((byte)1).ToArray(),
+                     SignalPayload.Hello(9, 0, 100), SignalPayload.Hello(9, -1, 100),
+                     SignalPayload.Hello(9, 10, 100), SignalPayload.Hello(-1, 1, 100),
+                     SignalPayload.Hello(9, 9, 0), SignalPayload.Hello(9, 9, -1),
+                 })
+        {
+            Assert.False(SignalPayload.TryReadHello(invalid, out _, out _, out _));
+            manager.OnSignal(7, SignalMsgType.Hello, invalid, 5000);
+        }
+        foreach (var control in new[]
+                 {
+                     Array.Empty<byte>(), ScopedControl(0), ScopedControl(-1),
+                     SignalPayload.Control(-1, negotiation), SignalPayload.Control(0, negotiation),
+                     ScopedControl(negotiation)[..15], ScopedControl(negotiation).Append((byte)1).ToArray(),
+                 })
+        {
+            manager.OnSignal(7, SignalMsgType.Bye, control, 5000);
+            manager.OnSignal(7, SignalMsgType.Restart, control, 5000);
+            manager.OnSignal(7, SignalMsgType.IceRestartRequest, control, 5000);
+        }
+        var invalidMode = ScopedIceMode(negotiation, true);
+        invalidMode[^1] = 2;
+        manager.OnSignal(7, SignalMsgType.IceMode, invalidMode, 5000);
+        manager.OnSignal(7, SignalMsgType.IceMode, new byte[] { 1 }, 5000);
+        manager.OnSignal(7, SignalMsgType.IceMode, ScopedIceMode(0, true), 5000);
+        Assert.Empty(sender.Sent);
+        Assert.Empty(transport.IceRestarts);
+        Assert.Empty(transport.Removed);
+        Assert.Empty(requests);
+        Assert.Equal(PeerState.Established, StateOf(manager, 7));
+
+        manager.OnSignal(7, SignalMsgType.IceMode, ScopedIceMode(negotiation, true), 5000);
+        Assert.Equal(new[] { 7 }, requests);
+    }
+
+    [Fact]
+    public void MalformedDescriptionsCannotConsumeAnOfferOrDisplaceTheCurrentPeer()
+    {
+        var transport = new MockTransport();
+        var manager = new PeerSessionManager(7, transport, new MockSender());
+        manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(1, "offer", SdpText("initial")), 1100);
+        manager.OnPeerConnected(3, transport.LatestGeneration(3));
+
+        var valid = SdpText("café");
+        var invalidUtf8 = ScopedSdp(2, "offer", valid);
+        invalidUtf8[Array.IndexOf(invalidUtf8, (byte)0xC3) + 1] = 0xFF;
+        var invalidType = ScopedSdp(2, "offer", valid);
+        invalidType[18] = 0xFF;
+        foreach (var payload in new[]
+                 {
+                     invalidUtf8, invalidType, ScopedSdp(2, "OFFER", valid), ScopedSdp(2, "pranswer", valid),
+                     ScopedSdp(2, "offer", ""), ScopedSdp(2, "offer", " \t"), ScopedSdp(2, "offer", IceText("host")),
+                     ScopedSdp(2, "offer", valid.Replace("v=0", "v=00")), ScopedSdp(2, "offer", SdpText("bad\0title")),
+                     ScopedSdp(2, "offer", valid.Replace("audio 9", "audio 65536")),
+                     ScopedSdp(2, "offer", valid + "a=candidate:invalid\r\n"),
+                     ScopedSdp(2, "offer", valid + "broken\r\n"), ScopedSdp(2, "offer", valid)[..^1],
+                     ScopedSdp(2, "offer", valid)[8..], ScopedSdp(0, "offer", valid), ScopedSdp(-1, "offer", valid),
+                     SignalPayload.Sdp(0, 2, "offer", valid), SignalPayload.Sdp(-1, 2, "offer", valid),
+                 })
+        {
+            Assert.False(SignalPayload.TryReadScopedSdp(payload, out _, out _, out _, out _));
+            manager.OnSignal(3, SignalMsgType.Offer, payload, 2000);
+        }
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(2, "answer", valid), 2000);
+        manager.OnSignal(3, SignalMsgType.IceRestartOffer, ScopedSdp(2, "answer", valid), 2000);
+        Assert.Empty(transport.Removed);
+        Assert.Empty(transport.IceRestarts);
+        Assert.Equal(PeerState.Established, StateOf(manager, 3));
+
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(2, "offer", valid), 2000);
+        Assert.Equal((3, "offer", valid), transport.RemoteSdp.Last());
+        Assert.Single(transport.Removed);
+    }
+
+    [Fact]
+    public void BodyLimitsIncludeScopeLengthsAndUtf8BytesInBothDirections()
+    {
+        var transport = new MockTransport();
+        var sender = new MockSender();
+        var manager = new PeerSessionManager(3, transport, sender);
+        manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
+        var generation = transport.LatestGeneration(7);
+        sender.Sent.Clear();
+
+        var padding = 16 * 1024 - 25 - System.Text.Encoding.UTF8.GetByteCount(SdpText("é"));
+        var exact = SdpText("é" + new string('x', padding));
+        var tooLarge = SdpText("é" + new string('x', padding + 1));
+        var prefix = IceText("host") + " extension ";
+        var candidate = prefix.PadRight(2 * 1024 - 18, 'a');
+        manager.OnLocalSdp(7, generation, "offer", tooLarge, 1100);
+        manager.OnLocalSdp(7, generation, "offer", SdpText("\uD800"), 1100);
+        manager.OnLocalSdp(7, generation, "answer", exact, 1100);
+        manager.OnLocalSdp(7, generation, "rollback", exact, 1100);
+        manager.OnLocalCandidate(7, generation, candidate + "a", 1100);
+        Assert.Empty(sender.Sent);
+        Assert.False(SignalPayload.TryReadScopedSdp(ScopedSdp(1, "offer", tooLarge), out _, out _, out _, out _));
+        Assert.False(SignalPayload.TryReadScopedCandidate(ScopedCandidate(1, candidate + "a"), out _, out _, out _));
+
+        manager.OnLocalSdp(7, generation, "offer", exact, 1200);
+        manager.OnLocalCandidate(7, generation, candidate, 1200);
+        var offer = Assert.Single(sender.Sent, m => m.Type == SignalMsgType.Offer);
+        var ice = Assert.Single(sender.Sent, m => m.Type == SignalMsgType.Candidate);
+        Assert.Equal(16 * 1024, offer.Payload.Length);
+        Assert.Equal(2 * 1024, ice.Payload.Length);
+        Assert.True(SignalPayload.TryReadScopedSdp(offer.Payload, out _, out _, out _, out var decodedSdp));
+        Assert.Equal(exact, decodedSdp);
+        Assert.True(SignalPayload.TryReadScopedCandidate(ice.Payload, out _, out _, out var decodedIce));
+        Assert.Equal(candidate, decodedIce);
+    }
+
+    [Fact]
+    public void IceRequiresCompleteNativeFieldsOrTheEmptyEndMarker()
+    {
+        var transport = new MockTransport();
+        var sender = new MockSender();
+        var manager = new PeerSessionManager(7, transport, sender);
+        manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(1, "offer", SdpText("initial")), 1100);
+        var generation = transport.LatestGeneration(3);
+        manager.OnLocalSdp(3, generation, "answer", SdpText("local"), 1200);
+        sender.Sent.Clear();
+
+        foreach (var text in new[]
+                 {
+                     " ", "candidate:", "candidate:foo", "not-an-ice-candidate", SdpText("invalid"),
+                     IceText("host") + "\r\n", IceText("host") + "\0", IceText("host") + " rport 65536",
+                     "candidate:1 0 udp 2345 192.0.2.1 5000 typ host", "candidate:1 257 udp 2345 192.0.2.1 5000 typ host",
+                     "candidate:1 1 udp 0 192.0.2.1 5000 typ host", "candidate:1 1 udp 2147483648 192.0.2.1 5000 typ host",
+                     "candidate:1 1 udp 2345 999.0.2.1 5000 typ host", "candidate:1 1 udp 2345 192.0.2.1 0 typ host",
+                     "candidate:1 1 udp 2345 192.0.2.1 65536 typ host", "candidate:1 1 tls 2345 192.0.2.1 5000 typ host",
+                     "candidate:1 1 udp 2345 192.0.2.1 5000 typ wrong", "candidate:1 1 udp 2345 192.0.2.1 5000 typ host raddr",
+                 })
+        {
+            manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(1, text), 1300);
+            manager.OnLocalCandidate(3, generation, text, 1300);
+        }
+        var invalidUtf8 = ScopedCandidate(1, IceText("a"));
+        invalidUtf8[^1] = 0xFF;
+        manager.OnSignal(3, SignalMsgType.Candidate, invalidUtf8, 1300);
+        manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(1, IceText("host"))[8..], 1300);
+        manager.OnSignal(3, SignalMsgType.Candidate, SignalPayload.Candidate(-1, 1, IceText("host")), 1300);
+        Assert.Empty(sender.Sent);
+        Assert.Empty(transport.Candidates);
+
+        var valid = new[]
+        {
+            "293147462 1 udp 2113938175 192.0.2.5 5001 typ host generation 0",
+            "candidate:2 1 tcp 2105458943 2001:db8::1 9 typ host tcptype passive",
+            "candidate:3 1 UDP 2345 abc-def.local 65535 typ host",
+            "4 1 udp 1023 192.0.2.4 1234 typ relay raddr 0.0.0.0 rport 0 generation 0",
+            string.Empty,
+        };
+        foreach (var text in valid)
+        {
+            manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(1, text), 1500);
+            manager.OnLocalCandidate(3, generation, text, 1500);
+        }
+        manager.Tick(1700);
+        manager.Tick(1900);
+        Assert.Equal(valid, transport.Candidates.Select(item => item.Candidate));
+        Assert.Equal(valid, sender.Sent.Select(message =>
+        {
+            Assert.True(SignalPayload.TryReadScopedCandidate(message.Payload, out _, out _, out var ice));
+            return ice;
+        }));
+    }
+
+    [Fact]
     public void ManagerSessionNonceIsNonzeroStableAcrossPeersAndRandomPerInstance()
     {
-        var discovery = SignalPayload.Hello(
-            PeerSessionManager.ProtocolVersion,
-            PeerSessionManager.MinCompatibleVersion);
+        var discovery = CompatHello();
         var firstSender = new MockSender();
         var firstManager = new PeerSessionManager(3, new MockTransport(), firstSender);
 
@@ -194,7 +371,7 @@ public sealed class PeerSessionManagerTests
     }
 
     [Fact]
-    public void CurrentDiscoveryUsesUnscopedHelloThenUpgradesToScopedHello()
+    public void DiscoveryUsesScopedHelloAndIgnoresLegacyHello()
     {
         var transport = new MockTransport();
         var sender = new MockSender();
@@ -202,28 +379,22 @@ public sealed class PeerSessionManagerTests
 
         manager.OnPlayerJoined(7, 1000);
         var discovery = sender.Sent.Single(message => message.Type == SignalMsgType.Hello);
-        Xunit.Assert.Equal(8, discovery.Payload.Length);
+        Xunit.Assert.Equal(16, discovery.Payload.Length);
         Xunit.Assert.True(SignalPayload.TryReadHello(
             discovery.Payload,
             out var version,
             out _,
             out var discoverySession));
         Xunit.Assert.Equal(PeerSessionManager.ProtocolVersion, version);
-        Xunit.Assert.Equal(0, discoverySession);
+        Xunit.Assert.True(discoverySession > 0);
 
-        manager.OnSignal(
-            7,
-            SignalMsgType.Hello,
-            SignalPayload.Hello(PeerSessionManager.ProtocolVersion, PeerSessionManager.MinCompatibleVersion),
-            1100);
+        manager.OnSignal(7, SignalMsgType.Hello, discovery.Payload[..8], 1100);
 
-        var scoped = sender.Sent.Last(message => message.Type == SignalMsgType.Hello);
-        Xunit.Assert.Equal(16, scoped.Payload.Length);
-        Xunit.Assert.True(SignalPayload.TryReadHello(scoped.Payload, out _, out _, out var scopedSession));
-        Xunit.Assert.True(scopedSession > 0);
+        Xunit.Assert.Single(sender.Sent);
         Xunit.Assert.Empty(transport.Added);
 
         manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1200);
+        Xunit.Assert.Equal(discoverySession, ScopedHelloSession(sender, 7));
         Xunit.Assert.Equal(PeerState.Offering, StateOf(manager, 7));
         Xunit.Assert.Single(transport.Added);
     }
@@ -243,7 +414,7 @@ public sealed class PeerSessionManagerTests
         var sender = new MockSender();
         var manager = new PeerSessionManager(3, transport, sender);
 
-        manager.OnSignal(7, SignalMsgType.Hello, SignalPayload.Hello(protocol, minimum));
+        manager.OnSignal(7, SignalMsgType.Hello, SignalPayload.Hello(protocol, minimum, TestRemoteSessionId));
 
         Xunit.Assert.Empty(transport.Added);
         Xunit.Assert.Empty(sender.Sent);
@@ -261,7 +432,7 @@ public sealed class PeerSessionManagerTests
         var manager = new PeerSessionManager(3, transport, sender);
 
         manager.OnPlayerJoined(7, 1000);
-        manager.OnSignal(7, SignalMsgType.Hello, SignalPayload.Hello(protocol, minimum), 1100);
+        manager.OnSignal(7, SignalMsgType.Hello, SignalPayload.Hello(protocol, minimum, TestRemoteSessionId), 1100);
         manager.Tick(100_000);
 
         Xunit.Assert.Equal(1, HelloCount(sender));
@@ -285,9 +456,9 @@ public sealed class PeerSessionManagerTests
         var transport = new MockTransport();
         var manager = new PeerSessionManager(7, transport, new MockSender(), relayAvailable: () => true);
 
-        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(1, "offer", "untrusted"));
-        manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(1, "candidate"));
-        manager.OnSignal(3, SignalMsgType.IceMode, SignalPayload.IceMode(true));
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(1, "offer", SdpText("untrusted")));
+        manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(1, IceText("candidate")));
+        manager.OnSignal(3, SignalMsgType.IceMode, ScopedIceMode(1, true));
 
         Xunit.Assert.Empty(transport.Added);
         Xunit.Assert.Empty(transport.RemoteSdp);
@@ -301,13 +472,13 @@ public sealed class PeerSessionManagerTests
         var answererTransport = new MockTransport();
         var answerer = new PeerSessionManager(7, answererTransport, new MockSender());
         answerer.OnSignal(3, SignalMsgType.Hello, CompatHello());
-        answerer.OnSignal(3, SignalMsgType.Offer, ScopedSdp(1, "answer", "wrong-kind"));
+        answerer.OnSignal(3, SignalMsgType.Offer, ScopedSdp(1, "answer", SdpText("wrong-kind")));
         Xunit.Assert.Empty(answererTransport.RemoteSdp);
 
         var offererTransport = new MockTransport();
         var offerer = new PeerSessionManager(3, offererTransport, new MockSender());
         offerer.OnSignal(7, SignalMsgType.Hello, CompatHello());
-        offerer.OnSignal(7, SignalMsgType.Answer, ScopedSdp(1, "offer", "wrong-kind"));
+        offerer.OnSignal(7, SignalMsgType.Answer, ScopedSdp(1, "offer", SdpText("wrong-kind")));
         Xunit.Assert.Empty(offererTransport.RemoteSdp);
     }
 
@@ -335,19 +506,19 @@ public sealed class PeerSessionManagerTests
         Xunit.Assert.Equal(new[] { true }, transportA.AddedOfferer);
         Xunit.Assert.Empty(transportB.Added);
 
-        managerA.OnLocalSdp(idB, transportA.AddedGenerations.Last(), "offer", "SDP_OFFER");
+        managerA.OnLocalSdp(idB, transportA.AddedGenerations.Last(), "offer", SdpText("SDP_OFFER"));
         Xunit.Assert.Equal(new[] { idA }, transportB.Added);
         Xunit.Assert.Equal(new[] { false }, transportB.AddedOfferer);
-        Xunit.Assert.Equal(new[] { (idA, "offer", "SDP_OFFER") }, transportB.RemoteSdp);
+        Xunit.Assert.Equal(new[] { (idA, "offer", SdpText("SDP_OFFER")) }, transportB.RemoteSdp);
 
-        managerB.OnLocalSdp(idA, transportB.AddedGenerations.Last(), "answer", "SDP_ANSWER");
-        Xunit.Assert.Equal(new[] { (idB, "answer", "SDP_ANSWER") }, transportA.RemoteSdp);
+        managerB.OnLocalSdp(idA, transportB.AddedGenerations.Last(), "answer", SdpText("SDP_ANSWER"));
+        Xunit.Assert.Equal(new[] { (idB, "answer", SdpText("SDP_ANSWER")) }, transportA.RemoteSdp);
 
-        managerA.OnLocalCandidate(idB, transportA.AddedGenerations.Last(), "cand_from_a");
-        managerB.OnLocalCandidate(idA, transportB.AddedGenerations.Last(), "cand_from_b");
+        managerA.OnLocalCandidate(idB, transportA.AddedGenerations.Last(), IceText("cand_from_a"));
+        managerB.OnLocalCandidate(idA, transportB.AddedGenerations.Last(), IceText("cand_from_b"));
 
-        Xunit.Assert.Equal(new[] { (idA, "cand_from_a") }, transportB.Candidates);
-        Xunit.Assert.Equal(new[] { (idB, "cand_from_b") }, transportA.Candidates);
+        Xunit.Assert.Equal(new[] { (idA, IceText("cand_from_a")) }, transportB.Candidates);
+        Xunit.Assert.Equal(new[] { (idB, IceText("cand_from_b")) }, transportA.Candidates);
 
         Xunit.Assert.True(managerA.TryGetPeerState(idB, out var stateA));
         Xunit.Assert.True(managerB.TryGetPeerState(idA, out var stateB));
@@ -396,7 +567,7 @@ public sealed class PeerSessionManagerTests
         Xunit.Assert.Equal(PeerState.Answering, StateOf(managerB, idA));
         Xunit.Assert.Equal(new[] { idB }, transportA.Added);
         Xunit.Assert.Empty(transportB.Added);
-        Xunit.Assert.Equal(3, HelloCount(senderA));
+        Xunit.Assert.Equal(2, HelloCount(senderA));
         Xunit.Assert.Equal(2, HelloCount(senderB));
     }
 
@@ -409,7 +580,7 @@ public sealed class PeerSessionManagerTests
         transport.PeerAdded = (clientId, isOfferer, _, generation) =>
         {
             if (isOfferer)
-                manager.OnLocalSdp(clientId, generation, "offer", "SYNCHRONOUS_OFFER");
+                manager.OnLocalSdp(clientId, generation, "offer", SdpText("SYNCHRONOUS_OFFER"));
         };
 
         manager.OnPlayerJoined(7, 1000);
@@ -493,7 +664,7 @@ public sealed class PeerSessionManagerTests
 
         Xunit.Assert.Equal(new[] { 7, 7 }, transport.Added);
         Xunit.Assert.All(transport.AddedGenerations, value => Xunit.Assert.Equal(generation, value));
-        manager.OnLocalSdp(7, generation, "offer", "RETRIED_ADD_OFFER", 1600);
+        manager.OnLocalSdp(7, generation, "offer", SdpText("RETRIED_ADD_OFFER"), 1600);
         Xunit.Assert.Contains(sender.Sent, message => message.Type == SignalMsgType.Offer);
     }
 
@@ -510,8 +681,8 @@ public sealed class PeerSessionManagerTests
         var manager = new PeerSessionManager(7, transport, new MockSender());
 
         manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
-        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(42, "offer", "REMOTE_OFFER"), 1000);
-        manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(42, "REMOTE_CANDIDATE"), 1100);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(42, "offer", SdpText("REMOTE_OFFER")), 1000);
+        manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(42, IceText("REMOTE_CANDIDATE")), 1100);
 
         Xunit.Assert.Single(transport.RemoteSdp);
         Xunit.Assert.Empty(transport.Candidates);
@@ -544,9 +715,9 @@ public sealed class PeerSessionManagerTests
         sender.TrySend = (_, type, _) =>
             type == SignalMsgType.Hello || type == SignalMsgType.Bye || permitSessionTraffic;
 
-        manager.OnLocalSdp(7, generation, "offer", "RETRY_OFFER", nowMs: 1000);
+        manager.OnLocalSdp(7, generation, "offer", SdpText("RETRY_OFFER"), nowMs: 1000);
         for (var index = 0; index < 70; index++)
-            manager.OnLocalCandidate(7, generation, $"CANDIDATE_{index:D2}", nowMs: 1000);
+            manager.OnLocalCandidate(7, generation, IceText($"CANDIDATE_{index:D2}"), nowMs: 1000);
 
         permitSessionTraffic = true;
         sender.Sent.Clear();
@@ -560,19 +731,17 @@ public sealed class PeerSessionManagerTests
             .ToArray();
         Xunit.Assert.NotEmpty(retried);
         Xunit.Assert.Equal(SignalMsgType.Offer, retried[0].Type);
-        Xunit.Assert.True(SignalPayload.TryReadSdp(
-            retried[0].Payload,
-            out _,
-            out var retriedSdpType,
-            out var retriedSdp));
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(retried[0].Payload, out _, out _,
+        out var retriedSdpType,
+        out var retriedSdp));
         Xunit.Assert.Equal("offer", retriedSdpType);
-        Xunit.Assert.Equal("RETRY_OFFER", retriedSdp);
+        Xunit.Assert.Equal(SdpText("RETRY_OFFER"), retriedSdp);
 
         var retriedCandidates = retried
             .Where(message => message.Type == SignalMsgType.Candidate)
             .Select(message =>
             {
-                Xunit.Assert.True(SignalPayload.TryReadCandidate(message.Payload, out _, out var candidate));
+                Xunit.Assert.True(SignalPayload.TryReadScopedCandidate(message.Payload, out _, out _, out var candidate));
                 return candidate;
             })
             .ToArray();
@@ -592,12 +761,12 @@ public sealed class PeerSessionManagerTests
         var manager = new PeerSessionManager(3, transport, sender);
         manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
         var generation = transport.LatestGeneration(7);
-        manager.OnLocalSdp(7, generation, "offer", "SENT_OFFER", nowMs: 1000);
+        manager.OnLocalSdp(7, generation, "offer", SdpText("SENT_OFFER"), nowMs: 1000);
         var candidateAttempts = 0;
         sender.TrySend = (_, type, _) => type != SignalMsgType.Candidate || ++candidateAttempts > 1;
 
-        manager.OnLocalCandidate(7, generation, "FIRST", nowMs: 1100);
-        manager.OnLocalCandidate(7, generation, "SECOND", nowMs: 1100);
+        manager.OnLocalCandidate(7, generation, IceText("FIRST"), nowMs: 1100);
+        manager.OnLocalCandidate(7, generation, IceText("SECOND"), nowMs: 1100);
 
         // FIRST reached the sender and failed. SECOND would succeed if attempted directly, but it
         // must wait behind FIRST so trickle ICE preserves the native callback order.
@@ -613,11 +782,11 @@ public sealed class PeerSessionManagerTests
             .Where(message => message.Type == SignalMsgType.Candidate)
             .Select(message =>
             {
-                Xunit.Assert.True(SignalPayload.TryReadCandidate(message.Payload, out _, out var candidate));
+                Xunit.Assert.True(SignalPayload.TryReadScopedCandidate(message.Payload, out _, out _, out var candidate));
                 return candidate;
             })
             .ToArray();
-        Xunit.Assert.Equal(new[] { "FIRST", "SECOND" }, candidates);
+        Xunit.Assert.Equal(new[] { IceText("FIRST"), IceText("SECOND") }, candidates);
         Xunit.Assert.Equal(3, candidateAttempts);
     }
 
@@ -629,12 +798,12 @@ public sealed class PeerSessionManagerTests
         var manager = new PeerSessionManager(7, transport, sender);
         const long negotiationId = 9001;
         manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
-        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(negotiationId, "offer", "REMOTE_OFFER"), 2000);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(negotiationId, "offer", SdpText("REMOTE_OFFER")), 2000);
         var generation = transport.LatestGeneration(3);
         var answerAttempts = 0;
         sender.TrySend = (_, type, _) => type != SignalMsgType.Answer || ++answerAttempts > 1;
 
-        manager.OnLocalSdp(3, generation, "answer", "RETRY_ANSWER", nowMs: 2000);
+        manager.OnLocalSdp(3, generation, "answer", SdpText("RETRY_ANSWER"), nowMs: 2000);
 
         Xunit.Assert.Equal(1, answerAttempts);
         Xunit.Assert.Equal(PeerState.Answering, StateOf(manager, 3));
@@ -647,14 +816,127 @@ public sealed class PeerSessionManagerTests
         Xunit.Assert.Equal(2, answerAttempts);
         Xunit.Assert.Equal(PeerState.Connected, StateOf(manager, 3));
         var answer = sender.Sent.Last(message => message.Type == SignalMsgType.Answer);
-        Xunit.Assert.True(SignalPayload.TryReadSdp(
-            answer.Payload,
-            out var retriedNegotiationId,
-            out var sdpType,
-            out var sdp));
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(answer.Payload, out _, out var retriedNegotiationId,
+        out var sdpType,
+        out var sdp));
         Xunit.Assert.Equal(negotiationId, retriedNegotiationId);
         Xunit.Assert.Equal("answer", sdpType);
-        Xunit.Assert.Equal("RETRY_ANSWER", sdp);
+        Xunit.Assert.Equal(SdpText("RETRY_ANSWER"), sdp);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public void FirstAnswerOwnsTheNativeWriteUntilItCompletes(bool acknowledge, bool failFirst)
+    {
+        var permit = !failFirst;
+        var transport = new MockTransport
+        {
+            RequiresNativeOperationAcknowledgements = acknowledge,
+            TrySetRemoteSdp = (_, _, _) => permit
+        };
+        var sender = new MockSender();
+        var manager = new PeerSessionManager(3, transport, sender);
+        manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
+        var generation = transport.LatestGeneration(7);
+        if (acknowledge) manager.OnNativeOperationApplied(7, generation, "native-peer-added", 1100);
+        manager.OnLocalSdp(7, generation, "offer", SdpText("local"), 1200);
+        var offer = Assert.Single(sender.Sent, message => message.Type == SignalMsgType.Offer);
+        Assert.True(SignalPayload.TryReadScopedSdp(offer.Payload, out _, out var id, out _, out _));
+        var first = ScopedSdp(id, "answer", SdpText("first"));
+        var conflict = ScopedSdp(id, "answer", SdpText("second"));
+        manager.OnSignal(7, SignalMsgType.Answer, first, 1300);
+        manager.OnSignal(7, SignalMsgType.Answer, first, 1400);
+        manager.OnSignal(7, SignalMsgType.Answer, conflict, 1500);
+        manager.OnSignal(7, SignalMsgType.Candidate, ScopedCandidate(id, IceText("peer")), 1500);
+        manager.OnLocalSdp(7, generation, "offer", SdpText("duplicate"), 1500);
+        manager.Tick(1799);
+        Assert.Single(transport.RemoteSdp);
+        Assert.Empty(transport.Candidates);
+        Assert.Equal(PeerState.Offering, StateOf(manager, 7));
+
+        permit = true;
+        manager.Tick(1800);
+        if (acknowledge)
+        {
+            manager.OnSignal(7, SignalMsgType.Answer, conflict, 1801);
+            Assert.Empty(transport.Candidates);
+            manager.OnNativeOperationApplied(7, generation, "native-remote-sdp-applied", 1900);
+        }
+        manager.OnSignal(7, SignalMsgType.Answer, conflict, 2000);
+        Assert.Equal(failFirst ? 2 : 1, transport.RemoteSdp.Count);
+        Assert.All(transport.RemoteSdp, description => Assert.Equal((7, "answer", SdpText("first")), description));
+        Assert.Equal(new[] { (7, IceText("peer")) }, transport.Candidates);
+        Assert.Equal(PeerState.Connected, StateOf(manager, 7));
+    }
+
+    [Fact]
+    public void RemoteChurnIsBoundedWithoutBlockingRequestedRestartsOrManualRefresh()
+    {
+        var transport = new MockTransport();
+        var sender = new MockSender();
+        var manager = new PeerSessionManager(7, transport, sender);
+        manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
+        void Offer(long id, long nowMs)
+            => manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(id, "offer", SdpText($"offer{id}")), nowMs);
+
+        Offer(1, 1100);
+        Offer(2, 1200);
+        var current = transport.LatestGeneration(3);
+        manager.OnLocalSdp(3, current, "answer", SdpText("answer"), 1250);
+        manager.OnPeerConnected(3, current);
+        for (var id = 3; id <= 30; id++) Offer(id, 1300 + id);
+        manager.OnSignal(3, SignalMsgType.IceRestartOffer, ScopedSdp(31, "offer", SdpText("ice")), 1400);
+        Assert.Equal(2, transport.Added.Count);
+        Assert.Single(transport.Removed);
+        Assert.Empty(transport.IceRestarts);
+        Assert.Equal(PeerState.Established, StateOf(manager, 3));
+
+        Assert.Equal(1, manager.RestartIceAfterNetworkChange(1500));
+        manager.OnSignal(3, SignalMsgType.IceRestartOffer, ScopedSdp(32, "offer", SdpText("restart")), 1600);
+        Assert.Equal(new[] { (3, false, false) }, transport.IceRestarts);
+        Assert.Equal((3, "offer", SdpText("restart")), transport.RemoteSdp.Last());
+        manager.RebuildAll(1700);
+        Assert.Contains(sender.Sent, message => message.Type == SignalMsgType.Restart);
+        Offer(33, 1800);
+        Assert.Equal((3, "offer", SdpText("offer33")), transport.RemoteSdp.Last());
+        Offer(34, 4199);
+        Assert.Equal(3, transport.Added.Count);
+        Offer(34, 4200);
+        Assert.Equal(4, transport.Added.Count);
+        Assert.Equal((3, "offer", SdpText("offer34")), transport.RemoteSdp.Last());
+    }
+
+    [Fact]
+    public void SessionReplacementFloodCannotDisplaceTheAcknowledgedSessionOrDelayRejoin()
+    {
+        var transport = new MockTransport();
+        var sender = new MockSender();
+        var manager = new PeerSessionManager(3, transport, sender);
+        void Hello(long session, long nowMs)
+            => manager.OnSignal(7, SignalMsgType.Hello, SignalPayload.Hello(9, 9, session), nowMs);
+
+        Hello(1, 1000);
+        Hello(2, 1100);
+        var generation = transport.LatestGeneration(7);
+        manager.OnPeerConnected(7, generation);
+        sender.Sent.Clear();
+        for (var session = 3; session <= 50; session++) Hello(session, 1200 + session);
+        Hello(1, 4099);
+        Hello(51, 4099);
+        Assert.Equal(2, transport.Added.Count);
+        Assert.Single(transport.Removed);
+        Assert.Empty(sender.Sent);
+        Assert.Equal(PeerState.Established, StateOf(manager, 7));
+
+        Hello(51, 4100);
+        Assert.Equal(3, transport.Added.Count);
+        manager.OnPlayerLeft(7);
+        manager.OnPlayerJoined(7, 4150);
+        Hello(52, 4200);
+        Assert.Equal(4, transport.Added.Count);
+        Assert.Equal(PeerState.Offering, StateOf(manager, 7));
     }
 
     [Fact]
@@ -719,7 +1001,7 @@ public sealed class PeerSessionManagerTests
         int original = transport.LatestGeneration(7);
         manager.OnPeerConnected(7, original);
         Xunit.Assert.Equal(1, manager.RestartIceAfterNetworkChange(5000));
-        manager.OnLocalSdp(7, original, "offer", "RESTART", 5100);
+        manager.OnLocalSdp(7, original, "offer", SdpText("RESTART"), 5100);
         Xunit.Assert.Contains(sender.Sent, message => message.Type == SignalMsgType.IceRestartOffer);
         sender.Sent.Clear();
         sender.TrySend = (_, type, _) => !failFirstAck || type != SignalMsgType.Hello;
@@ -730,20 +1012,20 @@ public sealed class PeerSessionManagerTests
         if (failFirstAck)
         {
             sender.TrySend = null;
-            manager.OnLocalSdp(7, original, "offer", "LATE RESTART", 5300);
-            manager.OnLocalCandidate(7, original, "late candidate", 5400);
+            manager.OnLocalSdp(7, original, "offer", SdpText("late"), 5300);
+            manager.OnLocalCandidate(7, original, IceText("late"), 5400);
             Xunit.Assert.All(sender.Sent, message => Xunit.Assert.Equal(SignalMsgType.Hello, message.Type));
             manager.Tick(5700);
         }
         int replacement = transport.LatestGeneration(7);
         Xunit.Assert.NotEqual(original, replacement);
-        manager.OnLocalSdp(7, original, "offer", "STALE", 5800);
-        manager.OnLocalSdp(7, replacement, "offer", "FRESH", 5900);
+        manager.OnLocalSdp(7, original, "offer", SdpText("stale"), 5800);
+        manager.OnLocalSdp(7, replacement, "offer", SdpText("FRESH"), 5900);
 
         Xunit.Assert.DoesNotContain(sender.Sent, message => message.Type == SignalMsgType.IceRestartOffer);
         var offer = Xunit.Assert.Single(sender.Sent, message => message.Type == SignalMsgType.Offer);
         Xunit.Assert.True(SignalPayload.TryReadScopedSdp(offer.Payload, out _, out _, out _, out var sdp));
-        Xunit.Assert.Equal("FRESH", sdp);
+        Xunit.Assert.Equal(SdpText("FRESH"), sdp);
     }
 
     [Fact]
@@ -754,9 +1036,9 @@ public sealed class PeerSessionManagerTests
         var manager = new PeerSessionManager(7, transport, sender);
 
         manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
-        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(9000, "offer", "OLD_OFFER"), 1100);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(9000, "offer", SdpText("OLD_OFFER")), 1100);
         var oldGeneration = transport.LatestGeneration(3);
-        manager.OnLocalSdp(3, oldGeneration, "answer", "OLD_ANSWER", nowMs: 1200);
+        manager.OnLocalSdp(3, oldGeneration, "answer", SdpText("OLD_ANSWER"), nowMs: 1200);
         manager.OnPeerConnected(3, oldGeneration);
         transport.Added.Clear();
         transport.AddedGenerations.Clear();
@@ -778,12 +1060,12 @@ public sealed class PeerSessionManagerTests
         manager.OnSignal(
             3,
             SignalMsgType.Offer,
-            SignalPayload.Sdp(TestRemoteSessionId + 1, 1, "offer", "FRESH_OFFER"),
+            SignalPayload.Sdp(TestRemoteSessionId + 1, 1, "offer", SdpText("FRESH_OFFER")),
             4100);
 
         Xunit.Assert.Equal(new[] { 3 }, transport.Added);
         Xunit.Assert.NotEqual(oldGeneration, transport.LatestGeneration(3));
-        Xunit.Assert.Equal(new[] { (3, "offer", "FRESH_OFFER") }, transport.RemoteSdp);
+        Xunit.Assert.Equal(new[] { (3, "offer", SdpText("FRESH_OFFER")) }, transport.RemoteSdp);
     }
 
     [Fact]
@@ -835,22 +1117,229 @@ public sealed class PeerSessionManagerTests
         const long negotiationId = 1234;
 
         manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
-        manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(negotiationId, "EARLY_ONE"), 1100);
-        manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(negotiationId, "EARLY_TWO"), 1200);
-        manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(negotiationId, "EARLY_ONE"), 1300);
+        manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(negotiationId, IceText("EARLY_ONE")), 1100);
+        manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(negotiationId, IceText("EARLY_TWO")), 1200);
+        manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(negotiationId, IceText("EARLY_ONE")), 1300);
 
         Xunit.Assert.Empty(transport.Added);
         Xunit.Assert.Empty(transport.Candidates);
 
-        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(negotiationId, "offer", "SDP_OFFER"), 1400);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(negotiationId, "offer", SdpText("SDP_OFFER")), 1400);
 
         Xunit.Assert.Equal(new[] { 3 }, transport.Added);
-        Xunit.Assert.Equal(new[] { (3, "offer", "SDP_OFFER") }, transport.RemoteSdp);
-        Xunit.Assert.Equal(new[] { (3, "EARLY_ONE"), (3, "EARLY_TWO") }, transport.Candidates);
+        Xunit.Assert.Equal(new[] { (3, "offer", SdpText("SDP_OFFER")) }, transport.RemoteSdp);
+        Xunit.Assert.Equal(new[] { (3, IceText("EARLY_ONE")), (3, IceText("EARLY_TWO")) }, transport.Candidates);
         var diagnostics = manager.GetDiagnosticsSnapshot();
         Xunit.Assert.Equal(3, diagnostics.RemoteCandidatesReceived);
         Xunit.Assert.Equal(2, diagnostics.RemoteCandidatesForwarded);
         Xunit.Assert.Equal(0, diagnostics.RejectedCandidates);
+    }
+
+    [Fact]
+    public void EarlyLocalIceWaitsForTheOfferAndNeverOutlivesAReentrantRemoval()
+    {
+        var transport = new MockTransport();
+        var sender = new MockSender();
+        var manager = new PeerSessionManager(3, transport, sender);
+        manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
+        var generation = transport.LatestGeneration(7);
+        sender.Sent.Clear();
+        manager.OnLocalCandidate(7, generation, IceText("early"), 1100);
+        manager.OnLocalCandidate(7, generation, IceText("next"), 1100);
+        Assert.Empty(sender.Sent);
+        sender.Forward = (_, type, _) =>
+        {
+            if (type == SignalMsgType.Candidate)
+                manager.OnPlayerLeft(7);
+        };
+        manager.OnLocalSdp(7, generation, "offer", SdpText("local"), 1200);
+        Assert.Equal(new[] { SignalMsgType.Offer, SignalMsgType.Candidate, SignalMsgType.Bye },
+            sender.Sent.Select(message => message.Type));
+        Assert.False(manager.TryGetPeerState(7, out _));
+    }
+
+    [Fact]
+    public void SynchronousReplacementOfferIsAcceptedOnlyDuringTheSuccessfulAcknowledgement()
+    {
+        var transport = new MockTransport();
+        var sender = new MockSender();
+        var manager = new PeerSessionManager(7, transport, sender);
+        manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(99, "offer", SdpText("old")), 1100);
+        manager.OnPeerConnected(3, transport.LatestGeneration(3));
+        sender.TrySend = (_, _, _) => false;
+        manager.OnSignal(3, SignalMsgType.Hello, SignalPayload.Hello(9, 9, 17), 1200);
+        var replacement = SignalPayload.Sdp(17, 1, "offer", SdpText("replacement"));
+        manager.OnSignal(3, SignalMsgType.Offer, replacement, 1300);
+        Assert.Empty(transport.Removed);
+        Assert.Equal(PeerState.Established, StateOf(manager, 3));
+
+        sender.TrySend = null;
+        sender.Forward = (_, type, _) =>
+        {
+            if (type == SignalMsgType.Hello)
+                manager.OnSignal(3, SignalMsgType.Offer, replacement, 1700);
+        };
+        manager.Tick(1700);
+        Assert.Single(transport.Removed);
+        Assert.Equal(2, transport.Added.Count);
+        Assert.Equal((3, "offer", SdpText("replacement")), transport.RemoteSdp.Last());
+        Assert.Equal(PeerState.Answering, StateOf(manager, 3));
+    }
+
+    [Fact]
+    public void ReplacementOfferWithResetIdWaitsForNativeRemovalAndPreservesEarlyIce()
+    {
+        var allowRemove = false;
+        var transport = new MockTransport { TryRemovePeer = _ => allowRemove };
+        var manager = new PeerSessionManager(7, transport, new MockSender());
+        manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(99, "offer", SdpText("old")), 1100);
+        var old = transport.LatestGeneration(3);
+        manager.OnPeerConnected(3, old);
+        manager.OnSignal(3, SignalMsgType.Hello, SignalPayload.Hello(9, 9, 17), 1200);
+        manager.OnSignal(3, SignalMsgType.Candidate, SignalPayload.Candidate(17, 1, IceText("new")), 1250);
+        manager.OnSignal(3, SignalMsgType.Offer, SignalPayload.Sdp(17, 1, "offer", SdpText("new")), 1300);
+        manager.OnSignal(3, SignalMsgType.Hello, SignalPayload.Hello(9, 9, 17), 1350);
+        Assert.Single(transport.Added);
+        Assert.Empty(transport.Candidates);
+
+        allowRemove = true;
+        manager.Tick(1700);
+        Assert.NotEqual(old, transport.LatestGeneration(3));
+        Assert.Equal((3, "offer", SdpText("new")), transport.RemoteSdp.Last());
+        Assert.Equal(new[] { (3, IceText("new")) }, transport.Candidates);
+    }
+
+    [Fact]
+    public void CandidateDeduplicationResetsOnlyForANewNegotiation()
+    {
+        var transport = new MockTransport();
+        var sender = new MockSender();
+        var manager = new PeerSessionManager(7, transport, sender);
+        manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
+        var ice = IceText("peer");
+        var local = IceText("local");
+        foreach (var id in new[] { 1, 2 })
+        {
+            var now = 1000 + id * 500;
+            manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(id, ice), now);
+            manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(id, ice), now);
+            manager.OnSignal(3, id == 1 ? SignalMsgType.Offer : SignalMsgType.IceRestartOffer,
+                ScopedSdp(id, "offer", SdpText($"negotiation{id}")), now);
+            var generation = transport.LatestGeneration(3);
+            manager.OnLocalSdp(3, generation, "answer", SdpText("local"), now);
+            for (var i = 0; i < 2; i++)
+            {
+                manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(id, ice), now);
+                manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(id, ""), now);
+                manager.OnLocalCandidate(3, generation, local, now);
+                manager.OnLocalCandidate(3, generation, "", now);
+            }
+            manager.OnPeerConnected(3, generation);
+            manager.Tick(now + 250);
+        }
+        Assert.Single(transport.Added);
+        Assert.Equal(new[] { ice, "", ice, "" }, transport.Candidates.Select(item => item.Candidate));
+        var sent = sender.Sent.Where(item => item.Type == SignalMsgType.Candidate).Select(item =>
+        {
+            Assert.True(SignalPayload.TryReadScopedCandidate(item.Payload, out _, out var id, out var candidate));
+            return (id, candidate);
+        });
+        Assert.Equal(new[] { (1L, local), (1L, ""), (2L, local), (2L, "") }, sent);
+    }
+
+    [Fact]
+    public void StaleQueuedSignalsAndAcksAreDiscardedOnFullRecovery()
+    {
+        var transport = new MockTransport { RequiresNativeOperationAcknowledgements = true };
+        var sender = new MockSender { TrySend = (_, type, _) => type == SignalMsgType.Hello };
+        var manager = new PeerSessionManager(3, transport, sender);
+        manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
+        var oldGeneration = transport.LatestGeneration(7);
+        manager.OnLocalSdp(7, oldGeneration, "offer", SdpText("old"), 1100);
+        manager.OnLocalCandidate(7, oldGeneration, IceText("old"), 1100);
+        var failedOffer = Assert.Single(sender.Sent, message => message.Type == SignalMsgType.Offer);
+        Assert.True(SignalPayload.TryReadScopedSdp(failedOffer.Payload, out _, out var oldId, out _, out _));
+        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(oldId, "answer", SdpText("premature")), 1200);
+        Assert.Empty(transport.RemoteSdp);
+
+        manager.RebuildAll(1300);
+        var generation = transport.LatestGeneration(7);
+        Assert.NotEqual(oldGeneration, generation);
+        sender.Sent.Clear();
+        sender.TrySend = null;
+        manager.OnNativeOperationApplied(7, oldGeneration, "native-peer-added", 1400);
+        manager.OnLocalCandidate(7, oldGeneration, IceText("late"), 1400);
+        manager.Tick(1600);
+        Assert.Empty(sender.Sent);
+
+        manager.OnLocalSdp(7, generation, "offer", SdpText("current"), 1700);
+        var current = Assert.Single(sender.Sent);
+        Assert.True(SignalPayload.TryReadScopedSdp(current.Payload, out _, out var id, out _, out _));
+        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(id, "answer", SdpText("answer")), 1800);
+        manager.OnSignal(7, SignalMsgType.Candidate, ScopedCandidate(id, IceText("current")), 1900);
+        manager.OnNativeOperationApplied(7, oldGeneration, "native-remote-sdp-applied", 1950);
+        Assert.Empty(transport.Candidates);
+        Assert.Equal(PeerState.Offering, StateOf(manager, 7));
+        manager.OnNativeOperationApplied(7, generation, "native-remote-sdp-applied", 2000);
+        Assert.Equal(new[] { (7, IceText("current")) }, transport.Candidates);
+    }
+
+    [Fact]
+    public void SlowNativeDescriptionAckLeavesTimeToDrainOnlyUnexpiredIce()
+    {
+        var transport = new MockTransport { RequiresNativeOperationAcknowledgements = true };
+        var manager = new PeerSessionManager(7, transport, new MockSender());
+        manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
+        manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(1, IceText("expired")), 1100);
+        var cluster = Enumerable.Range(1, 32).Select(id => IceText($"host{id}")).ToArray();
+        foreach (var candidate in cluster)
+            manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(1, candidate), 4000);
+
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(1, "offer", SdpText("local")), 4100);
+        var generation = transport.LatestGeneration(3);
+        manager.OnNativeOperationApplied(3, generation, "native-peer-added", 4200);
+        manager.OnNativeOperationApplied(3, generation, "native-remote-sdp-applied", 14000);
+        manager.OnPeerConnected(3, generation);
+        Assert.Equal(cluster.Take(2), transport.Candidates.Select(item => item.Candidate));
+        for (var nowMs = 14200; nowMs <= 17000; nowMs += 200)
+            manager.Tick(nowMs);
+        Assert.Equal(cluster, transport.Candidates.Select(item => item.Candidate));
+    }
+
+    [Fact]
+    public void EarlyRemoteBurstDrainsInOrderAcrossBackpressureAndEstablishment()
+    {
+        var accepted = new List<string>();
+        var permit = false;
+        var transport = new MockTransport
+        {
+            TryAddIceCandidate = (_, candidate) =>
+            {
+                if (!permit) return false;
+                accepted.Add(candidate);
+                return true;
+            }
+        };
+        var manager = new PeerSessionManager(7, transport, new MockSender());
+        manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
+        var cluster = Enumerable.Range(1, 64).Select(id => IceText($"host{id}")).Append("").ToArray();
+        foreach (var candidate in cluster)
+            manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(10, candidate), 1100);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(10, "offer", SdpText("offer")), 1200);
+        Assert.Single(transport.Candidates);
+        manager.OnPeerConnected(3, transport.LatestGeneration(3));
+        permit = true;
+        manager.Tick(1699);
+        Assert.Empty(accepted);
+        manager.Tick(1700);
+        manager.Tick(1700);
+        Assert.Equal(cluster.Take(2), accepted);
+        for (var nowMs = 1900; nowMs <= 8100; nowMs += 200)
+            manager.Tick(nowMs);
+        Assert.Equal(cluster, accepted);
+        Assert.Empty(transport.Removed);
     }
 
     [Fact]
@@ -869,7 +1358,7 @@ public sealed class PeerSessionManagerTests
         Xunit.Assert.Equal(new[] { 7 }, transport.Removed);
         Xunit.Assert.False(manager.TryGetPeerState(7, out _));
 
-        manager.OnSignal(7, SignalMsgType.Candidate, ScopedCandidate(1, "late"));
+        manager.OnSignal(7, SignalMsgType.Candidate, ScopedCandidate(1, IceText("late")));
         Xunit.Assert.Empty(transport.Candidates);
     }
 
@@ -881,9 +1370,9 @@ public sealed class PeerSessionManagerTests
         var manager = new PeerSessionManager(3, transport, sender);
 
         manager.OnSignal(7, SignalMsgType.Hello, CompatHello());
-        manager.OnLocalSdp(7, transport.LatestGeneration(7), "offer", "LOCAL_OFFER");
+        manager.OnLocalSdp(7, transport.LatestGeneration(7), "offer", SdpText("LOCAL_OFFER"));
         var offer = sender.Sent.Last(message => message.Type == SignalMsgType.Offer);
-        Xunit.Assert.True(SignalPayload.TryReadSdp(offer.Payload, out var negotiationId, out _, out _));
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(offer.Payload, out _, out var negotiationId, out _, out _));
         sender.Sent.Clear();
 
         manager.OnSignal(7, SignalMsgType.Bye, ScopedControl(negotiationId));
@@ -1038,8 +1527,8 @@ public sealed class PeerSessionManagerTests
 
         managerA.OnPlayerJoined(idB, 1000);
         managerB.OnPlayerJoined(idA, 1000);
-        managerA.OnLocalSdp(idB, transportA.AddedGenerations.Last(), "offer", "SDP_OFFER");
-        managerB.OnLocalSdp(idA, transportB.AddedGenerations.Last(), "answer", "SDP_ANSWER");
+        managerA.OnLocalSdp(idB, transportA.AddedGenerations.Last(), "offer", SdpText("SDP_OFFER"));
+        managerB.OnLocalSdp(idA, transportB.AddedGenerations.Last(), "answer", SdpText("SDP_ANSWER"));
         managerA.OnPeerConnected(idB, transportA.AddedGenerations.Last());
         managerB.OnPeerConnected(idA, transportB.AddedGenerations.Last());
 
@@ -1148,7 +1637,7 @@ public sealed class PeerSessionManagerTests
 
         manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
         var generation = transport.AddedGenerations.Last();
-        manager.OnLocalSdp(7, generation, "offer", "DELAYED_OFFER", nowMs: 11_000);
+        manager.OnLocalSdp(7, generation, "offer", SdpText("DELAYED_OFFER"), nowMs: 11_000);
 
         manager.Tick(13_000); // old AddPeer-based deadline; must no longer recover here
         Xunit.Assert.Empty(transport.Removed);
@@ -1170,9 +1659,9 @@ public sealed class PeerSessionManagerTests
 
         manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
         manager.OnSignal(3, SignalMsgType.Offer,
-            ScopedSdp(42, "offer", "REMOTE_OFFER"), 2000);
+            ScopedSdp(42, "offer", SdpText("REMOTE_OFFER")), 2000);
         var generation = transport.AddedGenerations.Last();
-        manager.OnLocalSdp(3, generation, "answer", "DELAYED_ANSWER", nowMs: 11_000);
+        manager.OnLocalSdp(3, generation, "answer", SdpText("DELAYED_ANSWER"), nowMs: 11_000);
 
         manager.Tick(14_000); // old remote-Offer-based deadline
         Xunit.Assert.Empty(transport.Removed);
@@ -1210,7 +1699,7 @@ public sealed class PeerSessionManagerTests
 
         manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
         Xunit.Assert.Equal(PeerState.Answering, StateOf(manager, 3));
-        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(1, "offer", "SDP_OFFER"), 2000);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(1, "offer", SdpText("SDP_OFFER")), 2000);
         var generation = transport.AddedGenerations.Last();
         transport.Added.Clear();
         var before = HelloCount(sender);
@@ -1250,10 +1739,10 @@ public sealed class PeerSessionManagerTests
         var manager = new PeerSessionManager(3, transport, sender, relayAvailable: () => true);
 
         manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
-        manager.OnLocalSdp(7, transport.LatestGeneration(7), "offer", "SDP_OFFER");
+        manager.OnLocalSdp(7, transport.LatestGeneration(7), "offer", SdpText("SDP_OFFER"));
         var offer = sender.Sent.Last(message => message.Type == SignalMsgType.Offer);
-        Xunit.Assert.True(SignalPayload.TryReadSdp(offer.Payload, out var negotiationId, out _, out _));
-        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(negotiationId, "answer", "SDP_ANSWER"), 2000);
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(offer.Payload, out _, out var negotiationId, out _, out _));
+        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(negotiationId, "answer", SdpText("SDP_ANSWER")), 2000);
         Xunit.Assert.Equal(PeerState.Connected, StateOf(manager, 7));
         transport.Added.Clear();
         transport.AddedRelayOnly.Clear();
@@ -1329,10 +1818,10 @@ public sealed class PeerSessionManagerTests
 
         manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
         var generation = transport.LatestGeneration(7);
-        manager.OnLocalSdp(7, generation, "offer", "INITIAL_OFFER", 1100);
+        manager.OnLocalSdp(7, generation, "offer", SdpText("INITIAL_OFFER"), 1100);
         var initialOffer = sender.Sent.Last(message => message.Type == SignalMsgType.Offer);
-        Xunit.Assert.True(SignalPayload.TryReadSdp(initialOffer.Payload, out var initialNegotiation, out _, out _));
-        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(initialNegotiation, "answer", "INITIAL_ANSWER"), 1200);
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(initialOffer.Payload, out _, out var initialNegotiation, out _, out _));
+        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(initialNegotiation, "answer", SdpText("INITIAL_ANSWER")), 1200);
         manager.OnPeerConnected(7, generation);
         transport.Added.Clear();
         transport.Removed.Clear();
@@ -1346,13 +1835,13 @@ public sealed class PeerSessionManagerTests
         Xunit.Assert.Empty(transport.Removed);
         Xunit.Assert.Equal(PeerState.Offering, StateOf(manager, 7));
 
-        manager.OnLocalSdp(7, generation, "offer", "RESTART_OFFER", 5100);
+        manager.OnLocalSdp(7, generation, "offer", SdpText("RESTART_OFFER"), 5100);
 
         var restartOffer = Xunit.Assert.Single(sender.Sent, message => message.Type == SignalMsgType.IceRestartOffer);
-        Xunit.Assert.True(SignalPayload.TryReadSdp(restartOffer.Payload, out var restartNegotiation, out var kind, out var sdp));
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(restartOffer.Payload, out _, out var restartNegotiation, out var kind, out var sdp));
         Xunit.Assert.True(restartNegotiation > initialNegotiation);
         Xunit.Assert.Equal("offer", kind);
-        Xunit.Assert.Equal("RESTART_OFFER", sdp);
+        Xunit.Assert.Equal(SdpText("RESTART_OFFER"), sdp);
     }
 
     [Fact]
@@ -1368,20 +1857,20 @@ public sealed class PeerSessionManagerTests
 
         manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
         var generation = transport.LatestGeneration(7);
-        manager.OnLocalSdp(7, generation, "offer", "INITIAL_OFFER", 1100);
+        manager.OnLocalSdp(7, generation, "offer", SdpText("INITIAL_OFFER"), 1100);
         var initialOffer = sender.Sent.Last(message => message.Type == SignalMsgType.Offer);
-        Xunit.Assert.True(SignalPayload.TryReadSdp(initialOffer.Payload, out var initialNegotiation, out _, out _));
-        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(initialNegotiation, "answer", "INITIAL_ANSWER"), 1200);
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(initialOffer.Payload, out _, out var initialNegotiation, out _, out _));
+        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(initialNegotiation, "answer", SdpText("INITIAL_ANSWER")), 1200);
         manager.OnPeerConnected(7, generation);
 
         manager.RestartIceAfterNetworkChange(5000);
-        manager.OnLocalSdp(7, generation, "offer", "RESTART_OFFER", 5100);
+        manager.OnLocalSdp(7, generation, "offer", SdpText("RESTART_OFFER"), 5100);
         var attemptedRestart = sender.Sent.Last(message => message.Type == SignalMsgType.IceRestartOffer);
-        Xunit.Assert.True(SignalPayload.TryReadSdp(attemptedRestart.Payload, out var restartNegotiation, out _, out _));
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(attemptedRestart.Payload, out _, out var restartNegotiation, out _, out _));
 
         failRestartOffer = false;
         manager.Tick(5600);
-        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(restartNegotiation, "answer", "RESTART_ANSWER"), 5700);
+        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(restartNegotiation, "answer", SdpText("RESTART_ANSWER")), 5700);
         manager.OnPeerConnected(7, generation);
         var addsBeforeRestart = transport.Added.Count;
 
@@ -1398,9 +1887,9 @@ public sealed class PeerSessionManagerTests
         var sender = new MockSender();
         var manager = new PeerSessionManager(7, transport, sender);
         manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
-        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(42, "offer", "INITIAL_OFFER"), 1100);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(42, "offer", SdpText("INITIAL_OFFER")), 1100);
         var generation = transport.LatestGeneration(3);
-        manager.OnLocalSdp(3, generation, "answer", "INITIAL_ANSWER", 1200);
+        manager.OnLocalSdp(3, generation, "answer", SdpText("INITIAL_ANSWER"), 1200);
         manager.OnPeerConnected(3, generation);
         sender.Sent.Clear();
 
@@ -1422,9 +1911,9 @@ public sealed class PeerSessionManagerTests
         var sender = new MockSender();
         var manager = new PeerSessionManager(7, transport, sender);
         manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
-        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(42, "offer", "INITIAL_OFFER"), 1100);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(42, "offer", SdpText("INITIAL_OFFER")), 1100);
         var generation = transport.LatestGeneration(3);
-        manager.OnLocalSdp(3, generation, "answer", "INITIAL_ANSWER", 1200);
+        manager.OnLocalSdp(3, generation, "answer", SdpText("INITIAL_ANSWER"), 1200);
         manager.OnPeerConnected(3, generation);
         sender.Sent.Clear();
 
@@ -1456,9 +1945,9 @@ public sealed class PeerSessionManagerTests
         var sender = new MockSender();
         var manager = new PeerSessionManager(7, transport, sender);
         manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
-        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(42, "offer", "INITIAL_OFFER"), 1100);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(42, "offer", SdpText("INITIAL_OFFER")), 1100);
         var generation = transport.LatestGeneration(3);
-        manager.OnLocalSdp(3, generation, "answer", "INITIAL_ANSWER", 1200);
+        manager.OnLocalSdp(3, generation, "answer", SdpText("INITIAL_ANSWER"), 1200);
         manager.OnPeerConnected(3, generation);
         sender.Sent.Clear();
 
@@ -1549,8 +2038,8 @@ public sealed class PeerSessionManagerTests
         void EmitCurrentGeneration(long nowMs)
         {
             var generation = transport.LatestGeneration(7);
-            manager.OnLocalSdp(7, generation, "offer", $"OFFER_G{generation}", nowMs);
-            manager.OnLocalCandidate(7, generation, $"CANDIDATE_G{generation}", nowMs);
+            manager.OnLocalSdp(7, generation, "offer", SdpText($"OFFER_G{generation}"), nowMs);
+            manager.OnLocalCandidate(7, generation, IceText($"CANDIDATE_G{generation}"), nowMs);
         }
 
         EmitCurrentGeneration(1000);
@@ -1579,7 +2068,7 @@ public sealed class PeerSessionManagerTests
         long EmitCurrentOffer(long nowMs)
         {
             var generation = transport.LatestGeneration(7);
-            manager.OnLocalSdp(7, generation, "offer", $"OFFER_G{generation}", nowMs);
+            manager.OnLocalSdp(7, generation, "offer", SdpText($"OFFER_G{generation}"), nowMs);
             var offer = sender.Sent.Last(message => message.Type == SignalMsgType.Offer);
             Xunit.Assert.True(SignalPayload.TryReadScopedSdp(
                 offer.Payload,
@@ -1611,7 +2100,7 @@ public sealed class PeerSessionManagerTests
         manager.OnSignal(
             7,
             SignalMsgType.Answer,
-            ScopedSdp(currentNegotiation, "answer", "RECOVERED_ANSWER"),
+            ScopedSdp(currentNegotiation, "answer", SdpText("RECOVERED_ANSWER")),
             185100);
         manager.OnPeerConnected(7, currentGeneration);
 
@@ -1628,9 +2117,9 @@ public sealed class PeerSessionManagerTests
         var manager = new PeerSessionManager(7, transport, sender, relayAvailable: () => true);
 
         manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
-        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(42, "offer", "INITIAL_OFFER"), 1100);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(42, "offer", SdpText("INITIAL_OFFER")), 1100);
         var generation = transport.LatestGeneration(3);
-        manager.OnLocalSdp(3, generation, "answer", "INITIAL_ANSWER", 1200);
+        manager.OnLocalSdp(3, generation, "answer", SdpText("INITIAL_ANSWER"), 1200);
         manager.OnPeerConnected(3, generation);
         transport.Added.Clear();
         transport.Removed.Clear();
@@ -1644,12 +2133,12 @@ public sealed class PeerSessionManagerTests
         Xunit.Assert.Contains(sender.Sent, message => message.Type == SignalMsgType.IceRestartRequest);
         Xunit.Assert.Equal(PeerState.Established, StateOf(manager, 3));
 
-        manager.OnSignal(3, SignalMsgType.IceRestartOffer, ScopedSdp(43, "offer", "RESTART_OFFER"), 6000);
+        manager.OnSignal(3, SignalMsgType.IceRestartOffer, ScopedSdp(43, "offer", SdpText("RESTART_OFFER")), 6000);
 
         Xunit.Assert.Equal(new[] { (3, false, false) }, transport.IceRestarts);
         Xunit.Assert.Empty(transport.Added);
         Xunit.Assert.Empty(transport.Removed);
-        Xunit.Assert.Contains(transport.RemoteSdp, item => item == (3, "offer", "RESTART_OFFER"));
+        Xunit.Assert.Contains(transport.RemoteSdp, item => item == (3, "offer", SdpText("RESTART_OFFER")));
         Xunit.Assert.Equal(PeerState.Answering, StateOf(manager, 3));
     }
 
@@ -1661,9 +2150,9 @@ public sealed class PeerSessionManagerTests
         var manager = new PeerSessionManager(7, transport, sender);
 
         manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
-        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(42, "offer", "INITIAL_OFFER"), 1100);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(42, "offer", SdpText("INITIAL_OFFER")), 1100);
         var generation = transport.LatestGeneration(3);
-        manager.OnLocalSdp(3, generation, "answer", "INITIAL_ANSWER", 1200);
+        manager.OnLocalSdp(3, generation, "answer", SdpText("INITIAL_ANSWER"), 1200);
         manager.OnPeerConnected(3, generation);
         transport.Added.Clear();
         transport.Removed.Clear();
@@ -1693,10 +2182,10 @@ public sealed class PeerSessionManagerTests
 
         manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
         var generation = transport.LatestGeneration(7);
-        manager.OnLocalSdp(7, generation, "offer", "INITIAL_OFFER", 1100);
+        manager.OnLocalSdp(7, generation, "offer", SdpText("INITIAL_OFFER"), 1100);
         var initialOffer = sender.Sent.Last(message => message.Type == SignalMsgType.Offer);
-        Xunit.Assert.True(SignalPayload.TryReadSdp(initialOffer.Payload, out var negotiation, out _, out _));
-        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(negotiation, "answer", "INITIAL_ANSWER"), 1200);
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(initialOffer.Payload, out _, out var negotiation, out _, out _));
+        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(negotiation, "answer", SdpText("INITIAL_ANSWER")), 1200);
         manager.OnPeerConnected(7, generation);
         transport.IceRestarts.Clear();
         transport.Added.Clear();
@@ -1741,20 +2230,24 @@ public sealed class PeerSessionManagerTests
         var relayAvailable = false;
         var requested = new List<int>();
         var transport = new MockTransport();
+        var sender = new MockSender();
         var manager = new PeerSessionManager(
             3,
             transport,
-            new MockSender(),
+            sender,
             relayAvailable: () => relayAvailable,
             requestRelay: requested.Add);
 
         manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
+        manager.OnLocalSdp(7, transport.LatestGeneration(7), "offer", SdpText("initial"), 1100);
+        var offer = sender.Sent.Last(message => message.Type == SignalMsgType.Offer);
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(offer.Payload, out _, out var negotiationId, out _, out _));
         manager.OnPeerConnected(7, transport.AddedGenerations.Last());
         transport.Added.Clear();
         transport.AddedRelayOnly.Clear();
         transport.Removed.Clear();
 
-        manager.OnSignal(7, SignalMsgType.IceMode, ScopedIceMode(0, true), 5000);
+        manager.OnSignal(7, SignalMsgType.IceMode, ScopedIceMode(negotiationId, true), 5000);
 
         Xunit.Assert.Equal(new[] { 7 }, requested);
         Xunit.Assert.Empty(transport.Removed);
@@ -1860,8 +2353,8 @@ public sealed class PeerSessionManagerTests
         var addedBefore = transport.Added.Count;
         var removedBefore = transport.Removed.Count;
 
-        manager.OnLocalSdp(7, directGeneration, "offer", "STALE_SDP");
-        manager.OnLocalCandidate(7, directGeneration, "STALE_CANDIDATE");
+        manager.OnLocalSdp(7, directGeneration, "offer", SdpText("STALE_SDP"));
+        manager.OnLocalCandidate(7, directGeneration, IceText("STALE_CANDIDATE"));
         manager.OnPeerConnected(7, directGeneration);
         manager.OnPeerConnectionDegraded(7, directGeneration, 8000);
         manager.OnPeerConnectionLost(7, directGeneration, 9000);
@@ -1871,8 +2364,8 @@ public sealed class PeerSessionManagerTests
         Xunit.Assert.Equal(removedBefore, transport.Removed.Count);
         Xunit.Assert.Equal(PeerState.Offering, StateOf(manager, 7));
 
-        manager.OnLocalSdp(7, relayGeneration, "offer", "CURRENT_SDP");
-        manager.OnLocalCandidate(7, relayGeneration, "CURRENT_CANDIDATE");
+        manager.OnLocalSdp(7, relayGeneration, "offer", SdpText("CURRENT_SDP"));
+        manager.OnLocalCandidate(7, relayGeneration, IceText("CURRENT_CANDIDATE"));
         manager.OnPeerConnected(7, relayGeneration);
 
         Xunit.Assert.Contains(sender.Sent, m => m.Type == SignalMsgType.Offer);
@@ -1927,17 +2420,17 @@ public sealed class PeerSessionManagerTests
         var oldSender = new MockSender();
         var oldManager = new PeerSessionManager(3, oldTransport, oldSender);
         oldManager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
-        oldManager.OnLocalSdp(7, oldTransport.LatestGeneration(7), "offer", "OLD_OFFER");
+        oldManager.OnLocalSdp(7, oldTransport.LatestGeneration(7), "offer", SdpText("OLD_OFFER"));
         var oldOffer = oldSender.Sent.Last(message => message.Type == SignalMsgType.Offer);
-        Xunit.Assert.True(SignalPayload.TryReadSdp(oldOffer.Payload, out var oldNegotiationId, out _, out _));
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(oldOffer.Payload, out _, out var oldNegotiationId, out _, out _));
 
         var newTransport = new MockTransport();
         var newSender = new MockSender();
         var newManager = new PeerSessionManager(3, newTransport, newSender);
         newManager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 2000);
-        newManager.OnLocalSdp(7, newTransport.LatestGeneration(7), "offer", "NEW_OFFER");
+        newManager.OnLocalSdp(7, newTransport.LatestGeneration(7), "offer", SdpText("NEW_OFFER"));
         var newOffer = newSender.Sent.Last(message => message.Type == SignalMsgType.Offer);
-        Xunit.Assert.True(SignalPayload.TryReadSdp(newOffer.Payload, out var newNegotiationId, out _, out _));
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(newOffer.Payload, out _, out var newNegotiationId, out _, out _));
 
         Xunit.Assert.True(newNegotiationId > oldNegotiationId);
     }
@@ -2040,34 +2533,30 @@ public sealed class PeerSessionManagerTests
         manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
 
         var directGeneration = transport.LatestGeneration(7);
-        manager.OnLocalSdp(7, directGeneration, "offer", "DIRECT_OFFER");
+        manager.OnLocalSdp(7, directGeneration, "offer", SdpText("DIRECT_OFFER"));
         var directOffer = sender.Sent.Last(m => m.Type == SignalMsgType.Offer).Payload;
-        Xunit.Assert.True(SignalPayload.TryReadSdp(
-            directOffer,
-            out var directNegotiation,
-            out _,
-            out _));
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(directOffer, out _, out var directNegotiation,
+        out _,
+        out _));
 
         manager.RequestRelayForPeer(7, 5000);
         var relayGeneration = transport.LatestGeneration(7);
-        manager.OnLocalSdp(7, relayGeneration, "offer", "RELAY_OFFER");
+        manager.OnLocalSdp(7, relayGeneration, "offer", SdpText("RELAY_OFFER"));
         var relayOffer = sender.Sent.Last(m => m.Type == SignalMsgType.Offer).Payload;
-        Xunit.Assert.True(SignalPayload.TryReadSdp(
-            relayOffer,
-            out var relayNegotiation,
-            out _,
-            out _));
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(relayOffer, out _, out var relayNegotiation,
+        out _,
+        out _));
         Xunit.Assert.True(relayNegotiation > directNegotiation);
 
         manager.OnSignal(
             7,
             SignalMsgType.Answer,
-            ScopedSdp(directNegotiation, "answer", "STALE_ANSWER"),
+            ScopedSdp(directNegotiation, "answer", SdpText("STALE_ANSWER")),
             6000);
         manager.OnSignal(
             7,
             SignalMsgType.Candidate,
-            ScopedCandidate(directNegotiation, "STALE_CANDIDATE"),
+            ScopedCandidate(directNegotiation, IceText("STALE_CANDIDATE")),
             6000);
 
         Xunit.Assert.Empty(transport.RemoteSdp);
@@ -2077,16 +2566,16 @@ public sealed class PeerSessionManagerTests
         manager.OnSignal(
             7,
             SignalMsgType.Answer,
-            ScopedSdp(relayNegotiation, "answer", "CURRENT_ANSWER"),
+            ScopedSdp(relayNegotiation, "answer", SdpText("CURRENT_ANSWER")),
             7000);
         manager.OnSignal(
             7,
             SignalMsgType.Candidate,
-            ScopedCandidate(relayNegotiation, "CURRENT_CANDIDATE"),
+            ScopedCandidate(relayNegotiation, IceText("CURRENT_CANDIDATE")),
             7000);
 
-        Xunit.Assert.Equal(new[] { (7, "answer", "CURRENT_ANSWER") }, transport.RemoteSdp);
-        Xunit.Assert.Equal(new[] { (7, "CURRENT_CANDIDATE") }, transport.Candidates);
+        Xunit.Assert.Equal(new[] { (7, "answer", SdpText("CURRENT_ANSWER")) }, transport.RemoteSdp);
+        Xunit.Assert.Equal(new[] { (7, IceText("CURRENT_CANDIDATE")) }, transport.Candidates);
     }
 
     [Fact]
@@ -2096,19 +2585,19 @@ public sealed class PeerSessionManagerTests
         var manager = new PeerSessionManager(7, transport, new MockSender());
         manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
 
-        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(10, "offer", "FIRST"), 2000);
-        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(11, "offer", "CURRENT"), 3000);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(10, "offer", SdpText("first")), 2000);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(11, "offer", SdpText("current")), 3000);
         var addCount = transport.Added.Count;
         var removeCount = transport.Removed.Count;
 
-        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(10, "offer", "STALE"), 4000);
-        manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(10, "STALE"), 4000);
-        manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(11, "CURRENT"), 4000);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(10, "offer", SdpText("stale")), 4000);
+        manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(10, IceText("STALE")), 4000);
+        manager.OnSignal(3, SignalMsgType.Candidate, ScopedCandidate(11, IceText("CURRENT")), 4000);
 
         Xunit.Assert.Equal(addCount, transport.Added.Count);
         Xunit.Assert.Equal(removeCount, transport.Removed.Count);
-        Xunit.Assert.DoesNotContain(transport.RemoteSdp, item => item.Sdp == "STALE");
-        Xunit.Assert.Equal(new[] { (3, "CURRENT") }, transport.Candidates);
+        Xunit.Assert.DoesNotContain(transport.RemoteSdp, item => item.Sdp == SdpText("stale"));
+        Xunit.Assert.Equal(new[] { (3, IceText("CURRENT")) }, transport.Candidates);
     }
 
     [Fact]
@@ -2118,10 +2607,10 @@ public sealed class PeerSessionManagerTests
         var sender = new MockSender();
         var manager = new PeerSessionManager(7, transport, sender, relayAvailable: () => true);
         manager.OnSignal(3, SignalMsgType.Hello, CompatHello(), 1000);
-        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(1, "offer", "DIRECT"), 2000);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(1, "offer", SdpText("DIRECT")), 2000);
         manager.RequestRelayForPeer(3, 6000);
         var relayGeneration = transport.LatestGeneration(3);
-        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(2, "offer", "RELAY"), 7000);
+        manager.OnSignal(3, SignalMsgType.Offer, ScopedSdp(2, "offer", SdpText("RELAY")), 7000);
         relayGeneration = transport.LatestGeneration(3);
         manager.OnPeerConnected(3, relayGeneration);
         sender.Sent.Clear();
@@ -2140,9 +2629,9 @@ public sealed class PeerSessionManagerTests
         var manager = new PeerSessionManager(3, transport, sender);
         manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
         var generation = transport.LatestGeneration(7);
-        manager.OnLocalSdp(7, generation, "offer", "LOCAL_OFFER");
+        manager.OnLocalSdp(7, generation, "offer", SdpText("LOCAL_OFFER"));
         var offer = sender.Sent.Last(message => message.Type == SignalMsgType.Offer);
-        Xunit.Assert.True(SignalPayload.TryReadSdp(offer.Payload, out var negotiationId, out _, out _));
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(offer.Payload, out _, out var negotiationId, out _, out _));
         manager.OnPeerConnected(7, generation);
         var addsBefore = transport.Added.Count;
 
@@ -2164,15 +2653,15 @@ public sealed class PeerSessionManagerTests
         manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
 
         var directGeneration = transport.LatestGeneration(7);
-        manager.OnLocalSdp(7, directGeneration, "offer", "DIRECT_OFFER", 1100);
+        manager.OnLocalSdp(7, directGeneration, "offer", SdpText("DIRECT_OFFER"), 1100);
         var directOffer = sender.Sent.Last(message => message.Type == SignalMsgType.Offer);
-        Xunit.Assert.True(SignalPayload.TryReadSdp(directOffer.Payload, out var staleNegotiation, out _, out _));
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(directOffer.Payload, out _, out var staleNegotiation, out _, out _));
 
         manager.RequestRelayForPeer(7, 5000);
         var currentGeneration = transport.LatestGeneration(7);
-        manager.OnLocalSdp(7, currentGeneration, "offer", "CURRENT_OFFER", 5100);
+        manager.OnLocalSdp(7, currentGeneration, "offer", SdpText("CURRENT_OFFER"), 5100);
         var currentOffer = sender.Sent.Last(message => message.Type == SignalMsgType.Offer);
-        Xunit.Assert.True(SignalPayload.TryReadSdp(currentOffer.Payload, out var currentNegotiation, out _, out _));
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(currentOffer.Payload, out _, out var currentNegotiation, out _, out _));
         Xunit.Assert.True(currentNegotiation > staleNegotiation);
         manager.OnPeerConnected(7, currentGeneration);
         var addsBefore = transport.Added.Count;
@@ -2245,7 +2734,7 @@ public sealed class PeerSessionManagerTests
         manager.OnSignal(
             3,
             SignalMsgType.Offer,
-            SignalPayload.Sdp(firstSession, 10, "offer", "FIRST_OFFER"),
+            SignalPayload.Sdp(firstSession, 10, "offer", SdpText("FIRST_OFFER")),
             1100);
         manager.OnSignal(
             3,
@@ -2259,12 +2748,12 @@ public sealed class PeerSessionManagerTests
         manager.OnSignal(
             3,
             SignalMsgType.Offer,
-            SignalPayload.Sdp(firstSession, 1, "offer", "STALE_OFFER"),
+            SignalPayload.Sdp(firstSession, 1, "offer", SdpText("STALE_OFFER")),
             4100);
         manager.OnSignal(
             3,
             SignalMsgType.Candidate,
-            SignalPayload.Candidate(firstSession, 1, "STALE_CANDIDATE"),
+            SignalPayload.Candidate(firstSession, 1, IceText("STALE_CANDIDATE")),
             4100);
 
         Xunit.Assert.Empty(transport.RemoteSdp);
@@ -2274,16 +2763,16 @@ public sealed class PeerSessionManagerTests
         manager.OnSignal(
             3,
             SignalMsgType.Offer,
-            SignalPayload.Sdp(replacementSession, 1, "offer", "FRESH_OFFER"),
+            SignalPayload.Sdp(replacementSession, 1, "offer", SdpText("FRESH_OFFER")),
             4200);
         manager.OnSignal(
             3,
             SignalMsgType.Candidate,
-            SignalPayload.Candidate(replacementSession, 1, "FRESH_CANDIDATE"),
+            SignalPayload.Candidate(replacementSession, 1, IceText("FRESH_CANDIDATE")),
             4200);
 
-        Xunit.Assert.Equal(new[] { (3, "offer", "FRESH_OFFER") }, transport.RemoteSdp);
-        Xunit.Assert.Equal(new[] { (3, "FRESH_CANDIDATE") }, transport.Candidates);
+        Xunit.Assert.Equal(new[] { (3, "offer", SdpText("FRESH_OFFER")) }, transport.RemoteSdp);
+        Xunit.Assert.Equal(new[] { (3, IceText("FRESH_CANDIDATE")) }, transport.Candidates);
         Xunit.Assert.Equal(addsAfterReplacement + 1, transport.Added.Count);
     }
 
@@ -2400,6 +2889,29 @@ public sealed class PeerSessionManagerTests
     }
 
     [Fact]
+    public void DelayedSessionTrafficDoesNotTurnAPendingLeaveIntoARejoin()
+    {
+        var remove = false;
+        var transport = new MockTransport { TryRemovePeer = _ => remove };
+        var sender = new MockSender();
+        var manager = new PeerSessionManager(3, transport, sender);
+        manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
+        manager.OnPlayerLeft(7);
+        sender.Sent.Clear();
+        manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1100);
+        manager.OnSignal(7, SignalMsgType.Hello, CompatHello()[..8], 1100);
+        manager.OnSignal(7, SignalMsgType.Candidate, ScopedCandidate(1, IceText("old")), 1100);
+        remove = true;
+        manager.Tick(1600);
+        Assert.Empty(sender.Sent);
+        Assert.False(manager.TryGetPeerState(7, out _));
+
+        manager.OnPlayerJoined(7, 2000);
+        manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 2100);
+        Assert.Equal(PeerState.Offering, StateOf(manager, 7));
+    }
+
+    [Fact]
     public void FailedDropRemovalBlocksRejoinUntilRetrySucceeds()
     {
         var removeAttempts = 0;
@@ -2481,7 +2993,7 @@ public sealed class PeerSessionManagerTests
         var manager = new PeerSessionManager(3, transport, sender);
         manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
         var generation = transport.LatestGeneration(7);
-        manager.OnLocalSdp(7, generation, "offer", "LOCAL_OFFER", 1100);
+        manager.OnLocalSdp(7, generation, "offer", SdpText("LOCAL_OFFER"), 1100);
         var offer = sender.Sent.Last(message => message.Type == SignalMsgType.Offer);
         Xunit.Assert.True(SignalPayload.TryReadScopedSdp(
             offer.Payload,
@@ -2490,18 +3002,18 @@ public sealed class PeerSessionManagerTests
             out _,
             out _));
 
-        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(negotiationId, "answer", "REMOTE_ANSWER"), 1900);
-        manager.OnSignal(7, SignalMsgType.Candidate, ScopedCandidate(negotiationId, "FIRST"), 2000);
-        manager.OnSignal(7, SignalMsgType.Candidate, ScopedCandidate(negotiationId, "SECOND"), 2100);
+        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(negotiationId, "answer", SdpText("REMOTE_ANSWER")), 1900);
+        manager.OnSignal(7, SignalMsgType.Candidate, ScopedCandidate(negotiationId, IceText("FIRST")), 2000);
+        manager.OnSignal(7, SignalMsgType.Candidate, ScopedCandidate(negotiationId, IceText("SECOND")), 2100);
 
-        Xunit.Assert.Equal(new[] { (7, "FIRST") }, transport.Candidates);
+        Xunit.Assert.Equal(new[] { (7, IceText("FIRST")) }, transport.Candidates);
         manager.Tick(2499);
-        Xunit.Assert.Equal(new[] { (7, "FIRST") }, transport.Candidates);
+        Xunit.Assert.Equal(new[] { (7, IceText("FIRST")) }, transport.Candidates);
 
         manager.Tick(2500);
 
         Xunit.Assert.Equal(
-            new[] { (7, "FIRST"), (7, "FIRST"), (7, "SECOND") },
+            new[] { (7, IceText("FIRST")), (7, IceText("FIRST")), (7, IceText("SECOND")) },
             transport.Candidates);
     }
 
@@ -2514,13 +3026,13 @@ public sealed class PeerSessionManagerTests
 
         manager.OnSignal(7, SignalMsgType.Hello, CompatHello(), 1000);
         var generation = transport.LatestGeneration(7);
-        manager.OnLocalSdp(7, generation, "offer", "LOCAL_OFFER");
+        manager.OnLocalSdp(7, generation, "offer", SdpText("LOCAL_OFFER"));
         var offer = sender.Sent.Last(message => message.Type == SignalMsgType.Offer);
-        Xunit.Assert.True(SignalPayload.TryReadSdp(offer.Payload, out var negotiationId, out _, out _));
-        manager.OnLocalCandidate(7, generation, "LOCAL_CANDIDATE");
-        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(negotiationId, "answer", "REMOTE_ANSWER"), 1900);
-        manager.OnSignal(7, SignalMsgType.Candidate, ScopedCandidate(negotiationId, "REMOTE_CANDIDATE"), 2000);
-        manager.OnSignal(7, SignalMsgType.Candidate, ScopedCandidate(negotiationId + 1, "STALE_CANDIDATE"), 2000);
+        Xunit.Assert.True(SignalPayload.TryReadScopedSdp(offer.Payload, out _, out var negotiationId, out _, out _));
+        manager.OnLocalCandidate(7, generation, IceText("LOCAL_CANDIDATE"));
+        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(negotiationId, "answer", SdpText("REMOTE_ANSWER")), 1900);
+        manager.OnSignal(7, SignalMsgType.Candidate, ScopedCandidate(negotiationId, IceText("REMOTE_CANDIDATE")), 2000);
+        manager.OnSignal(7, SignalMsgType.Candidate, ScopedCandidate(negotiationId + 1, IceText("STALE_CANDIDATE")), 2000);
 
         var negotiating = manager.GetDiagnosticsSnapshot();
         Xunit.Assert.Equal(1, negotiating.KnownPeers);
@@ -2555,7 +3067,7 @@ public sealed class PeerSessionManagerTests
 
         Xunit.Assert.DoesNotContain(sender.Sent, message => message.Type == SignalMsgType.Offer);
         manager.OnNativeOperationApplied(7, generation, "native-peer-added", 1100);
-        manager.OnLocalSdp(7, generation, "offer", "LOCAL_OFFER", 1200);
+        manager.OnLocalSdp(7, generation, "offer", SdpText("LOCAL_OFFER"), 1200);
         var offer = sender.Sent.Last(message => message.Type == SignalMsgType.Offer);
         Xunit.Assert.True(SignalPayload.TryReadScopedSdp(
             offer.Payload,
@@ -2564,16 +3076,16 @@ public sealed class PeerSessionManagerTests
             out _,
             out _));
 
-        manager.OnSignal(7, SignalMsgType.Candidate, ScopedCandidate(negotiationId, "REMOTE_CANDIDATE"), 1300);
+        manager.OnSignal(7, SignalMsgType.Candidate, ScopedCandidate(negotiationId, IceText("REMOTE_CANDIDATE")), 1300);
         Xunit.Assert.Empty(transport.Candidates);
-        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(negotiationId, "answer", "REMOTE_ANSWER"), 1400);
+        manager.OnSignal(7, SignalMsgType.Answer, ScopedSdp(negotiationId, "answer", SdpText("REMOTE_ANSWER")), 1400);
         Xunit.Assert.Single(transport.RemoteSdp);
         Xunit.Assert.Empty(transport.Candidates);
         Xunit.Assert.Equal(PeerState.Offering, StateOf(manager, 7));
 
         manager.OnNativeOperationApplied(7, generation, "native-remote-sdp-applied", 1500);
 
-        Xunit.Assert.Equal(new[] { (7, "REMOTE_CANDIDATE") }, transport.Candidates);
+        Xunit.Assert.Equal(new[] { (7, IceText("REMOTE_CANDIDATE")) }, transport.Candidates);
         Xunit.Assert.Equal(PeerState.Connected, StateOf(manager, 7));
     }
 

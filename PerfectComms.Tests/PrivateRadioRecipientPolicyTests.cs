@@ -88,6 +88,38 @@ public sealed class PrivateRadioRecipientPolicyTests
     }
 
     [Fact]
+    public void LegacyLoversReachOnlyTheirLivingReciprocalPartner()
+    {
+        const string ehr = "com.gurge44.endlesshostroles";
+        static VoicePlayerSnapshot Lover(byte member, byte partner, string modId = ehr)
+        {
+            var key = VoiceModRegistry.ManagedRadioKey(modId, $"lovers:{partner}", member)!;
+            var channel = new ExternalVoiceManagedRadioState(key, "Lovers", "L");
+            return Player(member, false) with { External = ExternalVoiceState.None with { ManagedRadioChannels = [channel] } };
+        }
+
+        var speaker = Lover(1, 8) with { IsLocal = true };
+        var partner = Lover(8, 1);
+        var radio = VoiceRadioState.Managed(ehr + "\0lovers:1:8");
+        var recipients = new List<int>();
+        var other = Lover(3, 8);
+        var foreign = Lover(5, 1, "different.mod");
+        Assert.True(Collect(Snapshot(VoiceGamePhase.Tasks, speaker, partner, other, foreign), Settings, radio, recipients));
+        Assert.Equal(new[] { 8 }, recipients);
+        Assert.True(Collect(Snapshot(VoiceGamePhase.Tasks, speaker, partner with { IsDead = true }, other),
+            Settings, radio, recipients));
+        Assert.Empty(recipients);
+        Assert.True(Collect(Snapshot(VoiceGamePhase.Tasks, speaker, Lover(8, 4), other), Settings, radio, recipients));
+        Assert.Empty(recipients);
+        Assert.Equal("tou.mira\0lovers:1:8", VoiceModRegistry.ManagedRadioKey("tou.mira", "lovers:1:8", 8));
+        Assert.Equal("tou.mira\0vampires", VoiceModRegistry.ManagedRadioKey("tou.mira", "vampires", 1));
+        Assert.Equal("other\0lovers:8", VoiceModRegistry.ManagedRadioKey("other", "lovers:8", 1));
+        Assert.Equal(ehr + "\0lovers:1:8", VoiceModRegistry.ManagedRadioKey(ehr, "lovers:1:8", 1));
+        foreach (var key in new[] { "lovers:1", "lovers:255", "lovers:08", "lovers:-1", "lovers:", "lovers:3:8", "lovers:1:1", "lovers:1:2:3" })
+            Assert.Null(VoiceModRegistry.ManagedRadioKey(ehr, key, 1));
+    }
+
+    [Fact]
     public void ExternalRadioSelectsOnlyMatchingManagedMembership()
     {
         var membership = new ExternalVoiceManagedRadioState("mod\0team", "Team", "T");
