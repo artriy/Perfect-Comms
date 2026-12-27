@@ -163,7 +163,11 @@ internal class VCManager : MonoBehaviour
     {
 #if ANDROID
         AndroidMicrophone.Permission.SetPaused(paused, System.Environment.TickCount64);
-        if (paused) FirstRunAudioPreview.CancelStandaloneCapture();
+        if (paused)
+        {
+            VoiceSettings.Instance?.StatusApi.Clear();
+            FirstRunAudioPreview.CancelStandaloneCapture();
+        }
 #endif
         if (paused)
         {
@@ -187,6 +191,7 @@ internal class VCManager : MonoBehaviour
 
     void Update()
     {
+        VoiceChatRoom? statusRoom = null;
         switch (_activeSceneName)
         {
             case "OnlineGame":
@@ -200,6 +205,7 @@ internal class VCManager : MonoBehaviour
                 SafeUpdateHud();
                 VoiceFrameProfiler.End("hud", hudTicks);
                 VoiceChatRoomDriver.Update();
+                statusRoom = VoiceChatRoom.Current;
                 PingTrackerPatch.RenderEndGameOverlay();
                 long pubTicks = VoiceFrameProfiler.Begin();
                 VoiceLobbyRegistryPublisher.Update();
@@ -212,6 +218,7 @@ internal class VCManager : MonoBehaviour
                 VoiceFrameProfiler.Flush();
                 break;
         }
+        VoiceSettings.Instance?.StatusApi.Tick(statusRoom);
 #if ANDROID
         AndroidMicrophone.Permission.Tick(System.Environment.TickCount64);
 #endif

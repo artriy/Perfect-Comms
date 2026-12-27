@@ -40,6 +40,7 @@
     <Compile Include="..\PerfectComms.Tests\PeerSessionManagerMeshTests.cs" Link="PeerSessionManagerMeshTests.cs" />
     <Compile Include="..\PerfectComms.Tests\VoiceNetworkPolicyTests.cs" Link="VoiceNetworkPolicyTests.cs" />
     <Compile Include="..\PerfectComms.Tests\VoiceRpcTests.cs" Link="VoiceRpcTests.cs" />
+    <Compile Include="..\PerfectComms.Tests\VoiceStatus*Tests.cs" />
     <Compile Include="..\PerfectComms.Tests\VoiceReactorRpcTests.cs" Link="VoiceReactorRpcTests.cs" />
     <Compile Include="..\PerfectComms.Tests\VoiceControlPayloadTests.cs" Link="VoiceControlPayloadTests.cs" />
     <Compile Include="..\PerfectComms.Tests\VoiceRoomSettingsRpcSchemaTests.cs" Link="VoiceRoomSettingsRpcSchemaTests.cs" />

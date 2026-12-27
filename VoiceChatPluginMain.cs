@@ -46,6 +46,8 @@ public class VoiceChatPluginMain : BasePlugin
 
     internal static void ShutdownVoiceRuntime(string reason)
     {
+        try { VoiceSettings.Instance?.StatusApi.Dispose(); }
+        catch (Exception ex) { VoiceDiagnostics.DebugWarning($"[VC] External Voice API shutdown failed: {ex.GetType().Name}"); }
         try { VoiceLobbyRegistryPublisher.ClearLocalListing(); }
         catch { /* listing deletion is best-effort and cannot block local audio/process teardown */ }
         try { VoiceChatRoom.ShutdownCurrentRoom(reason); }

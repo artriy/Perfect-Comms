@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Perfect Comms | Voice overlay</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; overflow: hidden; font: 600 18px/1.2 system-ui, sans-serif; color: #fafaf8 }
+#players { display: flex; flex-direction: column; align-items: flex-start; gap: .32em; padding: .4em; font-size: min(19px, 6vw, calc(28vh / var(--count, 1))) }
+.player { position: relative; display: flex; align-items: center; gap: .62em; max-width: 100%; padding: .31em .86em .31em .31em; border-radius: 1.6em .62em .62em 1.6em; background: rgb(19 19 21 / 92%); box-shadow: inset 0 0 0 1px #ffffff28, 0 2px 5px #0003; color: #e3e3e1 }
+.badge { flex: none; width: 2.2em; height: 2.2em; display: grid; place-items: center; border-radius: 50%; font-weight: 800; color: #151515; background: var(--tint) }
+.name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; letter-spacing: -.015em }
+.self { font-size: .55em; letter-spacing: .1em; color: #c4c4c2 }
+[data-state="speaking"] { background: #122b23; color: white; box-shadow: inset 0 0 0 .105em #79f5bb, 0 2px 6px #0004 }
+[data-state="speaking"] .badge { background: #79f5bb }
+.meter, .icon { flex: none; display: none; width: 1.25em; height: 1.25em }
+[data-state="speaking"] .meter { display: flex; align-items: center; justify-content: space-between; color: #79f5bb }
+.meter i { width: .16em; height: calc(.22em + var(--peak) * var(--scale, .96em)); background: currentColor; border-radius: 1em; transition: height 80ms linear }
+.meter i:nth-child(1), .meter i:nth-child(5) { --scale: .25em }
+.meter i:nth-child(2) { --scale: .64em }
+.meter i:nth-child(4) { --scale: .5em }
+.icon { stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; fill: none }
+[data-state="muted"] .mic { display: block; color: #ff9393 }
+[data-state="deafened"] .headphones { display: block; color: #ffcc66 }
+#setup { margin: 6px; padding: 1em; font-size: 15px; max-width: 340px; color: #fafaf8; background: #191919; border-radius: 10px; line-height: 1.5 }
+@media (prefers-reduced-motion: reduce) { .meter i { transition: none } }
+</style>
+</head>
+<body>
+<p id="setup" hidden>In Perfect Comms, open Voice settings &gt; Advanced &gt; External Voice API. Choose <strong>Copy URL</strong> and use the full private link.</p>
+<main id="players" aria-label="Perfect Comms voice activity"></main>
+<template id="player">
+  <div class="player">
+    <span class="badge" aria-hidden="true"></span>
+    <bdi class="name"></bdi>
+    <span class="self" hidden>YOU</span>
+    <div class="meter" aria-label="Speaking"><i></i><i></i><i></i><i></i><i></i></div>
+    <svg class="icon mic" viewBox="0 0 24 24" role="img" aria-label="Muted"><path d="M9 5a3 3 0 0 1 6 0v5M9 9v2a3 3 0 0 0 4.6 2.5M5 10v1a7 7 0 0 0 12 4.9M19 10v1l-.2 1.5M12 18v4M8 22h8M2 2l20 20"/></svg>
+    <svg class="icon headphones" viewBox="0 0 24 24" role="img" aria-label="Deafened"><path d="M3 13v-1a9 9 0 0 1 1-4M7 4.5A9 9 0 0 1 21 12v5M3 13h3a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2zM21 13h-4M16 17v2a1 1 0 0 0 1 1h2M2 2l20 20"/></svg>
+  </div>
+</template>
+<script>
+const list = document.getElementById('players')
+const template = document.getElementById('player')
+const rows = new Map()
+const tints = ['#b4d9ff', '#ffcf99', '#d3c1ff', '#92dfd2', '#fcb7ce', '#f0de8e']
+const token = location.hash.slice(1)
+let retry = 500
+
+function clear() {
+  rows.clear()
+  list.replaceChildren()
+}
+
+function update(player) {
+  let row = rows.get(player.id)
+  if (!row) {
+    row = template.content.firstElementChild.cloneNode(true)
+    rows.set(player.id, row)
+    list.append(row)
+  }
+  const name = player.name.trim() || 'Player'
+  const label = row.querySelector('.name')
+  if (label.textContent !== name) {
+    label.textContent = name
+    row.querySelector('.badge').textContent = String.fromCodePoint(name.codePointAt(0)).toUpperCase()
+    row.style.setProperty('--tint', tints[name.codePointAt(0) % tints.length])
+  }
+  row.querySelector('.self').hidden = !player.local
+  row.dataset.state = player.speaking ? 'speaking' : player.deafened ? 'deafened' : player.muted ? 'muted' : 'idle'
+  if (player.speaking) row.style.setProperty('--peak', Math.max(.18, Math.sqrt(player.level)))
+}
+
+function connect() {
+  const socket = new WebSocket(`ws://${location.host}/`)
+  socket.onopen = () => socket.send(JSON.stringify({type: 'auth', token}))
+  socket.onmessage = event => {
+    const message = JSON.parse(event.data)
+    if (message.version !== 1) return socket.close()
+    if (message.type === 'snapshot') clear()
+    else if (message.type === 'delta') {
+      for (const id of message.removed) {
+        rows.get(id)?.remove()
+        rows.delete(id)
+      }
+    } else return
+    retry = 500
+    for (const player of message.players) update(player)
+    list.style.setProperty('--count', Math.max(1, rows.size))
+  }
+  socket.onclose = event => {
+    clear()
+    if (event.code === 1008) return
+    setTimeout(connect, retry)
+    retry = Math.min(retry * 2, 8000)
+  }
+}
+
+if (location.hostname === '127.0.0.1' && /^[0-9A-F]{64}$/.test(token)) connect()
+else document.getElementById('setup').hidden = false
+</script>
+</body>
+</html>

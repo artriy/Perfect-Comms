@@ -8,7 +8,8 @@ internal enum VoiceRpcKind : byte
     SettingsRequest = 1,
     SettingsSnapshot = 2,
     Radio = 3,
-    Signal = 4
+    Signal = 4,
+    Status = 5
 }
 
 internal readonly record struct VoiceRpcRoute(VoiceNetworkMode Mode, int GameId, int Host, int Sender, int Target)
@@ -19,7 +20,7 @@ internal readonly record struct VoiceRpcRoute(VoiceNetworkMode Mode, int GameId,
         {
             VoiceRpcKind.SettingsRequest => Target == Host,
             VoiceRpcKind.SettingsSnapshot => Sender == Host,
-            VoiceRpcKind.Radio or VoiceRpcKind.Signal => true,
+            VoiceRpcKind.Radio or VoiceRpcKind.Signal or VoiceRpcKind.Status => true,
             _ => false
         };
 }
@@ -33,14 +34,15 @@ internal readonly record struct VoiceRpcPacket(VoiceRpcKind Kind, uint Sequence,
     internal int BodyBytes => Math.Min(Length - Offset, ChunkBytes);
     internal static int FragmentCount(int length) => (length + ChunkBytes - 1) / ChunkBytes;
 
-    internal static bool ValidLength(VoiceRpcKind kind, int length) => length > 0 && length <= (kind switch
+    internal static bool ValidLength(VoiceRpcKind kind, int length) => length > 0 && kind switch
     {
-        VoiceRpcKind.SettingsRequest => 128,
-        VoiceRpcKind.SettingsSnapshot => 4096,
-        VoiceRpcKind.Radio => 1200,
-        VoiceRpcKind.Signal => AmongUsRpcSignaling.MaxFrameBytes,
-        _ => 0
-    });
+        VoiceRpcKind.SettingsRequest => length <= 128,
+        VoiceRpcKind.SettingsSnapshot => length <= 4096,
+        VoiceRpcKind.Radio => length <= 1200,
+        VoiceRpcKind.Signal => length <= AmongUsRpcSignaling.MaxFrameBytes,
+        VoiceRpcKind.Status => length == VoiceStatusRpc.PayloadBytes,
+        _ => false
+    };
 
     internal byte[] Encode(VoiceRpcRoute route, ReadOnlySpan<byte> body)
     {

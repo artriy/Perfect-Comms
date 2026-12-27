@@ -39,6 +39,24 @@ and plays the clip locally once. The test buffer is cleared as it plays or when 
 The clip is not sent to other players or written to disk. The first-run microphone meter does not record
 a playback clip.
 
+## Optional voice status
+
+**Share my mute/deafen status** sends your manual mute and deafen flags through the game server
+to compatible voice players, including those outside hearing range. They can use these flags in
+overlays or share them on stream. Turning sharing off requests removal. Reports expire after ten
+seconds without a refresh. This does not send speaking activity or microphone levels through the
+game server.
+
+The separate **External Voice API** opens a read-only WebSocket on `127.0.0.1:29420` and serves
+the built-in browser overlay on the same port. Local apps with the token can read displayed names,
+temporary IDs, permitted voice activity and levels, your own mute and deafen flags, and flags other
+players choose to share. They receive no audio. Connected apps control how they store or share
+the data. Perfect Comms does not connect to Discord or Fugi.
+
+Both options are off by default. The generated token is stored in the settings file. **Copy URL**
+includes the token in the URL fragment, which is visible in the clipboard and OBS scene settings.
+Keep both the file and URL private. **Replace token** disconnects apps and revokes the old token.
+
 ## Optional local OBS recording
 
 **OBS Recording Integration** is off by default and available only on native Windows with the separately

@@ -29,7 +29,7 @@ internal readonly record struct VoiceObsRecordingIdentity(uint Id, string Name, 
         return new(presentationToken, PlainName(player.PlayerName), (byte)(player.IsDead ? 2 : 1));
     }
 
-    private static string PlainName(string? name)
+    internal static string PlainName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return "Player";
         Span<char> plain = stackalloc char[192];

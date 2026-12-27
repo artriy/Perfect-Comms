@@ -311,6 +311,7 @@ public class VoiceChatLocalSettings
     public ConfigEntry<string> LobbyRegistryUrl { get; }
     internal ConfigEntry<bool> OfficialVoiceLobbies { get; }
     internal ConfigEntry<string> CustomVoiceMatchmaker { get; }
+    internal VoiceStatusApi StatusApi { get; }
 
     // Config-file only (not shown in the in-game menu): optional custom TURN credentials for automatic fallback.
     // Empty values use short-lived managed credentials from the configured Perfect Comms registry.
@@ -755,6 +756,8 @@ public class VoiceChatLocalSettings
         CustomVoiceMatchmaker = config.Bind("Voice Server", "CustomVoiceMatchmaker", "",
             new ConfigDescription("Exact matchmaker hostname for a private server whose operator allows Perfect Comms. Leave empty unless your server supports this mod. Cannot enable unregistered official lobbies."));
 
+        StatusApi = new VoiceStatusApi(config);
+
         TurnServerUrl = config.Bind("Voice Server", "TurnServerUrl",
             "",
             new ConfigDescription("Optional custom TURN relay for automatic fallback (turn: over UDP/TCP, turns: over TLS/TCP, or turns: over DTLS/UDP). Leave empty to use the project's managed TURN credentials fetched at runtime."));
@@ -833,7 +836,7 @@ public class VoiceChatLocalSettings
                 SpeakingBarNamePosition, SpeakingBarBackdrop, SpeakingBarScale, SpeakingBarFixedAllPlayers,
                 SpeakingBarLivePreview, MeetingSpeakingOverlay, OverlayScale,
                 DebugVoiceStats, SyntheticMicTone, ShowFake15Players, MicCalibrationDiagnostics,
-                UpdateNotificationsEnabled, OfficialVoiceLobbies
+                UpdateNotificationsEnabled, OfficialVoiceLobbies, StatusApi.Enabled, StatusApi.Share, StatusApi.Token
             };
             foreach (var entry in personal)
                 entry.BoxedValue = entry.DefaultValue;
@@ -845,6 +848,7 @@ public class VoiceChatLocalSettings
             _resettingPersonalSettings = false;
         }
 
+        StatusApi.Configure();
         VoiceChatHudState.ApplyResetMicMode(previousMode);
         if (resetMicDevice) Dispatch(MicrophoneDeviceIndex);
 #if WINDOWS
@@ -1031,6 +1035,7 @@ public class VoiceChatLocalSettings
                 catch (Exception ex) { VoiceDiagnostics.DebugWarning($"[VC] Setting dispatch failed: {ex.Message}"); }
             }
         };
+        StatusApi.Configure();
     }
 
     private static T ResolveDeviceIndex<T>(
@@ -1717,7 +1722,11 @@ public class VoiceChatLocalSettings
         // clear, rebuild, or otherwise mutate the real in-game speaking bar.
         if (configEntry == SpeakingBarLivePreview) return;
 
-        if (configEntry == MicVolume)
+        if (configEntry == StatusApi.Enabled || configEntry == StatusApi.Token)
+        {
+            StatusApi.Configure();
+        }
+        else if (configEntry == MicVolume)
         {
             VoiceChatRoom.Current?.SetMicVolume(MicVolume.Value);
         }

@@ -35,6 +35,7 @@
   <tr><td><b>Mixed lobbies</b></td><td>On supported custom servers without Reactor, hosts can let friends without the mod play using game chat.</td></tr>
   <tr><td><b>Role-aware voice</b></td><td>Role mutes, private Team Radio, and hearing effects with <a href="#featured-mod-integrations">mods such as TOU-Mira and Endless Host Roles</a>.</td></tr>
   <tr><td><b>Voice lobbies</b></td><td>Find voice-ready public lobbies from the main menu.</td></tr>
+  <tr><td><b>Voice overlays</b></td><td>Show speakers and shared mute or deafen icons in <a href="docs/obs.md#voice-status-overlay">OBS</a>, or build your own with the <a href="docs/voice-status.md">local API</a>.</td></tr>
   <tr><td><b>Plug and play</b></td><td>A short first-time setup, then every option is one key away (<code>F10</code>).</td></tr>
 </table>
 

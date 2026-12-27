@@ -41,6 +41,7 @@ export const RAIL: RailGroup[] = [
     items: [
       { text: 'Compatibility', link: '/compatibility', icon: 'M8 9V3m8 6V3M4 9h16m-2 0v3a6 6 0 0 1-12 0V9m6 9v4' },
       { text: 'Privacy', link: '/privacy', icon: 'M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5zM9 12l2 2 4-5' },
+      { text: 'External Voice API', link: '/voice-status', icon: 'M2 12h3l3-7 4 14 4-14 3 7h3' },
       {
         text: 'Mod API',
         link: '/api/',

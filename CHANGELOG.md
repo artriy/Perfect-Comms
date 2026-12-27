@@ -8,6 +8,7 @@
 - Fixed private Lovers radio for matching EHR v8.1.2 partners. Standalone version checks no longer move the scene reader shared with other mods.
 - Fixed desktop audio startup getting stuck on slow or unavailable network adapters. Main menu microphone and speaker tests now work without a voice connection.
 - Added more detail to optional diagnostics so network startup failures can be distinguished from microphone or speaker failures.
+- Added an optional [External Voice API](docs/voice-status.md) and [OBS browser overlay](docs/obs.md#voice-status-overlay). Desktop and Android players can share their mute and deafen status separately. Both settings are off by default.
 
 ## Perfect Comms v4.2.0
 

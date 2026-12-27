@@ -14,6 +14,8 @@ The project's [privacy statement](https://github.com/artriy/Perfect-Comms/blob/m
 | Official guest confirmation | After the current host invites you with the same version | Host via the Among Us game server | Your mod version and a temporary random request ID that the host returns with your confirmed seat |
 | Voice signaling | When you join or play in a supported lobby | Among Us game server | Your mod version, voice roster, host settings, radio state, and connection setup messages |
 | Voice audio | While you are in a voice lobby or match | Other players directly (peer-to-peer WebRTC), or a TURN relay | Your microphone audio, plus the IP addresses and connection candidates any real-time connection needs |
+| Mute and deafen sharing | Only when you enable sharing | Compatible voice players via the Among Us server | Your manual mute and deafen flags |
+| External Voice API | Only when you enable the API | Apps on this device with your token | Display names, temporary IDs, voice activity, and available mute and deafen flags |
 | STUN | While voice connects | Public STUN servers run by Google, Cloudflare, and Twilio | Your public address lookup for peer-to-peer connections |
 | Relay credentials | When voice starts and credentials need refreshing, unless a custom TURN server is set. A direct connection need not fail first. | `https://perfect-comms-lobbies.edgetel.workers.dev/turn-credentials` | A request for short-lived relay credentials |
 | Voice lobby browser | While the **Voice lobbies** browser is open | `wss://perfect-comms-lobbies.edgetel.workers.dev/lobbies/live?role=browser` | The current public lobby list and its updates |
@@ -62,6 +64,12 @@ While the Among Us online game list is open, Perfect Comms downloads public lobb
 ## Update check
 
 Each main-menu load asks GitHub for the latest release, sending a `User-Agent` of `PerfectComms/<your version>` and receiving the version and page link. No account or personal data is sent. A newer version shows the update card ([Updating](/install#updating)).
+
+## Optional voice status
+
+**Share my mute/deafen status** sends your settings to compatible voice players even if they are outside hearing range. They can display them on stream. Turning it off requests removal. Reports expire after ten seconds without a refresh.
+
+The separate [External Voice API](/voice-status) listens only on `127.0.0.1:29420`. Your own flags are available to your local apps even if you don't share them with other players. The API sends no audio. Keep the settings file, clipboard contents, and OBS source URL private. Use **Replace token** to revoke access. Both options start off.
 
 ## Optional OBS recording
 

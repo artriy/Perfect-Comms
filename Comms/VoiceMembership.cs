@@ -32,12 +32,18 @@ internal static class VoiceMembership
 
     internal static bool IsCurrent(int gameId, int localId) => gameId != 0 && gameId == _gameId && localId == _localId;
 
+    internal static VoiceStatusSession StatusSession =>
+        _gameId != 0 && _localId >= 0 && _hostId >= 0 && Ready && (HasRoster || _unmanaged)
+            ? new(_gameId, VoiceRoomLifetimeGate.CurrentSessionGeneration, _hostId, _localId)
+            : default;
+
     internal static bool CanSend(VoiceRpcKind kind, int target) => kind switch
     {
         VoiceRpcKind.SettingsRequest => VoiceJoinGuard.Mode == VoiceNetworkMode.AwaitingHost
             ? _officialJoin?.HostId == target : CanRequest && target == _hostId,
         VoiceRpcKind.SettingsSnapshot => _localId == _hostId && _roster.Includes(target),
         VoiceRpcKind.Radio or VoiceRpcKind.Signal => CanExchangeVoice(target),
+        VoiceRpcKind.Status => StatusSession.GameId != 0 && CanExchangeVoice(target),
         _ => false
     };
 
@@ -46,6 +52,7 @@ internal static class VoiceMembership
         VoiceRpcKind.SettingsRequest => _roster.CanConfirm(sender) || VoiceJoinGuard.AllClientsRequired,
         VoiceRpcKind.SettingsSnapshot => true,
         VoiceRpcKind.Radio => CanExchangeVoice(sender),
+        VoiceRpcKind.Status => StatusSession.GameId != 0 && CanExchangeVoice(sender),
         VoiceRpcKind.Signal => CanExchangeVoice(sender) ||
             (VoiceJoinGuard.Mode == VoiceNetworkMode.Standalone && !HasManagedRoster &&
              sender != _hostId && chunk.Length == 19 && chunk[0] == (byte)SignalMsgType.Hello),

@@ -19,6 +19,8 @@ internal sealed class VoiceRpcTraffic
         internal readonly Budget Budget = new(false);
         internal readonly Dictionary<uint, Assembly> Pending = new();
         internal uint Sent;
+        internal uint SentStatus;
+        internal uint LastStatus;
         internal uint Highest;
         internal uint LastRadio;
         internal uint LastSnapshot;
@@ -69,11 +71,13 @@ internal sealed class VoiceRpcTraffic
         private readonly Bucket _signaling = aggregate ? new(192, 128 * 1024) : new(48, 40 * 1024);
         private readonly Bucket _settings = aggregate ? new(160, 144 * 1024) : new(16, 16 * 1024);
         private readonly Bucket _radio = aggregate ? new(160, 112 * 1024) : new(20, 12 * 1024);
+        private readonly Bucket _status = aggregate ? new(160, 5120) : new(4, 128);
 
         internal Bucket For(VoiceRpcKind kind) => kind switch
         {
             VoiceRpcKind.Signal => _signaling,
             VoiceRpcKind.Radio => _radio,
+            VoiceRpcKind.Status => _status,
             _ => _settings
         };
     }
@@ -124,8 +128,21 @@ internal sealed class VoiceRpcTraffic
         if (!VoiceRpcPacket.ValidLength(kind, length)) return false;
         int count = VoiceRpcPacket.FragmentCount(length);
         if (!Reserve(target, kind, count, length + count * VoiceRpcPacket.HeaderBytes, now, out var peer)) return false;
-        if (++peer.Sent == 0) peer.Sent = 1;
-        sequence = peer.Sent;
+        ref uint counter = ref (kind == VoiceRpcKind.Status ? ref peer.SentStatus : ref peer.Sent);
+        if (++counter == 0) counter = 1;
+        sequence = counter;
+        return true;
+    }
+
+    internal bool AcceptStatus(VoiceRpcRoute route, ReadOnlySpan<byte> bytes, byte playerId, long now,
+        out VoiceSelfStatus? status)
+    {
+        status = null;
+        if (!VoiceRpcPacket.TryRead(bytes, route, out var packet) || packet.Kind != VoiceRpcKind.Status ||
+            !Reserve(route.Sender, packet.Kind, 1, bytes.Length, now, out var peer) ||
+            (peer.LastStatus != 0 && unchecked((int)(packet.Sequence - peer.LastStatus)) <= 0) ||
+            !VoiceStatusRpc.TryDecodePayload(bytes[VoiceRpcPacket.HeaderBytes..], playerId, out status)) return false;
+        peer.LastStatus = packet.Sequence;
         return true;
     }
 
@@ -133,7 +150,7 @@ internal sealed class VoiceRpcTraffic
     {
         kind = default;
         body = Array.Empty<byte>();
-        if (!VoiceRpcPacket.TryRead(bytes, route, out var packet) ||
+        if (!VoiceRpcPacket.TryRead(bytes, route, out var packet) || packet.Kind == VoiceRpcKind.Status ||
             !Reserve(route.Sender, packet.Kind, 1, bytes.Length, now, out var peer) || peer.Stale(packet)) return false;
         kind = packet.Kind;
         var chunk = bytes[VoiceRpcPacket.HeaderBytes..];

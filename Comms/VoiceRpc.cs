@@ -17,12 +17,14 @@ internal static class VoiceRpc
     {
         _outgoing = _incoming = null;
         _host = -1;
+        VoiceStatusRpc.Reset();
     }
 
     internal static void Forget(int id)
     {
         _outgoing?.Forget(id);
         _incoming?.Forget(id);
+        VoiceStatusRpc.Forget(id);
     }
 
     private static bool TryRoute(AmongUsClient client, int sender, int target, out VoiceRpcRoute route)
@@ -46,10 +48,11 @@ internal static class VoiceRpc
         {
             var client = AmongUsClient.Instance;
             if (client == null || !TryRoute(client, client.ClientId, targetClientId, out var route) ||
-                !route.Allows(kind) || !VoiceMembership.CanSend(kind, targetClientId) ||
-                client.FindClientById(targetClientId)?.Character == null) return false;
+                !route.Allows(kind) || !VoiceMembership.CanSend(kind, targetClientId)) return false;
+            var target = client.FindClientById(targetClientId)?.Character;
             var player = PlayerControl.LocalPlayer;
-            if (player == null || player.OwnerId != route.Sender || client.GetClientFromCharacter(player)?.Id != route.Sender ||
+            if (target == null || player == null || player.OwnerId != route.Sender || client.GetClientFromCharacter(player)?.Id != route.Sender ||
+                (kind == VoiceRpcKind.Status && !VoiceStatusRpc.CanSend(route, player, target, payload)) ||
                 !(_outgoing ??= new()).BeginSend(targetClientId, kind, payload.Length, Environment.TickCount64, out var sequence))
                 return false;
 
@@ -144,8 +147,17 @@ internal static class VoiceRpc
             if (sender < 0 || sender == client.ClientId || client.GetClientFromCharacter(player)?.Id != sender ||
                 client.FindClientById(sender)?.Character != player || player.Data == null || player.Data.Disconnected ||
                 player.Data.ClientId != sender || !TryRoute(client, sender, client.ClientId, out var route) ||
-                !VoiceMembership.CanReceive((VoiceRpcKind)bytes[6], sender, bytes[VoiceRpcPacket.HeaderBytes..]) ||
-                !(_incoming ??= new()).Accept(route, bytes, Environment.TickCount64, out var kind, out var payload)) return;
+                !VoiceMembership.CanReceive((VoiceRpcKind)bytes[6], sender, bytes[VoiceRpcPacket.HeaderBytes..])) return;
+
+            var incoming = _incoming ??= new();
+            long now = Environment.TickCount64;
+            if ((VoiceRpcKind)bytes[6] == VoiceRpcKind.Status)
+            {
+                if (incoming.AcceptStatus(route, bytes, player.PlayerId, now, out var status))
+                    VoiceStatusRpc.Receive(route, player.PlayerId, status, now);
+                return;
+            }
+            if (!incoming.Accept(route, bytes, now, out var kind, out var payload)) return;
 
             switch (kind)
             {

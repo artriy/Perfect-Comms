@@ -943,6 +943,17 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         return recovered;
     }
 
+    internal bool CanReportLocalSpeech => !Mute && !_loopBack && !_disposed;
+
+    internal VoiceStatusPeer? GetVoiceStatusPeer(int clientId, byte playerId, long nowMs)
+    {
+        if (!VoiceMembership.CanExchangeVoice(clientId) || !IsCompatibleRemoteClient(clientId)) return null;
+        float level = _routeClientScratch.TryGetValue(clientId, out var peer) &&
+                      peer.PlayerId == playerId && peer.Playback.HasLevel(playerId)
+            ? peer.SpeakingLevel : 0f;
+        return new VoiceStatusPeer(VoiceStatusRpc.Get(clientId, playerId, nowMs), level);
+    }
+
     internal bool IsCompatibleRemoteClient(int clientId)
     {
 #if WINDOWS || ANDROID
@@ -4572,6 +4583,8 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         var listenerPos = localPlayer?.Position;
         var aliveDeadMixFocus = VoiceChatPatches.AliveDeadMixFocus;
         var localSettings = VoiceSettings.Instance;
+        bool observePlayback = localSettings?.StatusApi.Running == true &&
+                               _masterVolume > 0f && UsingSpeaker && !VoiceChatHudState.IsSpeakerMuted;
         var aliveFocusProfile = localSettings?.AliveFocusProfile
             ?? VoiceVolumeMath.DefaultAliveFocusProfile;
         var deadFocusProfile = localSettings?.DeadFocusProfile
@@ -4674,6 +4687,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
                 result = result with { Muffled = true };
             result = ApplyMeetingSpatialPan(result, target, snapshot.Phase);
             peer.Apply(result);
+            bool audible = false;
             if (helperGameStatePeers != null && peer.ClientId >= 0)
             {
                 float groupVolume = VoiceVolumeMath.SelectGroupVolume(
@@ -4682,6 +4696,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
                     aliveFocusProfile,
                     deadFocusProfile);
                 float gain = VoiceVolumeMath.ResolvePeerGain(result, peer.ClientVolume, groupVolume);
+                audible = observePlayback && gain > 0f;
                 helperGameStatePeers.Add(new SidecarProtocol.GameStatePeerInput(
                     peer.ClientIdText,
                     gain, result.Pan, (int)result.FilterMode, result.Muffled));
@@ -4690,6 +4705,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
                     _obsRecordingTargets![peer.ClientIdText] = target.Value;
 #endif
             }
+            peer.Playback.SetRoute(peer.PlayerId, audible);
             LogCenteredLoudRoute(peer, target, listenerPos, result, snapshot.Phase);
 
             if (resumeFrame)
@@ -5821,7 +5837,16 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         }
         public float WallCoefficient { get; private set; } = 1f;
         public VoiceProximityResult CurrentRoute => _currentRoute;
-        public bool IsSpeaking => CurrentVoiceLevel >= RemoteSpeakingThreshold;
+        public VoiceStatusPlayback Playback;
+        public float SpeakingLevel
+        {
+            get
+            {
+                float level = CurrentVoiceLevel;
+                return level >= RemoteSpeakingThreshold ? level : 0f;
+            }
+        }
+        public bool IsSpeaking => SpeakingLevel > 0f;
 
         public bool UpdateClientId(int clientId)
         {
@@ -5856,6 +5881,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
 
             Volatile.Write(ref _recentVoiceLevel, peak);
             Interlocked.Exchange(ref _lastVoiceLevelTicks, nowTicks);
+            Playback.ObserveLevel();
         }
 
         public bool UpdateProfile(byte playerId, string playerName)
@@ -5888,6 +5914,7 @@ internal sealed class PerfectCommsVoiceBackend : IVoiceBackend
         public void MuteAll()
         {
             _currentRoute = VoiceProximityResult.Muted(VoiceProximityReason.Unmapped);
+            Playback = default;
             WallCoefficient = 1f;
             _appliedPan = 0f;
             _routeClearsSinceStats++;

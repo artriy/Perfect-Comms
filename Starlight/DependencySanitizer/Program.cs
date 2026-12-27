@@ -169,6 +169,7 @@ internal static class Program
             "UnityEngine.AudioModule|0.0.0.0|",
             "UnityEngine.CoreModule|0.0.0.0|",
             "UnityEngine.ImageConversionModule|0.0.0.0|",
+            "UnityEngine.IMGUIModule|0.0.0.0|",
             "UnityEngine.InputLegacyModule|0.0.0.0|",
             "UnityEngine.Physics2DModule|0.0.0.0|",
             "UnityEngine.TextCoreFontEngineModule|0.0.0.0|",

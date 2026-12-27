@@ -139,10 +139,12 @@ Manual layout adds **Speaking Bar Layout** (Vertical or Horizontal, default Hori
 
 - **First-Time Setup > Run setup again** reopens guided setup. Settings change only if you finish with changes; **Use existing settings** keeps everything and marks setup complete.
 - **Host official voice lobbies** is off by default and unavailable with Reactor. Turn it on before creating a [mod-only official lobby](/compatibility#voice-servers). Guests with the same version connect automatically. It does not affect joining, Find Game or your current lobby.
+- **Enable External Voice API** lets trusted apps on this device read player names and voice activity. Off by default. See [OBS browser source](/obs#voice-status-overlay) and the [API reference](/voice-status).
+- **Share my mute/deafen status** sends your manual mute and deafen flags to compatible voice players, even out of hearing range. Off by default. It works independently of the local API.
 - Under **Troubleshooting**, **Show 15 sample players** fills the speaking bar with a test roster. Hidden while the bar is disabled; resets off each launch.
 - **Diagnostics** writes detailed voice and mic-calibration logs. Resets off each launch; leave it off unless investigating a problem.
 - **Reset personal settings > Review reset** opens a confirmation. **Cancel** or Back keeps your settings. **Confirm reset** restores audio, devices, shortcuts, HUD, and advanced preferences, including hidden controls. It stops tests and previews. This cannot be undone.
-- Personal reset never unmutes or undeafens you. If you use Push To Talk in a live session, it switches to Open Mic with the mic muted. It keeps host rules, integrations, player volumes, microphone permission, and setup progress.
+- Personal reset never unmutes or undeafens you. If you use Push To Talk in a live session, it switches to Open Mic with the mic muted. It turns off status sharing and the API, removes its token, and keeps host rules, OBS audio settings, player volumes, microphone permission, and setup progress.
 - **Reset host settings > Review reset** appears only for the host between rounds. **Confirm reset** restores all [lobby voice rules](/host), including hidden rules and registered mod options, without changing personal settings or player volumes. **Cancel** or Back keeps the current rules.
 
 ## Player volume mixer

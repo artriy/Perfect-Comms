@@ -109,6 +109,8 @@ public class VoiceChatRoom
     internal VoiceGameStateSnapshot? CurrentSnapshot { get; private set; }
     internal int SnapshotGameId => _snapshotGameId;
     private bool _voiceRoutingPolicyReady;
+    internal PerfectCommsVoiceBackend? StatusBackend => _voiceRoutingPolicyReady ? _perfectCommsVoice : null;
+    internal bool IsCompatibleVoicePeer(int clientId) => _perfectCommsVoice?.IsCompatibleRemoteClient(clientId) == true;
     private VoiceConnectionProgress _voiceConnectionProgress = VoiceConnectionProgress.Starting;
     private VoiceConnectionDisplayState _voiceConnectionDisplayState = VoiceConnectionDisplayState.Initial;
     private float _voiceConnectionStatusRefreshTimer;
@@ -757,6 +759,8 @@ public class VoiceChatRoom
 
     internal void FailClosedAfterUpdateFailure()
     {
+        _voiceRoutingPolicyReady = false;
+        VoiceSettings.Instance?.StatusApi.Clear();
         // A partially-applied transition can leave the active mixer holding the previous route
         // generation. Mute capture and explicitly publish a null game state so stale routes cannot
         // remain audible while the managed update loop recovers.
@@ -2019,6 +2023,8 @@ public class VoiceChatRoom
             _lastVoiceConnectionReadySnapshotTime = -999f;
             if (backend == null) return;
             RunCleanupStep("backend-dispose", backend.Dispose);
+            VoiceStatusRpc.Reset();
+            VoiceSettings.Instance?.StatusApi.Clear();
         }
     }
 

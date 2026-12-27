@@ -1,13 +1,28 @@
 ---
-description: "Record Perfect Comms voice chat in OBS, with a separate WAV file for every player."
+description: "Show voice status in an OBS browser source or record separate voice files for each player."
 ---
 
 # OBS and streaming
 
-Both features are off by default and work on native Windows only (not Linux/Proton, macOS/Wine/CrossOver, or Android). Use one or the other, not both.
+For names and voice indicators, use the [browser overlay](#voice-status-overlay). It works independently of audio capture and needs no OBS plugin.
+
+For **audio capture**, choose one of these two options. Both are off by default and work on native Windows only.
 
 - **[OBS Recording Integration](/obs#obs-recording-integration)**: an OBS plugin that adds a **Perfect Comms** source and saves a separate voice file per player beside every recording.
 - **[OBS Compatibility Mode](/obs#obs-compatibility-mode)**: a voice-only window that OBS **Application Audio Capture** can record. No plugin needed.
+
+## Voice status overlay
+
+Keep the overlay URL private. It contains an access token. Remove it before sharing a scene collection or showing source properties on stream.
+
+1. Launch Among Us on the same device as OBS. Open **Voice settings > Advanced** and turn on **Enable External Voice API**.
+2. Next to **OBS browser source**, choose **Copy URL**.
+3. In OBS, add a **Browser** source and paste the complete URL. Start with a width of `340` and height of `1000`.
+4. Join a voice lobby. Check **Connected apps** in Advanced. A speaking player gets a green outline and a level meter. The crossed-out mic means muted. The crossed-out headphones mean deafened.
+
+The overlay clears outside a voice session. If OBS loaded before the game started, refresh the browser source after enabling the API. After **Replace token**, copy a new URL into OBS.
+
+Only the streamer needs the API. To show their mute or deafen icon, other players must enable **Share my mute/deafen status**. A missing icon does not prove a mic is open. For custom overlays, see the [External Voice API](/voice-status).
 
 ## OBS Recording Integration
 

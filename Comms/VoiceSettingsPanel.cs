@@ -1258,7 +1258,7 @@ public static class VoiceSettingsPanel
             else
                 Action(defs, "Reset personal settings?", "This cannot be undone. Push to talk resets to muted open mic.",
                     "Confirm reset", () => ConfirmReset(review, s),
-                    "Resets audio, devices, shortcuts, HUD and advanced preferences. Keeps lobby rules, integrations and player volumes.");
+                    "Resets audio, devices, shortcuts, HUD and advanced preferences. Removes the API token. Keeps lobby rules, OBS recording and player volumes.");
             return;
         }
         defs.Group("Setup");
@@ -1271,6 +1271,32 @@ public static class VoiceSettingsPanel
 
         Toggle(defs, "Host official voice lobbies", "Experimental. Guests need the same mod version, not this setting.",
             s.OfficialVoiceLobbies, () => !VoiceJoinGuard.ReactorPresent);
+        var api = s.StatusApi;
+        defs.Group("External Voice API");
+        Toggle(defs, "Enable External Voice API", "Let local apps read player names and voice status.", api.Enabled);
+        if (api.Enabled.Value)
+        {
+            defs.Kind = SettingKind.Child;
+            if (api.Running)
+            {
+                Action(defs, $"Connected apps: {api.ClientCount}", api.Address, "Copy token",
+                    () => CopyVoiceAccess(api, false), "Give this token only to trusted local apps. It grants read-only access to voice status.");
+                Action(defs, "OBS browser source", "Private URL includes your token.", "Copy URL",
+                    () => CopyVoiceAccess(api, true), "Paste the URL into a Browser Source on this device. Keep it out of screenshots and shared scenes.");
+                Action(defs, "Replace access token", "Disconnect apps and invalidate the old URL.", "Replace token",
+                    () =>
+                    {
+                        api.ReplaceToken();
+                        VoiceChatHudState.ShowToastThreadSafe("Token replaced. Copy new credentials for your apps.");
+                    }, "All connected apps will need the new token. Copy the new URL into OBS.");
+            }
+            else
+                Action(defs, "Voice API unavailable", $"Could not start {api.Address}", "Retry", api.Configure,
+                    "Check whether another app or game instance is using the port, then retry.");
+            defs.Kind = SettingKind.Option;
+        }
+        Toggle(defs, "Share my mute/deafen status", "Send both flags to voice players, even out of range.", api.Share);
+
         defs.Group("Troubleshooting");
         Toggle(defs, "Show 15 sample players", "Test the in-game speaking bar until you restart.",
             s.ShowFake15Players, () => !s.DisableSpeakingBar.Value);
@@ -1283,11 +1309,25 @@ public static class VoiceSettingsPanel
         defs.Group("Reset");
         Action(defs, "Reset personal settings", "Restore defaults for audio, devices, shortcuts and HUD.",
             "Review reset", () => ReviewReset(null),
-            "Review before resetting. Lobby rules, integrations and player volumes are kept.");
+            "Removes the API token. Lobby rules, OBS recording and player volumes are kept.");
         if (VoiceMembership.HostedLobby is { } lobby)
             Action(defs, "Reset host settings", "Restore lobby voice rules and mod options for everyone.",
                 "Review reset", () => ReviewReset(lobby),
                 "Review before resetting all Host voice settings. Your personal settings and player volumes are kept.");
+    }
+
+    private static void CopyVoiceAccess(VoiceStatusApi api, bool overlay)
+    {
+        if (!api.Running) return;
+        try
+        {
+            GUIUtility.systemCopyBuffer = overlay ? api.OverlayUrl : api.Token.Value;
+            VoiceChatHudState.ShowToastThreadSafe(overlay ? "Private OBS URL copied" : "Voice API token copied");
+        }
+        catch (Exception)
+        {
+            VoiceChatHudState.ShowToastThreadSafe("Could not copy to the clipboard");
+        }
     }
 
     private static void ReviewReset(VoiceRoster? hostLobby)
