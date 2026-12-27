@@ -273,6 +273,35 @@ public sealed class VoiceProximityRulesTests : IDisposable
     }
 
 
+    [Theory]
+    [InlineData(0, 13f, -4f)]
+    [InlineData(0, -18f, -5f)]
+    [InlineData(4, 3f, 16f)]
+    public void MultiFeedCameraStillUsesTheNearestFeed(int mapId, float x, float y)
+    {
+        Assert.True(VoiceAudioOcclusion.TryGetCameraListenerPosition(mapId, true, VoiceAudioOcclusion.AllCamerasIndex,
+            null, Vector(x, y), out var listener));
+        Assert.InRange(listener.x, x - 0.5f, x + 0.5f);
+        Assert.InRange(listener.y, y - 0.5f, y + 0.5f);
+    }
+
+    [Fact]
+    public void SeventhCameraOnlyHearsTheSelectedFeed()
+    {
+        VoiceRoomSettingsState.ApplyRemote(BaseSettings() with { CameraCanHear = true });
+        var local = Player(0, 50f, isLocal: true);
+        var selected = Vector(20f, 0f);
+        Assert.True(VoiceAudioOcclusion.TryGetFixedCameraPosition(4, 0, out var other));
+
+        VoiceProximityResult Hear(Vector2 position) => VoiceProximityCalculator.CalculateTaskPhase(
+            local, Player(1, 0f) with { Position = position }, local.Position, -1f,
+            4, true, 6, selected, Array.Empty<VoiceChatRoom.SpeakerCache>(),
+            Array.Empty<IVoiceComponent>(), false, false, false, 1f);
+
+        Assert.False(Hear(other).Audible);
+        Assert.Equal(VoiceProximityReason.CameraProxy, Hear(selected).Reason);
+    }
+
     [Fact]
     public void LobbyMeetingAndEndGameRemainGlobalVoicePhases()
     {

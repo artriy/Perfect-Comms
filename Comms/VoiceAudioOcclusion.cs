@@ -6,6 +6,7 @@ namespace VoiceChatPlugin.VoiceChat;
 
 internal static class VoiceAudioOcclusion
 {
+    internal const int AllCamerasIndex = -2;
     private const float CacheSeconds = 0.15f;
     private const float PositionQuantize = 4f;
     private const int MaxCacheEntries = 128;
@@ -269,13 +270,13 @@ internal static class VoiceAudioOcclusion
     {
         cameras = mapId switch
         {
-            0 or 3 when activeCameraIndex == 6 => SkeldCameras,
-            4 when activeCameraIndex == 6 => AirshipCameras,
+            0 or 3 => SkeldCameras,
+            4 => AirshipCameras,
             _ => Array.Empty<Vector2>(),
         };
         // Recognize the all-camera view even on maps with no hardcoded camera list when dynamic
         // (Sentry) cameras are registered on ShipStatus.
-        return activeCameraIndex == 6 && (cameras.Length > 0 || HasShipCameras());
+        return activeCameraIndex == AllCamerasIndex && (cameras.Length > 0 || HasShipCameras());
     }
 
     private static float SmoothStep(float t)

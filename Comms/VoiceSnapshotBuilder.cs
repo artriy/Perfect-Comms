@@ -344,7 +344,7 @@ internal static class VoiceSnapshotBuilder
         {
             case SurveillanceMinigame:
                 return IsMultiCameraSurveillanceMap(mapId)
-                    ? new CameraView(true, 6, null)
+                    ? new CameraView(true, VoiceAudioOcclusion.AllCamerasIndex, null)
                     : default;
             case PlanetSurveillanceMinigame planet:
             {
