@@ -373,6 +373,7 @@ func (mesh *tenClientMesh) pumpSignaling() (int, error) {
 					if event.SDPType != "offer" && event.SDPType != "answer" {
 						return processed, fmt.Errorf("invalid SDP type %q from %s", event.SDPType, mesh.ids[source])
 					}
+					event.SDP = filterSDPCandidates(event.SDP, mesh.candidateFilter)
 					trace.recordDescription(event)
 					if err := targetPeer.setRemoteSDP(event.SDPType, event.SDP); err != nil {
 						return processed, fmt.Errorf(
@@ -479,7 +480,7 @@ func (mesh *tenClientMesh) connectedAndReadyCounts() (int, int) {
 			if current.pc.ConnectionState() == webrtc.PeerConnectionStateConnected &&
 				(iceState == webrtc.ICEConnectionStateConnected || iceState == webrtc.ICEConnectionStateCompleted) {
 				connected++
-				if current.readyToSendRTP() {
+				if current.rtpSendPair() != nil {
 					ready++
 				}
 			}

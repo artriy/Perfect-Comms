@@ -16,9 +16,25 @@ import (
 type signalingTrace struct {
 	kinds           []string
 	offers          []string
+	connected       int
 	eoc             int
 	candidates      []string
 	candidateFilter func(string) bool
+}
+
+func filterSDPCandidates(sdp string, keep func(string) bool) string {
+	if keep == nil {
+		return sdp
+	}
+	var filtered strings.Builder
+	filtered.Grow(len(sdp))
+	for line := range strings.SplitAfterSeq(sdp, "\n") {
+		if strings.HasPrefix(line, "a=candidate:") && !keep(line[2:]) {
+			continue
+		}
+		filtered.WriteString(line)
+	}
+	return filtered.String()
 }
 
 func pumpSignaling(source *engine, target *peer, trace *signalingTrace) (int, error) {
@@ -38,7 +54,12 @@ func pumpSignaling(source *engine, target *peer, trace *signalingTrace) (int, er
 		processed++
 		trace.kinds = append(trace.kinds, event.Kind)
 		switch event.Kind {
+		case "state":
+			if event.State == "connected" {
+				trace.connected++
+			}
 		case "sdp":
+			event.SDP = filterSDPCandidates(event.SDP, trace.candidateFilter)
 			if event.SDPType == "offer" {
 				trace.offers = append(trace.offers, event.SDP)
 			}
@@ -443,6 +464,7 @@ func TestPionDirectICETCPCarriesRTP(t *testing.T) {
 	waitForLoopback(t, left, right, leftPeer, rightPeer, leftTrace, rightTrace, func() bool {
 		return leftPeer.pc.ConnectionState() == webrtc.PeerConnectionStateConnected &&
 			rightPeer.pc.ConnectionState() == webrtc.PeerConnectionStateConnected &&
+			leftTrace.connected > 0 && rightTrace.connected > 0 &&
 			leftTrace.eoc > 0 && rightTrace.eoc > 0
 	})
 
@@ -497,14 +519,69 @@ func TestPionDirectICETCPCarriesRTP(t *testing.T) {
 	if result := right.sendOpus(rightPayload, 1, 900); result.enqueued != 1 {
 		t.Fatalf("right TCP send = %+v", result)
 	}
-	if packet := waitForRTP(t, left.rtp, 1)[0]; string(packet.payload) != string(rightPayload) {
-		t.Fatalf("left TCP payload = %x, want %x", packet.payload, rightPayload)
+	first := waitForRTP(t, left.rtp, 1)[0]
+	if string(first.payload) != string(rightPayload) {
+		t.Fatalf("left TCP payload = %x, want %x", first.payload, rightPayload)
 	}
 	if left.counters.rtpTXErrors.Load() != 0 || right.counters.rtpTXErrors.Load() != 0 {
 		t.Fatalf(
 			"TCP transmit errors left=%d right=%d",
 			left.counters.rtpTXErrors.Load(), right.counters.rtpTXErrors.Load(),
 		)
+	}
+
+	initialPath := rightPeer.pairChanges.Load()
+	initialEOC := rightTrace.eoc
+	initialConnected := rightTrace.connected
+	if err = leftPeer.restartICE(false, true); err != nil {
+		t.Fatalf("TCP restart: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	sequence := uint64(901)
+	for rightPeer.rtpSendPair() != nil && time.Now().Before(deadline) {
+		right.sendOpus(rightPayload, 1, sequence)
+		sequence++
+		time.Sleep(10 * time.Millisecond)
+	}
+	if rightPeer.rtpSendPair() != nil {
+		t.Fatal("remote TCP close left the old path writable while the restart offer was delayed")
+	}
+	for range 10 {
+		right.sendOpus(rightPayload, 1, sequence)
+		sequence++
+		time.Sleep(20 * time.Millisecond)
+		if rightPeer.rtpSendPair() != nil {
+			t.Fatal("TCP path reopened before the restart offer")
+		}
+	}
+	spent := right.counters.rtpTXOK.Load() + 1
+	if err = rightPeer.restartICE(false, false); err != nil {
+		t.Fatalf("configure TCP answerer: %v", err)
+	}
+	waitForLoopback(t, left, right, leftPeer, rightPeer, leftTrace, rightTrace, func() bool {
+		return len(leftTrace.offers) == 2 && rightTrace.eoc > initialEOC &&
+			rightPeer.pairChanges.Load() > initialPath && rightPeer.rtpSendPair() != nil &&
+			leftPeer.rtpSendPair() != nil && rightTrace.connected > initialConnected
+	})
+	requireSelectedProtocol(t, "left after restart", leftPeer, "tcp")
+	requireSelectedProtocol(t, "right after restart", rightPeer, "tcp")
+	fresh := []byte{0xf8, 0xff, 0xe3}
+	right.sendOpus(fresh, 1, sequence)
+	packet := waitForRTPPayload(t, left.rtp, fresh)
+	if delta := packet.sequence - first.sequence; delta != uint16(spent) {
+		t.Fatalf("TCP sequence advanced by %d, want %d including one terminal write", delta, spent)
+	}
+	if delta := packet.timestamp - first.timestamp; delta != uint32((sequence-900)*960) {
+		t.Fatalf("TCP timestamp advanced by %d ticks for %d frames", delta, sequence-900)
+	}
+	if _, err = pumpSignaling(right, leftPeer, rightTrace); err != nil {
+		t.Fatal(err)
+	}
+	if count := rightTrace.connected - initialConnected; count != 1 {
+		t.Fatalf("TCP recovery emitted %d connected events, want one", count)
+	}
+	if failures := right.counters.rtpTXErrors.Load(); failures != 0 {
+		t.Fatalf("TCP transmit errors across remote restart: %d", failures)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"strings"
@@ -47,6 +48,9 @@ type peer struct {
 	iceStateMu      sync.RWMutex
 	iceState        string
 	pairChanges     atomic.Uint64
+	resumeRTPAt     atomic.Uint64
+	connectionMu    sync.Mutex
+	reportedState   webrtc.PeerConnectionState
 	outbound        chan outboundFrame
 	stop            chan struct{}
 	closeOnce       sync.Once
@@ -195,13 +199,26 @@ func (p *peer) selectedPairEvent(pair *webrtc.ICECandidatePair) controlEvent {
 	return event
 }
 
+func (p *peer) reportConnectionState() {
+	p.connectionMu.Lock()
+	defer p.connectionMu.Unlock()
+	state := p.pc.ConnectionState()
+	if state == webrtc.PeerConnectionStateConnected && p.pairChanges.Load() < p.resumeRTPAt.Load() {
+		state = webrtc.PeerConnectionStateDisconnected
+	}
+	if state == p.reportedState {
+		return
+	}
+	p.reportedState = state
+	p.emit(controlEvent{Kind: "state", PeerID: p.id, Generation: p.generation, State: state.String()})
+}
+
 func (p *peer) start() {
-	p.pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
-		p.emit(controlEvent{
-			Kind: "state", PeerID: p.id, Generation: p.generation, State: state.String(),
-		})
+	p.pc.OnConnectionStateChange(func(webrtc.PeerConnectionState) {
+		p.reportConnectionState()
 	})
-	if os.Getenv("PC_PION_TEST_DISABLE_PATH_EVENTS") != "1" {
+	reportPaths := os.Getenv("PC_PION_TEST_DISABLE_PATH_EVENTS") != "1"
+	if reportPaths {
 		p.pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
 			p.setICEState(state.String())
 			p.emit(controlEvent{
@@ -209,11 +226,17 @@ func (p *peer) start() {
 				ICEConnectionState: state.String(),
 			})
 		})
-		if transport := p.sender.Transport(); transport != nil && transport.ICETransport() != nil {
-			transport.ICETransport().OnSelectedCandidatePairChange(func(pair *webrtc.ICECandidatePair) {
-				p.emit(p.selectedPairEvent(pair))
-			})
-		}
+	}
+	if transport := p.sender.Transport(); transport != nil && transport.ICETransport() != nil {
+		transport.ICETransport().OnSelectedCandidatePairChange(func(pair *webrtc.ICECandidatePair) {
+			event := p.selectedPairEvent(pair)
+			if event.SelectedPairChanges == p.resumeRTPAt.Load() {
+				p.reportConnectionState()
+			}
+			if reportPaths {
+				p.emit(event)
+			}
+		})
 	}
 	p.pc.OnICECandidate(func(candidate *webrtc.ICECandidate) {
 		if !p.engine.isCurrent(p) {
@@ -560,7 +583,9 @@ func (p *peer) writeRTP() {
 				continue
 			}
 			p.rtpTransitionMu.RLock()
-			if !p.readyToSendRTP() {
+			path := p.pairChanges.Load()
+			pair := p.rtpSendPair()
+			if pair == nil {
 				p.rtpTransitionMu.RUnlock()
 				continue
 			}
@@ -594,42 +619,45 @@ func (p *peer) writeRTP() {
 			err := p.track.WriteRTP(packet)
 			elapsed := time.Since(started)
 			p.finishRTPWrite()
-			p.rtpTransitionMu.RUnlock()
 			if elapsed > writeTimeout {
 				p.engine.counters.rtpTXWriteTimeouts.Add(1)
 			}
-			if err != nil {
-				if p.active.Load() {
-					p.engine.counters.rtpTXErrors.Add(1)
-				} else {
-					p.engine.counters.rtpTXStaleEpochDropped.Add(1)
-				}
-			} else {
+			switch {
+			case err == nil:
 				p.sentRTP.Store(true)
 				p.engine.counters.rtpTXOK.Add(1)
+			case !p.active.Load():
+				p.engine.counters.rtpTXStaleEpochDropped.Add(1)
+			case pair.Local.Protocol == webrtc.ICEProtocolTCP && errors.Is(err, io.ErrClosedPipe):
+				p.resumeRTPAt.Store(path + 1)
+				p.estimator.invalidateFeedback()
+				p.reportConnectionState()
+			default:
+				p.engine.counters.rtpTXErrors.Add(1)
 			}
+			p.rtpTransitionMu.RUnlock()
 		}
 	}
 }
 
-func (p *peer) readyToSendRTP() bool {
-	if p.pc.ConnectionState() != webrtc.PeerConnectionStateConnected {
-		return false
+func (p *peer) rtpSendPair() *webrtc.ICECandidatePair {
+	if p.pc.ConnectionState() != webrtc.PeerConnectionStateConnected || p.pairChanges.Load() < p.resumeRTPAt.Load() {
+		return nil
 	}
 	transport := p.sender.Transport()
 	if transport == nil || transport.ICETransport() == nil {
-		return false
+		return nil
 	}
 	pair, err := transport.ICETransport().GetSelectedCandidatePair()
 	if err != nil || pair == nil || pair.Local == nil || pair.Remote == nil {
-		return false
+		return nil
 	}
 	for _, encoding := range p.sender.GetParameters().Encodings {
 		if encoding.SSRC != 0 {
-			return true
+			return pair
 		}
 	}
-	return false
+	return nil
 }
 
 func (p *peer) readRTCP() {
