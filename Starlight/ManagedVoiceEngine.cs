@@ -32,6 +32,7 @@ public sealed class ManagedVoiceEngine : IDisposable
     private readonly object _mixerGate = new();
     private readonly Dictionary<string, PeerContext> _peers = new(StringComparer.Ordinal);
     private readonly HashSet<string> _audiblePeers = new(StringComparer.Ordinal);
+    private bool _hasGameState;
     private readonly HashSet<string> _privateRadioReceivers = new(StringComparer.Ordinal);
     private readonly ManagedVoiceMixer _mixer = new();
     private readonly PlaybackRing _playback = new(PlaybackCapacitySamples);
@@ -213,7 +214,7 @@ public sealed class ManagedVoiceEngine : IDisposable
             bool dropped = false;
             lock (_peerGate)
             {
-                accepted = _peers.TryGetValue(peerId, out PeerContext? current) &&
+                accepted = _hasGameState && _peers.TryGetValue(peerId, out PeerContext? current) &&
                     ReferenceEquals(current, context) &&
                     context.TryAcceptOpus(ssrc, sequence, timestamp, payload, arrival, out dropped);
             }
@@ -442,6 +443,7 @@ public sealed class ManagedVoiceEngine : IDisposable
             bool discard = muted && !_deafened;
             lock (_peerGate)
             {
+                _hasGameState = true;
                 _audiblePeers.Clear();
                 for (int i = 0; !muted && i < routes.Count; i++)
                 {
@@ -455,9 +457,7 @@ public sealed class ManagedVoiceEngine : IDisposable
                     bool audible = _audiblePeers.Contains(context.Peer.PeerId);
                     if (context.Audible && !audible)
                     {
-                        context.Ingress.Reset();
-                        context.Jitter.DiscardForPrivacy();
-                        context.ResetDecoder();
+                        context.DiscardForPrivacy();
                         _mixer.RemovePeer(context.Peer.PeerId);
                         discard = true;
                     }
@@ -539,7 +539,7 @@ public sealed class ManagedVoiceEngine : IDisposable
     {
         lock (_peerGate)
         {
-            if (!_peers.TryGetValue(peerId, out PeerContext? context) ||
+            if (!_hasGameState || !_peers.TryGetValue(peerId, out PeerContext? context) ||
                 context.Peer.Generation != generation)
                 return false;
             return context.TryAcceptOpus(
@@ -599,6 +599,7 @@ public sealed class ManagedVoiceEngine : IDisposable
                 _peers.Values.CopyTo(peers, 0);
                 _peers.Clear();
                 _audiblePeers.Clear();
+                _hasGameState = false;
             }
             for (int i = 0; i < peers.Length; i++) peers[i].Dispose();
 
@@ -1053,8 +1054,11 @@ public sealed class ManagedVoiceEngine : IDisposable
         public Action<string>? OnStateChanged;
         public Action<uint, ushort, uint, ArraySegment<byte>>? OnOpusPacket;
         private readonly HashSet<uint> _retiredSources = new();
+        private readonly Dictionary<uint, uint> _mutedThrough = new();
         private uint _activeSource;
         private bool _hasActiveSource;
+        private long _latestTimestamp;
+        private long _discardedThrough;
         public PeerContext(ManagedWebRtcPeer peer, ManagedIceServer[] iceServers)
         {
             Peer = peer;
@@ -1069,23 +1073,50 @@ public sealed class ManagedVoiceEngine : IDisposable
             out bool dropped)
         {
             dropped = false;
-            if (!Audible) return false;
-            if (!_hasActiveSource)
-            {
-                _activeSource = ssrc;
-                _hasActiveSource = true;
-            }
-            else if (_activeSource != ssrc)
+            if (!_hasActiveSource || _activeSource != ssrc)
             {
                 if (_retiredSources.Contains(ssrc) || _retiredSources.Count >= MaximumPeers)
                     return false;
-                _retiredSources.Add(_activeSource);
-                Interlocked.Exchange(ref _resetMediaRequested, 0);
-                Ingress.Reset();
-                Volatile.Write(ref _sourceResetRequested, 1);
+                bool mutedSource = _mutedThrough.TryGetValue(ssrc, out uint cutoff);
+                if (mutedSource && unchecked((int)(timestamp - cutoff)) <= 0) return false;
+                if (!Audible)
+                {
+                    if (mutedSource || _mutedThrough.Count < MaximumPeers)
+                        _mutedThrough[ssrc] = timestamp;
+                    return false;
+                }
+                if (!mutedSource && _mutedThrough.Count >= MaximumPeers) return false;
+                if (mutedSource) _mutedThrough.Remove(ssrc);
+                if (_hasActiveSource)
+                {
+                    _retiredSources.Add(_activeSource);
+                    Interlocked.Exchange(ref _resetMediaRequested, 0);
+                    Ingress.Reset();
+                    Volatile.Write(ref _sourceResetRequested, 1);
+                }
                 _activeSource = ssrc;
+                _hasActiveSource = true;
+                _latestTimestamp = mutedSource ? cutoff : timestamp;
+                _discardedThrough = mutedSource ? cutoff : long.MinValue;
             }
-            return Ingress.TryWrite(sequence, timestamp, payload, arrival, out dropped);
+
+            long mediaTime = _latestTimestamp + unchecked((int)(timestamp - (uint)_latestTimestamp));
+            if (mediaTime <= _discardedThrough) return false;
+            if (!Audible)
+            {
+                _discardedThrough = _latestTimestamp = Math.Max(_latestTimestamp, mediaTime);
+                return false;
+            }
+            if (!Ingress.TryWrite(sequence, timestamp, payload, arrival, out dropped)) return false;
+            _latestTimestamp = Math.Max(_latestTimestamp, mediaTime);
+            return true;
+        }
+        public void DiscardForPrivacy()
+        {
+            _discardedThrough = _latestTimestamp;
+            Ingress.Reset();
+            Jitter.DiscardForPrivacy();
+            ResetDecoder();
         }
         public void DrainIngress()
         {
@@ -1093,6 +1124,7 @@ public sealed class ManagedVoiceEngine : IDisposable
             {
                 ResetMedia();
                 _retiredSources.Clear();
+                _mutedThrough.Clear();
                 _hasActiveSource = false;
                 Volatile.Write(ref _sourceResetRequested, 0);
             }

@@ -365,6 +365,83 @@ public sealed class ManagedVoiceEngineTests
         Assert.Equal(0d, Energy(output));
     }
 
+    [Theory]
+    [InlineData(false, 1, 0)]
+    [InlineData(true, 1, 40000)]
+    [InlineData(false, 2, 0)]
+    public void RestoringAudioRejectsLateSpeechButAllowsFreshMedia(bool deafen, uint source, ushort first)
+    {
+        using var engine = new ManagedVoiceEngine();
+        using var encoder = new ManagedOpusEncoder();
+        engine.AddPeerForTest("peer");
+        var audible = new ManagedPeerRoute("peer", 1f, 0f, 0, false);
+        engine.ConfigureGameState(false, 1f, [audible]);
+        var samples = new float[ManagedOpusEncoder.FrameSamples];
+        FillSignal(samples, 0, 440f, 0.2f);
+        var encoded = new byte[ManagedOpusEncoder.MaxPacketBytes];
+        var packet = encoded[..encoder.Encode(samples, encoded, out _, out _)];
+        for (int i = -6; i <= -4; i++)
+            Assert.True(engine.IngestOpusForTest("peer", 1, 1, unchecked((ushort)i), unchecked((uint)(i * 960)), packet));
+        engine.PumpPlaybackFrameForTest();
+        Assert.True(engine.IngestOpusForTest("peer", 1, 1, 65534, uint.MaxValue - 1919, packet));
+        engine.ConfigureGameState(deafen, 1f, deafen ? [audible] : []);
+        Assert.False(engine.IngestOpusForTest("peer", 1, 1, 65535, uint.MaxValue - 959, packet));
+        engine.ConfigureGameState(false, 1f, [audible]);
+
+        engine.IngestOpusForTest("peer", 1, 1, 65533, uint.MaxValue - 2879, packet);
+        engine.IngestOpusForTest("peer", 1, 1, 65535, uint.MaxValue - 959, packet);
+        var output = new float[ManagedVoiceEngine.PlaybackPrimeSamples];
+        for (int i = 0; i < output.Length; i += samples.Length * 2)
+            engine.PumpPlaybackFrameForTest();
+        engine.ReadPlayback(output, output.Length);
+        Assert.Equal(0d, Energy(output));
+
+        for (ushort i = 0; i < 3; i++)
+        {
+            uint timestamp = source == 1 ? (first + (uint)i) * 960 : unchecked((uint)(i - 10) * 960);
+            Assert.True(engine.IngestOpusForTest("peer", 1, source, (ushort)(first + i), timestamp, packet));
+        }
+        engine.PumpPlaybackFrameForTest();
+        Assert.True(engine.PeerDecodedPeakForTest("peer") > 0f);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void SourcesFirstSeenDuringMuteCannotReplaySpeechOrRetireTheCurrentSource(bool deafen, bool active)
+    {
+        using var engine = new ManagedVoiceEngine();
+        using var encoder = new ManagedOpusEncoder();
+        engine.AddPeerForTest("peer");
+        var route = new ManagedPeerRoute("peer", 1f, 0f, 0, false);
+        engine.ConfigureGameState(false, 1f, [route]);
+        var samples = new float[ManagedOpusEncoder.FrameSamples];
+        FillSignal(samples, 0, 440f, 0.2f);
+        var encoded = new byte[ManagedOpusEncoder.MaxPacketBytes];
+        var packet = encoded[..encoder.Encode(samples, encoded, out _, out _)];
+        bool Receive(uint source, int slot) => engine.IngestOpusForTest(
+            "peer", 1, source, unchecked((ushort)slot), unchecked((uint)(slot * 960)), packet);
+
+        if (active) Assert.True(Receive(1, 10));
+        engine.ConfigureGameState(deafen, 1f, deafen ? [route] : []);
+        Assert.False(Receive(2, -1));
+        Assert.False(Receive(3, 103));
+        Assert.False(Receive(2, -3));
+        engine.ConfigureGameState(false, 1f, [route]);
+        for (int slot = 100; slot <= 103; slot++) Assert.False(Receive(3, slot));
+        Assert.False(Receive(2, -2));
+        Assert.True(Receive(1, 11));
+        Assert.True(Receive(2, 0));
+        Assert.False(Receive(2, -1));
+        Assert.False(Receive(1, 12));
+        Assert.True(Receive(2, 1));
+        Assert.True(Receive(2, 2));
+        engine.PumpPlaybackFrameForTest();
+        Assert.True(engine.PeerDecodedPeakForTest("peer") > 0f);
+    }
+
     [Fact]
     public void ReplacingAPeerBetweenDecodeAndMixCannotPrimeEffectsWithRetiredSpeech()
     {
