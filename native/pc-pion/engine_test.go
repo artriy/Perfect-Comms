@@ -152,6 +152,50 @@ func TestAdvanceEpochTimeoutDoesNotLeaveAWaiter(t *testing.T) {
 	}
 }
 
+func TestEngineCloseStopsAllPeersBeforeWaitingForWorkers(t *testing.T) {
+	e, first := queueOnlyEngineAndPeer("first", 1)
+	second := &peer{engine: e, id: "second", generation: 1, instance: 2, stop: make(chan struct{})}
+	second.active.Store(true)
+	e.peers[second.id] = second
+
+	release := make(chan struct{})
+	for _, p := range []*peer{first, second} {
+		if !p.startWorker(func() { <-release }) {
+			close(release)
+			t.Fatal("failed to start peer worker")
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		e.close()
+		close(done)
+	}()
+
+	for _, p := range []*peer{first, second} {
+		select {
+		case <-p.stop:
+		case <-time.After(time.Second):
+			close(release)
+			t.Fatalf("blocked worker delayed shutdown of %s", p.id)
+		}
+	}
+	select {
+	case <-done:
+		close(release)
+		t.Fatal("engine returned before its peer workers stopped")
+	default:
+	}
+	close(release)
+	select {
+	case <-done:
+		if !first.closeCompleted.Load() || !second.closeCompleted.Load() {
+			t.Fatal("engine left peer cleanup running")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("engine did not finish after both workers stopped")
+	}
+}
+
 func TestAdvanceEpochWaitsForClosingPeerWriteUntilCloseCompletes(t *testing.T) {
 	e, p := queueOnlyEngineAndPeer("closing", 1)
 	p.writeEpoch.Store(1)

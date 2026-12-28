@@ -792,7 +792,10 @@ func (e *engine) close() {
 	}
 	e.mu.Unlock()
 	for _, p := range peers {
-		p.close()
+		p.startClose("")
+	}
+	for _, p := range peers {
+		<-p.closeDone
 	}
 	if e.muxClosing != nil {
 		e.muxClosing.Store(true)
