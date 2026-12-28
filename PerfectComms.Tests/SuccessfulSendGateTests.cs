@@ -36,6 +36,26 @@ public sealed class SuccessfulSendGateTests
     }
 
     [Fact]
+    public void PendingInvitationsResumeAfterClockRollbackWithoutIgnoringFailedAttempts()
+    {
+        var gate = new SuccessfulSendGate(TimeSpan.FromMilliseconds(250), TimeSpan.FromSeconds(1));
+        var interval = TimeSpan.FromSeconds(2);
+        gate.RecordAttempt(Start, succeeded: true);
+        Assert.True(gate.SucceededWithin(Start.AddMilliseconds(1999), interval));
+        Assert.False(gate.SucceededWithin(Start.AddSeconds(2), interval));
+
+        var earlier = Start.AddMinutes(-5);
+        Assert.False(gate.SucceededWithin(earlier, interval));
+        Assert.True(gate.CanAttempt(earlier));
+        gate.RecordAttempt(earlier, succeeded: false);
+        Assert.False(gate.CanAttempt(earlier.AddMilliseconds(249)));
+        Assert.True(gate.CanAttempt(earlier.AddMilliseconds(250)));
+        gate.RecordAttempt(earlier.AddMilliseconds(250), succeeded: true);
+        Assert.True(gate.SucceededWithin(earlier.AddSeconds(2), interval));
+        Assert.False(gate.SucceededWithin(earlier.AddMilliseconds(2250), interval));
+    }
+
+    [Fact]
     public void ResetClearsBothRetryWindows()
     {
         var gate = new SuccessfulSendGate(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(10));

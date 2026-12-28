@@ -934,7 +934,7 @@ public class VoiceChatRoom
         bool pendingOnly = isBroadcast && !effectiveForce && !VoiceMembership.Roster.NeedsFullSnapshot
             && _lastSentHostSettings.HasValue && _lastSentHostSettings.Value.Equals(settings)
             && _lastSentModOptionRevision == modRevision;
-        if (pendingOnly && (now - _hostSettingsBroadcastGate.LastSuccessUtc < TimeSpan.FromSeconds(2)
+        if (pendingOnly && (_hostSettingsBroadcastGate.SucceededWithin(now, TimeSpan.FromSeconds(2))
             || !VoiceMembership.Roster.HasPending)) return false;
         if (isBroadcast && !_hostSettingsBroadcastGate.CanAttempt(now, force: effectiveForce)) return false;
 

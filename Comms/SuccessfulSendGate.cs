@@ -23,14 +23,11 @@ internal sealed class SuccessfulSendGate
     internal DateTime LastAttemptUtc { get; private set; } = DateTime.MinValue;
     internal DateTime LastSuccessUtc { get; private set; } = DateTime.MinValue;
 
+    internal bool SucceededWithin(DateTime nowUtc, TimeSpan interval)
+        => Within(nowUtc, LastSuccessUtc, interval);
+
     internal bool CanAttempt(DateTime nowUtc, bool force = false)
-    {
-        if (Within(nowUtc, LastAttemptUtc, _failedRetry))
-            return false;
-        if (!force && Within(nowUtc, LastSuccessUtc, _successfulRetry))
-            return false;
-        return true;
-    }
+        => !Within(nowUtc, LastAttemptUtc, _failedRetry) && (force || !SucceededWithin(nowUtc, _successfulRetry));
 
     internal void RecordAttempt(DateTime nowUtc, bool succeeded)
     {
