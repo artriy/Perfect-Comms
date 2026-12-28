@@ -311,15 +311,13 @@ class Helper:
     def close(self, partial: bool = False) -> None:
         process = getattr(self, "process", None)
         if not partial:
-            try:
+            with contextlib.suppress(MeshFailure):
                 self.send({"op": "stop"})
-            except Exception:
-                pass
+            with contextlib.suppress(OSError):
+                self.socket.shutdown(socket.SHUT_WR)
             if process is not None and process.poll() is None:
-                try:
+                with contextlib.suppress(subprocess.TimeoutExpired):
                     process.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    pass
         try:
             if hasattr(self, "socket"):
                 self.socket.close()
