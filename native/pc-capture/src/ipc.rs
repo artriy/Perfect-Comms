@@ -2535,8 +2535,10 @@ fn authenticate_session(
     stream
         .set_write_timeout(Some(Duration::from_millis(250)))
         .ok();
-    stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
     let mut reader = BufReader::new(stream.try_clone()?);
+    reader
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(10)))?;
     eprintln!("pc-capture: startup stage=hello-read");
     let first = match read_frame_checked(&mut reader) {
         Ok(Frame::Control(s)) => s,
@@ -2565,7 +2567,7 @@ fn authenticate_session(
         }
     );
     eprintln!("pc-capture: startup stage=hello-accepted localOnly={local_only}");
-    stream.set_read_timeout(None).ok();
+    reader.get_ref().set_read_timeout(None)?;
     Ok(Some((reader, local_only)))
 }
 
@@ -6032,6 +6034,27 @@ mod tests {
         drop(reader);
         drop(client);
         server.join().unwrap();
+    }
+
+    #[test]
+    fn authenticated_control_reader_does_not_keep_the_hello_timeout() {
+        let listener = bind_loopback().unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let stream = accept_single(&listener).unwrap();
+        let cfg = ServerConfig {
+            handshake_path: PathBuf::new(),
+            token: "idle".to_string(),
+            synthetic: true,
+            owner_pid: None,
+            hard_exit_on_disconnect: false,
+        };
+        let hello = serde_json::json!({"op":"hello","proto":PROTO_VERSION,"token":cfg.token});
+        client
+            .write_all(&encode_control(&hello.to_string()))
+            .unwrap();
+
+        let (reader, _) = authenticate_session(&stream, &cfg).unwrap().unwrap();
+        assert_eq!(reader.get_ref().read_timeout().unwrap(), None);
     }
 
     #[test]
