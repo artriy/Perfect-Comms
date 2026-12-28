@@ -37,11 +37,11 @@ func nackGateChain(t *testing.T, sink interceptor.RTPWriter) (*epochGate, *inter
 	return gate, chain, writer
 }
 
-func sendTestNACK(t *testing.T, chain *interceptor.Chain, sequence uint16) {
+func sendTestNACK(t *testing.T, chain *interceptor.Chain, sequences ...uint16) {
 	t.Helper()
 	packet := &rtcp.TransportLayerNack{
 		MediaSSRC: epochGateTestSSRC,
-		Nacks:     rtcp.NackPairsFromSequenceNumbers([]uint16{sequence}),
+		Nacks:     rtcp.NackPairsFromSequenceNumbers(sequences),
 	}
 	raw, err := packet.Marshal()
 	if err != nil {
@@ -90,6 +90,47 @@ func TestEpochGateAllowsCurrentPacketAndNACKResend(t *testing.T) {
 	sendTestNACK(t, chain, header.SequenceNumber)
 	if got := waitForGateWrite(t, writes); got != header.SequenceNumber {
 		t.Fatalf("resent sequence = %d, want %d", got, header.SequenceNumber)
+	}
+}
+
+func TestEpochGateNACKSkipsExpiredAudioAcrossRestartAndWrap(t *testing.T) {
+	writes := make(chan uint16, 4)
+	gate, chain, writer := nackGateChain(t, interceptor.RTPWriterFunc(
+		func(header *rtp.Header, payload []byte, _ interceptor.Attributes) (int, error) {
+			writes <- header.SequenceNumber
+			return len(payload), nil
+		},
+	))
+	base := ^uint32(0) - 959
+	sequences := []uint16{65533, 65534, 65535, 0}
+	for i, frame := range []uint32{0, 1, 2, 15} {
+		header := &rtp.Header{
+			Version: 2, SSRC: epochGateTestSSRC,
+			SequenceNumber: sequences[i], Timestamp: base + frame*960,
+		}
+		payload := []byte{byte(i)}
+		if !gate.recordOriginal(header, payload, 1) {
+			t.Fatalf("original %d rejected", sequences[i])
+		}
+		if _, err := writer.Write(header, payload, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := waitForGateWrite(t, writes); got != sequences[i] {
+			t.Fatalf("original = %d, want %d", got, sequences[i])
+		}
+	}
+
+	gate.mu.Lock()
+	delayed := gate.packets[65535]
+	delayed.firstWrite = delayed.firstWrite.Add(-300 * time.Millisecond)
+	gate.packets[65535] = delayed
+	gate.mu.Unlock()
+
+	sendTestNACK(t, chain, sequences...)
+	for _, want := range []uint16{65534, 0} {
+		if got := waitForGateWrite(t, writes); got != want {
+			t.Fatalf("retransmission = %d, want %d", got, want)
+		}
 	}
 }
 

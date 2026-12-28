@@ -195,7 +195,7 @@ func newEngineWithNetwork(discover networkDiscovery, timeout time.Duration) (*en
 		webrtc.WithNackGeneratorOptions(
 			nack.GeneratorInterval(20*time.Millisecond),
 			nack.GeneratorMaxNacksPerPacket(2),
-			nack.GeneratorSize(epochGateHistorySize),
+			nack.GeneratorSize(64),
 		),
 		webrtc.WithNackResponderOptions(nack.ResponderSize(epochGateHistorySize)),
 		webrtc.WithReportReceiverOptions(report.ReceiverInterval(500*time.Millisecond)),

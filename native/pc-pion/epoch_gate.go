@@ -6,12 +6,17 @@ import (
 	"crypto/sha256"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/pion/interceptor"
 	"github.com/pion/rtp"
 )
 
-const epochGateHistorySize = 64
+const (
+	epochGateHistorySize = 16
+	maxRepairAge         = 300 * time.Millisecond
+	maxRepairTicks       = uint32(maxRepairAge * 48_000 / time.Second)
+)
 
 var errEpochGateRejected = errors.New("RTP packet rejected by privacy epoch gate")
 
@@ -36,6 +41,7 @@ type epochGatePacket struct {
 	payloadHash [sha256.Size]byte
 	epoch       uint64
 	serial      uint64
+	firstWrite  time.Time
 }
 
 type epochGateHistoryEntry struct {
@@ -57,6 +63,8 @@ type epochGate struct {
 	history [epochGateHistorySize]epochGateHistoryEntry
 	active  map[uint64]uint32
 	streams map[uint32]struct{}
+
+	latestTimestamp uint32
 }
 
 func newEpochGate() *epochGate {
@@ -85,6 +93,7 @@ func (g *epochGate) recordOriginal(header *rtp.Header, payload []byte, epoch uin
 	}
 
 	g.serial++
+	g.latestTimestamp = packet.timestamp
 	packet.serial = g.serial
 	evicted := g.history[g.next]
 	if current, ok := g.packets[evicted.sequence]; ok && current.serial == evicted.serial {
@@ -109,6 +118,13 @@ func (g *epochGate) BindLocalStream(info *interceptor.StreamInfo, writer interce
 			packet.payloadSize != observed.payloadSize || packet.payloadHash != observed.payloadHash {
 			g.mu.Unlock()
 			return 0, errEpochGateRejected
+		}
+		if packet.firstWrite.IsZero() {
+			packet.firstWrite = time.Now()
+			g.packets[packet.sequence] = packet
+		} else if g.latestTimestamp-packet.timestamp >= maxRepairTicks || time.Since(packet.firstWrite) >= maxRepairAge {
+			g.mu.Unlock()
+			return 0, nil
 		}
 		g.active[packet.epoch]++
 		g.mu.Unlock()
