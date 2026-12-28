@@ -375,7 +375,7 @@ internal sealed class MobileVoiceClient : IDisposable
             _loggedPaths[path.PeerId] = identity;
             VoiceDiagnostics.Log("voice.mobile.network-path",
                 $"client={clientId} generation={path.Generation} localType={path.LocalType ?? "na"} remoteType={path.RemoteType ?? "na"} selectedPairChanges={path.PairChanges} iceRttMs={path.IceRttMilliseconds?.ToString("0.##") ?? "na"} " +
-                $"jitterMs={path.JitterMilliseconds:0.##} target={path.TargetPackets} depth={path.Depth} loss={path.Lost} late={path.Late} drops={path.Dropped} starved={path.Starved} fec={path.Fec} plc={path.Plc} playbackUnderruns={engine.PlaybackUnderruns}");
+                $"jitterMs={path.JitterMilliseconds:0.##} target={path.TargetPackets} depth={path.Depth} loss={path.Lost} late={path.Late} drops={path.Dropped} starved={path.Starved} fecAttempts={path.Fec} explicitPlc={path.Plc} playbackUnderruns={engine.PlaybackUnderruns}");
         }
     }
 

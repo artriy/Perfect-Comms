@@ -118,6 +118,12 @@ fn checked_i32(value: usize) -> Result<i32, OpusError> {
     i32::try_from(value).map_err(|_| OpusError::LengthOverflow)
 }
 
+pub(crate) fn packet_has_lbrr(packet: &[u8]) -> bool {
+    !packet.is_empty()
+        && checked_i32(packet.len())
+            .is_ok_and(|len| unsafe { sys::opus_packet_has_lbrr(packet.as_ptr(), len) == 1 })
+}
+
 fn check(operation: &'static str, code: i32) -> Result<i32, OpusError> {
     if code < 0 {
         Err(OpusError::Codec { operation, code })
@@ -436,6 +442,7 @@ pub struct OpusDecoder {
     inner: NonNull<sys::OpusDecoder>,
     dred: DredResources,
     parsed_dred: Option<DredInfo>,
+    celt_only: bool,
 }
 
 impl OpusDecoder {
@@ -468,6 +475,7 @@ impl OpusDecoder {
             inner,
             dred,
             parsed_dred: None,
+            celt_only: false,
         })
     }
 
@@ -513,7 +521,13 @@ impl OpusDecoder {
     }
 
     pub fn decode(&mut self, packet: &[u8], output: &mut [f32]) -> Result<usize, OpusError> {
-        self.decode_packet(Some(packet), output, false, "opus_decode_float")
+        let samples = self.decode_packet(Some(packet), output, false, "opus_decode_float")?;
+        self.celt_only = packet[0] & 0x80 != 0;
+        Ok(samples)
+    }
+
+    pub(crate) fn can_decode_fec(&self, packet: &[u8]) -> bool {
+        !self.celt_only && packet_has_lbrr(packet)
     }
 
     pub fn decode_fec(
@@ -532,6 +546,7 @@ impl OpusDecoder {
         // SAFETY: reset has no variadic argument and the primary decoder is live.
         let result = unsafe { sys::opus_decoder_ctl(self.inner.as_ptr(), sys::OPUS_RESET_STATE) };
         check("reset decoder", result)?;
+        self.celt_only = false;
         self.dred.reset()?;
         self.parsed_dred = None;
         Ok(())

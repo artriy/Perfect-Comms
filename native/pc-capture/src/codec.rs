@@ -983,8 +983,6 @@ impl OpusCodec {
         self.decoder.decode_plc(out).unwrap_or(0)
     }
 
-    // Recover the frame *before* `next_pkt` from that packet's in-band FEC (the encoder sets
-    // inband_fec, so a packet carries redundant coding for the previous frame).
     pub fn decode_fec(&mut self, next_pkt: &[u8], out: &mut [f32]) -> usize {
         self.decoder.decode_fec(next_pkt, out).unwrap_or(0)
     }
@@ -1120,7 +1118,7 @@ pub fn decode_with_media_gap_report(
             let (fallback_samples, recovered_with_fec) = if offset_frames == 1 {
                 let fec_samples = codec.decode_fec(data, &mut recovery);
                 if fec_samples > 0 {
-                    (fec_samples, true)
+                    (fec_samples, codec.decoder.can_decode_fec(data))
                 } else {
                     (codec.decode_plc(&mut recovery), false)
                 }
@@ -1297,6 +1295,55 @@ mod tests {
     }
 
     #[test]
+    fn fec_request_without_redundancy_counts_as_plc() {
+        let mut codec = OpusCodec::new().unwrap();
+        codec
+            .set_network_conditions(0, DEFAULT_ENCODER_BITRATE)
+            .unwrap();
+        let first = codec.encode(&modulated_tone_frame(0));
+        assert!(!codec.encode(&modulated_tone_frame(1)).is_empty());
+        let next = codec.encode(&modulated_tone_frame(2));
+        assert!(!crate::opus_native::packet_has_lbrr(&next));
+        let mut control = OpusCodec::new().unwrap();
+        let mut scratch = [0.0; FRAME_SIZE];
+        assert_eq!(control.decode(&first, &mut scratch), FRAME_SIZE);
+        assert_eq!(codec.decode(&first, &mut scratch), FRAME_SIZE);
+        assert_eq!(control.decode_fec(&next, &mut scratch), FRAME_SIZE);
+
+        let (frames, advance, report) =
+            decode_with_concealment_report(&mut codec, Some(0), 2, &next);
+        assert!(advance);
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0], scratch);
+        assert_eq!(control.decode(&next, &mut scratch), FRAME_SIZE);
+        assert_eq!(frames[1], scratch);
+        assert_eq!(report.decoded_frames, 1);
+        assert_eq!(report.fec_frames, 0);
+        assert_eq!(report.plc_frames, 1);
+    }
+
+    #[test]
+    fn fec_after_celt_only_uses_plc_even_with_redundancy() {
+        let packets = encoded_tone_packets(100);
+        let celt = packets.iter().find(|p| p[0] & 0x80 != 0).unwrap();
+        let next = packets
+            .iter()
+            .find(|p| crate::opus_native::packet_has_lbrr(p))
+            .unwrap();
+        let mut codec = OpusCodec::new().unwrap();
+        let mut control = OpusCodec::new().unwrap();
+        let mut scratch = [0.0; FRAME_SIZE];
+        assert_eq!(codec.decode(celt, &mut scratch), FRAME_SIZE);
+        assert_eq!(control.decode(celt, &mut scratch), FRAME_SIZE);
+        assert_eq!(control.decode_plc(&mut scratch), FRAME_SIZE);
+        let (frames, _, report) = decode_with_concealment_report(&mut codec, Some(0), 2, next);
+        assert_eq!(frames[0], scratch);
+        assert_eq!(report.fec_frames, 0);
+        assert_eq!(report.plc_frames, 1);
+        assert_eq!(report.decoded_frames, 1);
+    }
+
+    #[test]
     fn timestamp_only_media_gap_uses_current_packet_redundancy() {
         let packets = encoded_tone_packets(3);
         let mut codec = OpusCodec::new().expect("opus codec init");
@@ -1446,37 +1493,42 @@ mod tests {
         const PACKETS: usize = 100;
         const LOST: usize = 4;
         let packets = encoded_tone_packets(PACKETS);
-        let current = PACKETS - 1;
-        let last = current - LOST - 1;
-        let mut codec = OpusCodec::new().expect("opus codec init");
-        let mut scratch = [0.0f32; FRAME_SIZE];
-        for packet in &packets[..=last] {
-            assert_eq!(codec.decode(packet, &mut scratch), FRAME_SIZE);
-        }
+        for lbrr in [true, false] {
+            let current = (LOST + 1..PACKETS)
+                .rfind(|&i| crate::opus_native::packet_has_lbrr(&packets[i]) == lbrr)
+                .expect("burst fixture needs packets both with and without LBRR");
+            let last = current - LOST - 1;
+            let mut codec = OpusCodec::new().expect("opus codec init");
+            let mut scratch = [0.0f32; FRAME_SIZE];
+            for packet in &packets[..=last] {
+                assert_eq!(codec.decode(packet, &mut scratch), FRAME_SIZE);
+            }
 
-        let (frames, advance, report) = decode_with_concealment_report(
-            &mut codec,
-            Some(last as u16),
-            current as u16,
-            &packets[current],
-        );
-        assert!(advance);
-        assert_eq!(frames.len(), LOST + 1);
-        assert_eq!(report.decoded_frames, 1);
-        assert_eq!(report.fec_frames, 1, "newest loss should use LBRR/FEC");
-        assert!(
-            report.dred_frames >= 2,
-            "configured DRED did not recover deep burst history: {report:?}"
-        );
-        assert_eq!(
-            report.dred_frames + report.fec_frames + report.plc_frames,
-            LOST
-        );
-        assert!(frames.iter().all(
-            |frame| frame.len() == FRAME_SIZE && frame.iter().all(|sample| sample.is_finite())
-        ));
-        let energy: f32 = frames.iter().flatten().map(|sample| sample * sample).sum();
-        assert!(energy > 1e-3, "recovered burst was unexpectedly silent");
+            let (frames, advance, report) = decode_with_concealment_report(
+                &mut codec,
+                Some(last as u16),
+                current as u16,
+                &packets[current],
+            );
+            assert!(advance);
+            assert_eq!(frames.len(), LOST + 1);
+            assert_eq!(report.decoded_frames, 1);
+            assert_eq!(report.fec_frames, usize::from(lbrr));
+            assert!(
+                report.dred_frames >= 2,
+                "configured DRED did not recover deep burst history: {report:?}"
+            );
+            assert_eq!(
+                report.dred_frames + report.fec_frames + report.plc_frames,
+                LOST
+            );
+            assert!(frames
+                .iter()
+                .all(|frame| frame.len() == FRAME_SIZE
+                    && frame.iter().all(|sample| sample.is_finite())));
+            let energy: f32 = frames.iter().flatten().map(|sample| sample * sample).sum();
+            assert!(energy > 1e-3, "recovered burst was unexpectedly silent");
+        }
     }
 
     #[test]
