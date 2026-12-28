@@ -130,13 +130,19 @@ public sealed class RtpJitterBuffer
         }
 
         long extendedSequence = ExtendSequence(sequence);
-        if (_hasHighestSequence && extendedSequence > _highestSequence + MaximumForwardJump)
+        bool jump = _hasHighestSequence && extendedSequence > _highestSequence + MaximumForwardJump;
+        if ((jump && unchecked((int)(timestamp - _lastTimestamp)) < 0) ||
+            (!_started && _hasHighestSequence && extendedSequence < _highestSequence &&
+             OutsidePlayoutWindow(extendedSequence, timestamp)))
+        {
+            LateDrops++;
+            return false;
+        }
+        if (jump)
         {
             bool resetDecoder = _started || _resetDecoderOnPrime;
             ClearState();
             _resetDecoderOnPrime = resetDecoder;
-            _hasHighestSequence = true;
-            _highestSequence = extendedSequence;
         }
 
         if (_started && extendedSequence < _expectedSequence)
@@ -439,11 +445,21 @@ public sealed class RtpJitterBuffer
         _missingSinceMilliseconds = nowMilliseconds;
     }
 
+    private bool OutsidePlayoutWindow(long sequence, uint timestamp) =>
+        _highestSequence - sequence >= MaximumPlayoutPackets ||
+        unchecked(_lastTimestamp - timestamp) >= MaximumPlayoutPackets * TimestampStep;
+
     private void RestartAtOldest(long nowMilliseconds)
     {
         _resetDecoderOnPrime = false;
         _surplusFrames = 0;
         int firstSlot = FindLowestSequenceSlot();
+        while (_count > 1 && OutsidePlayoutWindow(_sequences[firstSlot], _timestamps[firstSlot]))
+        {
+            LateDrops++;
+            Remove(firstSlot);
+            firstSlot = FindLowestSequenceSlot();
+        }
         _expectedSequence = _sequences[firstSlot];
         _nextTimestamp = _timestamps[firstSlot];
         _started = true;

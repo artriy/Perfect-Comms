@@ -389,6 +389,57 @@ public sealed class RtpJitterBufferTests
         Assert.Equal(newPayload, output.AsSpan(0, decision.PayloadLength).ToArray());
     }
 
+    [Theory]
+    [InlineData(2000, 1)]
+    [InlineData(2000, 1190)]
+    [InlineData(32769, 0)]
+    public void DelayedSpeechCannotReopenThePreviousTimelineDuringReprime(ushort fresh, ushort delayed)
+    {
+        var jitter = new RtpJitterBuffer();
+        var output = new byte[ManagedOpusEncoder.MaxPacketBytes];
+        for (ushort i = 0; i < 3; i++)
+            Assert.True(jitter.Push(i, i * 960u, [1], i * 20));
+        for (int i = 0; i < 3; i++)
+            Assert.Equal(RtpJitterDecisionKind.Packet, jitter.GetDecision(40 + i * 20, output).Kind);
+
+        int arrival = fresh * 20;
+        Assert.True(jitter.Push(fresh, fresh * 960u, [2], arrival));
+        Assert.False(jitter.Push(delayed, delayed * 960u, [1], arrival + 10));
+        Assert.True(jitter.Push((ushort)(fresh + 2), (fresh + 2u) * 960, [4], arrival + 40));
+        Assert.True(jitter.Push((ushort)(fresh + 1), (fresh + 1u) * 960, [3], arrival + 41));
+        Assert.Equal(RtpJitterDecisionKind.Discontinuity, jitter.GetDecision(arrival + 60, output).Kind);
+        var first = jitter.GetDecision(arrival + 60, output);
+        Assert.Equal(RtpJitterDecisionKind.Packet, first.Kind);
+        Assert.Equal(fresh, first.ExtendedSequence);
+        Assert.Equal(1, jitter.LateDrops);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void IdleRestartSkipsExpiredSpeechButKeepsRecentReordering(bool delayedFirst)
+    {
+        var jitter = new RtpJitterBuffer();
+        var output = new byte[ManagedOpusEncoder.MaxPacketBytes];
+        for (ushort i = 10; i <= 12; i++)
+            Assert.True(jitter.Push(i, i * 960u, [1], (i - 10) * 20));
+        for (int i = 0; i < 3; i++)
+            Assert.Equal(10 + i, jitter.GetDecision(40 + i * 20, output).ExtendedSequence);
+        Assert.Equal(RtpJitterDecisionKind.Wait, jitter.GetDecision(780, output).Kind);
+
+        if (delayedFirst) jitter.Push(13, 13 * 960u, [13], 795);
+        Assert.True(jitter.Push(50, 50 * 960u, [50], 800));
+        if (!delayedFirst) jitter.Push(13, 13 * 960u, [13], 803);
+        Assert.True(jitter.Push(49, 49 * 960u, [49], 805));
+        Assert.True(jitter.Push(51, 51 * 960u, [51], 820));
+        Assert.Equal(RtpJitterDecisionKind.Discontinuity, jitter.GetDecision(900, output).Kind);
+        var fresh = jitter.GetDecision(900, output);
+        Assert.Equal(RtpJitterDecisionKind.Packet, fresh.Kind);
+        Assert.Equal(49, fresh.ExtendedSequence);
+        Assert.Equal(49, output[0]);
+        Assert.Equal(1, jitter.LateDrops);
+    }
+
     [Fact]
     public void ForwardJumpAfterPlaybackResetsTheDecoderBeforeFreshSpeech()
     {

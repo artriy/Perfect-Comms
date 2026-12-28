@@ -495,8 +495,7 @@ impl EncodedPacketBuffer {
 
     fn reset_stream(&mut self, talkspurt: bool) {
         self.packets.clear();
-        self.highest_extended = None;
-        self.expected_extended = None;
+        self.expected_extended = self.highest_extended.take().map(|highest| highest + 1);
         self.highest_timestamp = None;
         self.last_emitted_timestamp = None;
         self.last_arrival = None;
@@ -528,10 +527,7 @@ impl EncodedPacketBuffer {
     /// that is being discarded intentionally. The first retained sequence becomes authoritative.
     fn fast_forward_to_fresh_tail(&mut self, keep: usize) -> usize {
         let keep = keep.clamp(MIN_PLAYOUT_FRAMES, MAX_PLAYOUT_FRAMES);
-        let drop_count = self.packets.len().saturating_sub(keep);
-        for _ in 0..drop_count {
-            self.packets.pop_first();
-        }
+        let drop_count = self.retain_fresh_tail(keep);
 
         self.expected_extended = self
             .packets
@@ -600,22 +596,33 @@ impl EncodedPacketBuffer {
         }
     }
 
-    pub fn insert(&mut self, packet: EncodedRtpPacket) -> PacketInsertOutcome {
-        let mut previous_highest = self.highest_extended;
-        let mut extended = Self::extend_sequence(previous_highest, packet.sequence);
-        if previous_highest.is_none_or(|highest| extended > highest)
-            && self.last_arrival.is_some_and(|last| {
-                packet.arrival.saturating_duration_since(last) >= TALKSPURT_RESET
-            })
-        {
-            self.reset_stream(true);
-            previous_highest = None;
-            extended = 0x1_0000 + u64::from(packet.sequence);
-        }
-        let forward = previous_highest.is_none_or(|highest| extended > highest);
+    fn outside_playout_window(&self, timestamp: u32) -> bool {
+        self.highest_timestamp.is_some_and(|highest| {
+            highest.wrapping_sub(timestamp) >= MAX_PLAYOUT_FRAMES as u32 * RTP_FRAME_TICKS
+        })
+    }
 
-        if self.timeline_started
-            && self
+    fn retain_fresh_tail(&mut self, keep: usize) -> usize {
+        let before = self.packets.len();
+        while self.packets.len() > 1
+            && (self.packets.len() > keep
+                || self
+                    .packets
+                    .first_key_value()
+                    .is_some_and(|(_, packet)| self.outside_playout_window(packet.timestamp)))
+        {
+            self.packets.pop_first();
+        }
+        before - self.packets.len()
+    }
+
+    pub fn insert(&mut self, packet: EncodedRtpPacket) -> PacketInsertOutcome {
+        let extended = Self::extend_sequence(self.highest_extended, packet.sequence);
+        let forward = self
+            .highest_extended
+            .is_none_or(|highest| extended > highest);
+        if (!forward && !self.timeline_started && self.outside_playout_window(packet.timestamp))
+            || self
                 .expected_extended
                 .is_some_and(|expected| extended < expected)
         {
@@ -627,23 +634,22 @@ impl EncodedPacketBuffer {
             return PacketInsertOutcome::Duplicate;
         }
 
-        if let Some(highest) = previous_highest {
-            if extended > highest.saturating_add(MAX_SEQUENCE_DISCONTINUITY) {
-                self.reset_stream(false);
-                return self.insert(packet);
-            }
-            if extended > highest + 1 {
-                self.metrics
-                    .sequence_gaps
-                    .fetch_add(extended - highest - 1, Ordering::Relaxed);
-            }
+        if let Some(highest) = self.highest_extended {
             if forward {
-                if let Some(previous_timestamp) = self.highest_timestamp {
-                    let timestamp_delta = packet.timestamp.wrapping_sub(previous_timestamp) as i32;
-                    if i64::from(timestamp_delta).abs() > MAX_TIMESTAMP_DISCONTINUITY {
-                        self.reset_stream(false);
-                        return self.insert(packet);
-                    }
+                let talkspurt = self.last_arrival.is_some_and(|last| {
+                    packet.arrival.saturating_duration_since(last) >= TALKSPURT_RESET
+                });
+                let discontinuity = extended - highest > MAX_SEQUENCE_DISCONTINUITY
+                    || self.highest_timestamp.is_some_and(|previous| {
+                        let delta = packet.timestamp.wrapping_sub(previous) as i32;
+                        i64::from(delta).abs() > MAX_TIMESTAMP_DISCONTINUITY
+                    });
+                if talkspurt || discontinuity {
+                    self.reset_stream(talkspurt);
+                } else if extended > highest + 1 {
+                    self.metrics
+                        .sequence_gaps
+                        .fetch_add(extended - highest - 1, Ordering::Relaxed);
                 }
             } else {
                 self.metrics
@@ -655,12 +661,6 @@ impl EncodedPacketBuffer {
         self.observe_network(packet.timestamp, packet.arrival, forward);
         if forward {
             self.highest_extended = Some(extended);
-        }
-        if !self.timeline_started {
-            self.expected_extended = Some(
-                self.expected_extended
-                    .map_or(extended, |expected| expected.min(extended)),
-            );
         }
 
         if self.packets.len() >= ENCODED_PACKET_CAPACITY {
@@ -737,6 +737,14 @@ impl EncodedPacketBuffer {
                 .fetch_add(dropped as u64, Ordering::Relaxed);
         }
         if !self.primed {
+            if !self.timeline_started && self.packets.len() > 1 {
+                let dropped = self.retain_fresh_tail(MAX_PLAYOUT_FRAMES);
+                if dropped > 0 {
+                    self.metrics
+                        .late_drops
+                        .fetch_add(dropped as u64, Ordering::Relaxed);
+                }
+            }
             let deadline = Duration::from_millis((self.target_frames - 1) as u64 * 20);
             let continuing = self
                 .packets
@@ -761,7 +769,7 @@ impl EncodedPacketBuffer {
             // Keep the pre-underrun decoder timeline. Re-priming is a latency operation, not a
             // stream reset: silently aligning expected to the first retained packet would hide a
             // long loss burst and feed discontinuous Opus data into stale decoder state.
-            if self.expected_extended.is_none() {
+            if !self.timeline_started {
                 self.expected_extended = self.packets.first_key_value().map(|(key, _)| *key);
             }
         }
@@ -1796,6 +1804,75 @@ mod tests {
     }
 
     #[test]
+    fn priming_rejects_expired_packets_and_keeps_fresh_reorders() {
+        for (previous, stale, fresh, pause_ms) in [
+            (Some(12), 6, 50, 760),
+            (Some(12), 12, 14, 760),
+            (Some(65_533), 65_533, 0, 760),
+            (Some(12), 13, 250, 20),
+            (Some(12), 6, 2_000, 20),
+            (None, 6, 50, 0),
+        ] {
+            let metrics = Arc::new(MediaReceiveCounters::default());
+            let mut buffer = EncodedPacketBuffer::new("restart", metrics.clone());
+            let start = Instant::now();
+            if let Some(sequence) = previous {
+                buffer.insert(rtp(sequence, start));
+                assert_eq!(
+                    buffer
+                        .pop_ready(start + Duration::from_millis(40))
+                        .unwrap()
+                        .sequence,
+                    sequence
+                );
+            }
+            let restart = start + Duration::from_millis(60 + pause_ms);
+            let mut packet = rtp(fresh, restart);
+            packet.timestamp = 0;
+            assert_eq!(buffer.insert(packet), PacketInsertOutcome::Accepted);
+            let mut old = rtp(stale, restart + Duration::from_millis(5));
+            old.timestamp =
+                0u32.wrapping_sub(u32::from(fresh.wrapping_sub(stale)) * RTP_FRAME_TICKS);
+            assert_eq!(buffer.insert(old), PacketInsertOutcome::Late);
+            let mut earlier = rtp(fresh.wrapping_sub(1), restart + Duration::from_millis(10));
+            earlier.timestamp = 0u32.wrapping_sub(RTP_FRAME_TICKS);
+            assert_eq!(buffer.insert(earlier), PacketInsertOutcome::Reordered);
+            let first = buffer
+                .pop_ready(restart + Duration::from_millis(60))
+                .unwrap();
+            assert_eq!(first.sequence, fresh.wrapping_sub(1));
+            assert_eq!(first.reset_decoder, previous.is_some());
+            assert_eq!(first.media_gap_before, 0);
+            let second = buffer
+                .pop_ready(restart + Duration::from_millis(80))
+                .unwrap();
+            assert_eq!(second.sequence, fresh);
+            assert_eq!(second.extended_sequence, first.extended_sequence + 1);
+            assert_eq!(metrics.snapshot().late_drops, 1);
+        }
+    }
+
+    #[test]
+    fn reprime_rechecks_queued_speech_when_fresh_audio_arrives() {
+        let metrics = Arc::new(MediaReceiveCounters::default());
+        let mut buffer = EncodedPacketBuffer::new("restart", metrics.clone());
+        let start = Instant::now();
+        buffer.insert(rtp(12, start));
+        let first = buffer.pop_ready(start + Duration::from_millis(40)).unwrap();
+        assert_eq!(first.sequence, 12);
+        buffer.insert(rtp(13, start + Duration::from_millis(755)));
+        buffer.insert(rtp(50, start + Duration::from_millis(760)));
+        buffer.insert(rtp(49, start + Duration::from_millis(765)));
+        let fresh = buffer
+            .pop_ready(start + Duration::from_millis(1045))
+            .unwrap();
+        assert_eq!(fresh.sequence, 49);
+        assert!(fresh.reset_decoder);
+        assert_eq!(fresh.media_gap_before, 0);
+        assert_eq!(metrics.snapshot().late_drops, 1);
+    }
+
+    #[test]
     fn severely_late_old_packet_cannot_fake_a_new_talkspurt() {
         let metrics = Arc::new(MediaReceiveCounters::default());
         let mut buffer = EncodedPacketBuffer::new("late", metrics.clone());
@@ -2113,6 +2190,27 @@ mod tests {
         assert!(packet.reset_decoder);
         assert_eq!(buffer.depth_frames(), MIN_PLAYOUT_FRAMES - 1);
         assert_eq!(metrics.snapshot().latency_catchup_drops, skipped as u64);
+    }
+
+    #[test]
+    fn backlog_catchup_bounds_media_age_across_a_sequence_gap() {
+        let metrics = Arc::new(MediaReceiveCounters::default());
+        let mut buffer = EncodedPacketBuffer::new("backlog", metrics.clone());
+        let start = Instant::now();
+        buffer.insert(rtp(12, start));
+        let first = buffer.pop_ready(start + Duration::from_millis(40)).unwrap();
+        assert_eq!(first.sequence, 12);
+        let restart = start + Duration::from_millis(1520);
+        for sequence in [13, 14].into_iter().chain(75..=88) {
+            buffer.insert(rtp(sequence, restart));
+        }
+        let fresh = buffer
+            .pop_ready(restart + Duration::from_millis(300))
+            .unwrap();
+        assert_eq!(fresh.sequence, 75);
+        assert!(fresh.reset_decoder);
+        assert_eq!(fresh.media_gap_before, 0);
+        assert_eq!(metrics.snapshot().latency_catchup_drops, 2);
     }
 
     #[test]
