@@ -182,7 +182,7 @@ class Helper:
                 try:
                     port = int(json.loads(handshake.read_text(encoding="utf-8"))["port"])
                     break
-                except (FileNotFoundError, KeyError, ValueError, json.JSONDecodeError):
+                except (FileNotFoundError, PermissionError, KeyError, ValueError):
                     time.sleep(0.02)
             if not port:
                 raise MeshFailure("helper-handshake-timeout", client=name)

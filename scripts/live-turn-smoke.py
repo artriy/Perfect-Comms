@@ -9,6 +9,7 @@ traffic and depends on the deployed credential service.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import queue
@@ -128,6 +129,13 @@ class Helper:
             stderr=self._stderr,
             cwd=executable.parent,
         )
+        try:
+            self._connect(handshake, token, timeout)
+        except Exception:
+            self.close()
+            raise
+
+    def _connect(self, handshake: Path, token: str, timeout: float) -> None:
         assert self.process.stdin is not None
         self.process.stdin.write((token + "\n").encode("utf-8"))
         self.process.stdin.flush()
@@ -137,14 +145,16 @@ class Helper:
         port = 0
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
-                raise RuntimeError(f"helper {name} exited before handshake")
+                raise RuntimeError(f"helper {self.name} exited before handshake")
             try:
                 port = int(json.loads(handshake.read_text(encoding="utf-8"))["port"])
                 break
-            except (FileNotFoundError, KeyError, ValueError, json.JSONDecodeError):
+            except (FileNotFoundError, PermissionError, KeyError, ValueError) as exc:
+                if isinstance(exc, PermissionError) and os.name != "nt":
+                    raise
                 time.sleep(0.02)
         if not port:
-            raise TimeoutError(f"helper {name} did not publish a handshake port")
+            raise TimeoutError(f"helper {self.name} did not publish a handshake port")
 
         self.socket = socket.create_connection(("127.0.0.1", port), timeout=timeout)
         self.socket.settimeout(timeout)
@@ -156,10 +166,10 @@ class Helper:
             or ready.get("op") != "ready"
             or ready.get("proto") != SIDECAR_PROTOCOL
         ):
-            raise RuntimeError(f"helper {name} returned an incompatible ready frame")
+            raise RuntimeError(f"helper {self.name} returned an incompatible ready frame")
 
         self.socket.settimeout(None)
-        self._reader = threading.Thread(target=self._read_loop, name=f"turn-smoke-{name}", daemon=True)
+        self._reader = threading.Thread(target=self._read_loop, name=f"turn-smoke-{self.name}", daemon=True)
         self._reader.start()
 
     def _read_loop(self) -> None:
@@ -205,20 +215,18 @@ class Helper:
         return " | ".join(useful[-4:])
 
     def close(self) -> None:
-        try:
-            self.send({"op": "stop"})
-        except Exception:
-            pass
-        try:
+        if hasattr(self, "_reader"):
+            with contextlib.suppress(OSError):
+                self.send({"op": "stop"})
+            with contextlib.suppress(OSError):
+                self.socket.shutdown(socket.SHUT_WR)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self.process.wait(timeout=2)
+        if hasattr(self, "socket"):
             self.socket.close()
-        except Exception:
-            pass
         if self.process.poll() is None:
             self.process.kill()
-        try:
             self.process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            pass
         self._stderr.close()
 
 
